@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1](https://github.com/ykzts/foliolet/compare/v0.1.0...v0.1.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* reject management requests from foreign origins and hosts ([#65](https://github.com/ykzts/foliolet/issues/65)) ([46e4df0](https://github.com/ykzts/foliolet/commit/46e4df034b008b8e492cd21657b7eef14bfe93c9))
+
+
+### Performance Improvements
+
+* skip the seed digest for in-memory databases ([#57](https://github.com/ykzts/foliolet/issues/57)) ([1fd66c6](https://github.com/ykzts/foliolet/commit/1fd66c6620cb473f6451c63bc2793d518c75072f)), refs [#54](https://github.com/ykzts/foliolet/issues/54)
+
 ## 0.1.0 (2026-12-26)
 
 
