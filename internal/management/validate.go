@@ -1,6 +1,7 @@
 package management
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -25,14 +26,14 @@ const (
 // validationError follows the items of details.errors in Contentful responses.
 // Path contains strings and, for array elements, integer indexes.
 type validationError struct {
-	Name     string          `json:"name"`
-	Path     []any           `json:"path"`
-	Details  string          `json:"details"`
-	Type     string          `json:"type,omitempty"`
-	Expected []string        `json:"expected,omitempty"`
-	Min      *int            `json:"min,omitempty"`
-	Max      *int            `json:"max,omitempty"`
-	Value    json.RawMessage `json:"value,omitempty"`
+	Name     string            `json:"name"`
+	Path     []any             `json:"path"`
+	Details  string            `json:"details"`
+	Type     string            `json:"type,omitempty"`
+	Expected []json.RawMessage `json:"expected,omitempty"`
+	Min      json.RawMessage   `json:"min,omitempty"`
+	Max      json.RawMessage   `json:"max,omitempty"`
+	Value    json.RawMessage   `json:"value,omitempty"`
 }
 
 func validationFailure(kind string, problems []validationError) error {
@@ -55,7 +56,7 @@ func findContentType(catalog store.Catalog, id string) (seed.ContentType, bool) 
 }
 
 // validateEntryDraft checks the supplied values when a draft is saved. Missing
-// required values are left to validateEntry.
+// required values and the validations of a field are left to validateEntry.
 func validateEntryDraft(fields seed.Fields, model seed.ContentType) error {
 	if err := validationFailure("UnknownField", checkFieldIDs(fields, model)); err != nil {
 		return err
@@ -70,6 +71,7 @@ func validateEntry(entry seed.Resource, catalog store.Catalog) error {
 	return validationFailure("ValidationFailed", slices.Concat(
 		checkFieldIDs(entry.Draft, model),
 		checkFieldValues(entry.Draft, model),
+		checkFieldConstraints(entry.Draft, model),
 		checkRequiredFields(entry.Draft, model, catalog.Locales),
 	))
 }
@@ -143,6 +145,82 @@ func checkFieldValues(fields seed.Fields, model seed.ContentType) []validationEr
 	return problems
 }
 
+// checkFieldConstraints applies the supported validations of the content type.
+// It accepts null and values of the wrong type, which other checks handle.
+func checkFieldConstraints(fields seed.Fields, model seed.ContentType) []validationError {
+	var problems []validationError
+	for _, field := range model.Fields {
+		// Startup has rejected malformed validations.
+		constraints, _, _ := seed.Constraints(field.Type, field.Validations)
+		var itemConstraints []seed.Constraint
+		if field.Type == "Array" && field.Items != nil {
+			itemConstraints, _, _ = seed.Constraints(field.Items.Type, field.Items.Validations)
+		}
+		translations := fields[field.ID]
+		for _, code := range slices.Sorted(maps.Keys(translations)) {
+			path := []any{"fields", field.ID, code}
+			problems = append(problems, checkConstraints(path, translations[code], constraints)...)
+			if len(itemConstraints) == 0 {
+				continue
+			}
+			var elements []json.RawMessage
+			_ = json.Unmarshal(translations[code], &elements)
+			for i, element := range elements {
+				problems = append(problems, checkConstraints(within(path, i), element, itemConstraints)...)
+			}
+		}
+	}
+	return problems
+}
+
+func checkConstraints(path []any, value json.RawMessage, constraints []seed.Constraint) []validationError {
+	var problems []validationError
+	for _, constraint := range constraints {
+		switch constraint.Rule {
+		case "size":
+			size, ok := sizeOf(value)
+			if ok && !withinLimits(strconv.Itoa(size), constraint) {
+				problems = append(problems, outsideLimits("size", "Size", path, value, constraint.Min, constraint.Max))
+			}
+		case "range":
+			if isNumber(value) && !withinLimits(string(value), constraint) {
+				problems = append(problems, outsideLimits("range", "Value", path, value, constraint.Min, constraint.Max))
+			}
+		case "in":
+			if (isString(value) || isNumber(value)) && !slices.ContainsFunc(constraint.Allowed, func(allowed json.RawMessage) bool {
+				return equalScalars(value, allowed)
+			}) {
+				problems = append(problems, unexpectedValue(path, value, constraint.Allowed...))
+			}
+		}
+	}
+	return problems
+}
+
+// sizeOf counts the characters of a string or the elements of an array.
+func sizeOf(value json.RawMessage) (size int, ok bool) {
+	if isString(value) {
+		return utf8.RuneCountInString(asString(value)), true
+	}
+	var elements []json.RawMessage
+	err := json.Unmarshal(value, &elements)
+	return len(elements), err == nil && elements != nil
+}
+
+func withinLimits(literal string, constraint seed.Constraint) bool {
+	number := parseDecimal(literal)
+	return (constraint.Min == nil || number.compare(parseDecimal(string(constraint.Min))) >= 0) &&
+		(constraint.Max == nil || number.compare(parseDecimal(string(constraint.Max))) <= 0)
+}
+
+// equalScalars compares strings by content and numbers by value.
+func equalScalars(a, b json.RawMessage) bool {
+	if isNumber(a) && isNumber(b) {
+		return parseDecimal(string(a)) == parseDecimal(string(b))
+	}
+	return isString(a) && isString(b) && asString(a) == asString(b)
+}
+
 // checkValue accepts every value for a missing or unrecognized type.
 func checkValue(path []any, value json.RawMessage, fieldType, linkType string) []validationError {
 	valid := true
@@ -184,10 +262,7 @@ func checkText(path []any, value json.RawMessage, fieldType string, limit int) [
 		return []validationError{typeMismatch(path, "value", fieldType, value)}
 	}
 	if utf8.RuneCountInString(text) > limit {
-		return []validationError{{
-			Name: "size", Path: path, Max: &limit, Value: value,
-			Details: fmt.Sprintf("Size must be at most %d", limit),
-		}}
+		return []validationError{outsideLimits("size", "Size", path, value, nil, jsonNumber(limit))}
 	}
 	return nil
 }
@@ -206,14 +281,16 @@ func checkNumber(path []any, value json.RawMessage, fieldType string) []validati
 	return nil
 }
 
-// decimal is the magnitude 0.<digits> * 10^point without leading or trailing
-// zeros in digits. Converting to a float64 would round values near a limit.
+// decimal is the value sign * 0.<digits> * 10^point without leading or trailing
+// zeros in digits. All properties of zero are empty. Converting to a float64
+// would round values near a limit.
 type decimal struct {
+	sign   int
 	digits string
 	point  int
 }
 
-// parseDecimal expects the literal of a JSON number and ignores its sign.
+// parseDecimal expects the literal of a JSON number.
 func parseDecimal(literal string) decimal {
 	mantissa, exponent, _ := strings.Cut(strings.ToLower(strings.TrimPrefix(literal, "-")), "e")
 	whole, fraction, _ := strings.Cut(mantissa, ".")
@@ -227,15 +304,24 @@ func parseDecimal(literal string) decimal {
 		return decimal{}
 	}
 	point -= len(whole+fraction) - len(digits)
-	return decimal{digits: strings.TrimRight(digits, "0"), point: point}
+	sign := 1
+	if strings.HasPrefix(literal, "-") {
+		sign = -1
+	}
+	return decimal{sign: sign, digits: strings.TrimRight(digits, "0"), point: point}
 }
 
-func (number decimal) exceeds(limit int) bool {
-	other := parseDecimal(strconv.Itoa(limit))
-	if number.point != other.point {
-		return number.point > other.point
+func (number decimal) compare(other decimal) int {
+	if number.sign != other.sign {
+		return cmp.Compare(number.sign, other.sign)
 	}
-	return number.digits > other.digits
+	return number.sign * cmp.Or(cmp.Compare(number.point, other.point), cmp.Compare(number.digits, other.digits))
+}
+
+// exceeds reports whether the magnitude is above the limit.
+func (number decimal) exceeds(limit int) bool {
+	number.sign *= number.sign
+	return number.compare(parseDecimal(strconv.Itoa(limit))) > 0
 }
 
 func checkLocation(path []any, value json.RawMessage) []validationError {
@@ -270,7 +356,7 @@ func checkRichText(path []any, value json.RawMessage) []validationError {
 	if nodeType, found := document["nodeType"]; !found {
 		problems = append(problems, missingProperty(path, "nodeType"))
 	} else if asString(nodeType) != "document" {
-		problems = append(problems, unexpectedValue(within(path, "nodeType"), nodeType, "document"))
+		problems = append(problems, unexpectedValue(within(path, "nodeType"), nodeType, jsonString("document")))
 	}
 	if data, found := document["data"]; !found {
 		problems = append(problems, missingProperty(path, "data"))
@@ -296,15 +382,17 @@ func checkLink(path []any, value json.RawMessage, fieldType, linkType string) []
 
 	path = within(path, "sys")
 	var problems []validationError
-	expected := []string{linkType}
-	if linkType == "" && fieldType == "Link" {
-		expected = []string{string(store.Asset), string(store.Entry)}
+	var expected []json.RawMessage
+	if linkType != "" {
+		expected = []json.RawMessage{jsonString(linkType)}
+	} else if fieldType == "Link" {
+		expected = []json.RawMessage{jsonString(string(store.Asset)), jsonString(string(store.Entry))}
 	}
 	if kind, found := sys["linkType"]; !found {
 		problems = append(problems, missingProperty(path, "linkType"))
 	} else if !isString(kind) {
 		problems = append(problems, typeMismatch(within(path, "linkType"), "linkType", "String", kind))
-	} else if expected[0] != "" && !slices.Contains(expected, asString(kind)) {
+	} else if len(expected) > 0 && !slices.ContainsFunc(expected, func(name json.RawMessage) bool { return equalScalars(kind, name) }) {
 		problems = append(problems, unexpectedValue(within(path, "linkType"), kind, expected...))
 	}
 
@@ -339,7 +427,7 @@ func missingProperty(path []any, property string) validationError {
 	}
 }
 
-func unexpectedValue(path []any, value json.RawMessage, expected ...string) validationError {
+func unexpectedValue(path []any, value json.RawMessage, expected ...json.RawMessage) validationError {
 	return validationError{
 		Name: "in", Path: path, Expected: expected, Value: value,
 		Details: "Value must be one of expected values",
@@ -347,11 +435,30 @@ func unexpectedValue(path []any, value json.RawMessage, expected ...string) vali
 }
 
 func outOfRange(path []any, value json.RawMessage, limit int) validationError {
-	minimum := -limit
-	return validationError{
-		Name: "range", Path: path, Min: &minimum, Max: &limit, Value: value,
-		Details: fmt.Sprintf("Value must be between %d and %d", minimum, limit),
+	return outsideLimits("range", "Value", path, value, jsonNumber(-limit), jsonNumber(limit))
+}
+
+// outsideLimits expects at least one limit.
+func outsideLimits(name, subject string, path []any, value, minimum, maximum json.RawMessage) validationError {
+	limits := fmt.Sprintf("between %s and %s", minimum, maximum)
+	if maximum == nil {
+		limits = fmt.Sprintf("at least %s", minimum)
+	} else if minimum == nil {
+		limits = fmt.Sprintf("at most %s", maximum)
 	}
+	return validationError{
+		Name: name, Path: path, Min: minimum, Max: maximum, Value: value,
+		Details: subject + " must be " + limits,
+	}
+}
+
+func jsonNumber(value int) json.RawMessage {
+	return json.RawMessage(strconv.Itoa(value))
+}
+
+func jsonString(value string) json.RawMessage {
+	encoded, _ := json.Marshal(value)
+	return encoded
 }
 
 // within returns a new path so that errors do not share a backing array.

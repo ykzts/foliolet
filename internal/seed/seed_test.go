@@ -13,7 +13,7 @@ const manifestJSON = `{"version":1,"space":"fixtures","environment":"main","loca
 
 func TestLoadFixtures(t *testing.T) {
 	root := filepath.Join("..", "..", "testdata", "seeds")
-	empty, err := Load(filepath.Join(root, "empty"))
+	empty, _, err := Load(filepath.Join(root, "empty"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,7 +21,7 @@ func TestLoadFixtures(t *testing.T) {
 		t.Fatal("empty fixture has content")
 	}
 
-	populated, err := Load(filepath.Join(root, "populated"))
+	populated, _, err := Load(filepath.Join(root, "populated"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestLoadFixtures(t *testing.T) {
 		t.Fatalf("draft mutation changed the snapshot: %s", got)
 	}
 
-	changed, err := Load(filepath.Join(root, "unpublished-edits"))
+	changed, _, err := Load(filepath.Join(root, "unpublished-edits"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestLoadDeterministic(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		data, err := Load(dir)
+		data, _, err := Load(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -107,7 +107,7 @@ func TestLoadRejectsInvalidFixtures(t *testing.T) {
 			if tc.extra != "" {
 				writeFile(t, dir, "entries/bad.json", tc.extra)
 			}
-			result, err := Load(dir)
+			result, _, err := Load(dir)
 			if result != nil || err == nil || !strings.Contains(err.Error(), tc.diagnostic) {
 				t.Fatalf("Load() = %+v, %v, want no seed and diagnostic %q", result, err, tc.diagnostic)
 			}
@@ -121,7 +121,7 @@ func TestLoadRejectsInvalidAssetAfterValidEntry(t *testing.T) {
 	writeFile(t, dir, "entries/good.json", `{"id":"good","contentType":"article"}`)
 	writeFile(t, dir, "assets/bad.json", `{"id":"bad","fields":{"title":{"unknown":"Invalid locale"}}}`)
 
-	result, err := Load(dir)
+	result, _, err := Load(dir)
 	if result != nil || err == nil || !strings.Contains(err.Error(), "bad.json: fields.title.unknown:") {
 		t.Fatalf("Load() = %+v, %v, want no seed and a diagnostic for the invalid asset", result, err)
 	}

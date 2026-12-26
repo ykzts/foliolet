@@ -89,7 +89,7 @@ func eachStore(t *testing.T, test func(*testing.T, *store.Store, *seed.Seed)) {
 	if err := os.WriteFile(filepath.Join(directory, "seed.json"), []byte(searchSeed), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fixture, err := seed.Load(directory)
+	fixture, _, err := seed.Load(directory)
 	if err != nil {
 		t.Fatal(err)
 	}

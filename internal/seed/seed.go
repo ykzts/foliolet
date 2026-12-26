@@ -46,11 +46,15 @@ type FieldDefinition struct {
 	Localized bool       `json:"localized,omitempty"`
 	LinkType  string     `json:"linkType,omitempty"`
 	Items     *FieldType `json:"items,omitempty"`
+	// Validations keep their source JSON, including rules that are not
+	// enforced. Constraints reads the others.
+	Validations []json.RawMessage `json:"validations,omitempty"`
 }
 
 type FieldType struct {
-	Type     string `json:"type"`
-	LinkType string `json:"linkType,omitempty"`
+	Type        string            `json:"type"`
+	LinkType    string            `json:"linkType,omitempty"`
+	Validations []json.RawMessage `json:"validations,omitempty"`
 }
 
 // Fields maps field IDs to locale codes and preserves the JSON values of each translation.

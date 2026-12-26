@@ -159,8 +159,15 @@ func parsePublicURL(value string) (string, error) {
 }
 
 func loadFixture(seedPath, importFile, assetFiles string, stderr io.Writer) (*seed.Seed, error) {
+	report := func(warnings []string) {
+		for _, warning := range warnings {
+			fmt.Fprintf(stderr, "foliolet: warning: %s\n", warning)
+		}
+	}
 	if importFile == "" {
-		return seed.Load(seedPath)
+		fixture, warnings, err := seed.Load(seedPath)
+		report(warnings)
+		return fixture, err
 	}
 	var checkDownload func(name string) error
 	if assetFiles != "" {
@@ -172,9 +179,7 @@ func loadFixture(seedPath, importFile, assetFiles string, stderr io.Writer) (*se
 		checkDownload = func(name string) error { return files.CheckDownload(root.FS(), name) }
 	}
 	fixture, warnings, err := seed.LoadExport(importFile, checkDownload)
-	for _, warning := range warnings {
-		fmt.Fprintf(stderr, "foliolet: warning: %s\n", warning)
-	}
+	report(warnings)
 	return fixture, err
 }
 

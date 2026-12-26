@@ -12,7 +12,7 @@ import (
 
 func openControls(t *testing.T) (*controls, http.Handler) {
 	t.Helper()
-	fixture, err := seed.Load("../../testdata/seeds/populated")
+	fixture, _, err := seed.Load("../../testdata/seeds/populated")
 	if err != nil {
 		t.Fatal(err)
 	}
