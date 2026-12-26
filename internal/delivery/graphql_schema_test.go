@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/99designs/gqlgen/graphql/introspection"
 	"github.com/ykzts/foliolet/internal/seed"
 )
 
@@ -14,8 +15,8 @@ func TestGraphQLSchemaNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if schema.QueryType().Fields["pressRelease"] == nil || schema.QueryType().Fields["pressReleaseCollection"] == nil {
-		t.Fatalf("unexpected GraphQL query fields: %v", schema.QueryType().Fields)
+	if schema.document.Query.Fields.ForName("pressRelease") == nil || schema.document.Query.Fields.ForName("pressReleaseCollection") == nil {
+		t.Fatalf("unexpected GraphQL query fields: %v", schema.document.Query.Fields)
 	}
 
 	for _, tc := range []struct {
@@ -36,5 +37,22 @@ func TestGraphQLSchemaNames(t *testing.T) {
 				t.Fatalf("buildGraphQLSchema error = %v, want a conflict mentioning %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestGraphQLFullIntrospection(t *testing.T) {
+	schema, err := buildGraphQLSchema([]seed.ContentType{{ID: "article"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := graphRequest{Query: introspection.NewQuery(introspection.QueryOptions{OneOf: true})}
+	operation, errs := request.prepare(schema.document)
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	execution := graphExecution{schema: schema, operation: operation, remaining: maxGraphQLCost}
+	result := execution.object("Query", nil, operation.Operation.SelectionSet, nil)
+	if len(execution.errors) > 0 || result["__schema"] == nil {
+		t.Fatalf("introspection failed: %v", execution.errors)
 	}
 }

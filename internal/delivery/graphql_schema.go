@@ -1,110 +1,112 @@
 package delivery
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
-	"github.com/ccbrown/api-fu/graphql"
-	"github.com/ccbrown/api-fu/graphql/ast"
+	"github.com/vektah/gqlparser/v2"
+	"github.com/vektah/gqlparser/v2/ast"
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/store"
 )
 
-var graphDateTime = &graphql.ScalarType{
-	Name: "DateTime",
-	LiteralCoercion: func(value ast.Value) any {
-		return graphDateValue(graphql.StringType.LiteralCoercion(value))
-	},
-	VariableValueCoercion: graphDateValue,
-	ResultCoercion:        graphDateValue,
+type graphSchema struct {
+	document   *ast.Schema
+	resolvers  map[string]map[string]graphResolve
+	entryNames map[string]string
 }
 
-func graphDateValue(value any) any {
-	if text, ok := value.(string); ok {
-		if _, err := seed.ParseDate(text); err == nil {
-			return text
-		}
+type graphResolve func(graphField) (any, error)
+
+type graphField struct {
+	read   *graphRead
+	source any
+	args   map[string]any
+}
+
+func buildGraphQLSchema(models []seed.ContentType) (*graphSchema, error) {
+	schema := &graphSchema{
+		resolvers: map[string]map[string]graphResolve{
+			"Query": {},
+			"Sys": {
+				"id": func(field graphField) (any, error) { return field.source, nil },
+			},
+			"Asset": {
+				"sys":         resolveGraphSys,
+				"title":       graphScalarField("title", stringValue),
+				"description": graphScalarField("description", stringValue),
+				"url":         resolveGraphAssetURL,
+			},
+		},
+		entryNames: make(map[string]string, len(models)),
 	}
-	return nil
-}
-
-func buildGraphQLSchema(models []seed.ContentType) (*graphql.Schema, error) {
-	sys := &graphql.ObjectType{Name: "Sys", Fields: graphFields{
-		"id": {Type: graphql.NewNonNullType(graphql.StringType), Resolve: func(field graphql.FieldContext) (any, error) {
-			return field.Object.(string), nil
-		}},
-	}}
-	sysField := &graphql.FieldDefinition{Type: graphql.NewNonNullType(sys), Resolve: func(field graphql.FieldContext) (any, error) {
-		return field.Object.(graphNode).data.ID, nil
-	}}
-	entry := &graphql.InterfaceType{Name: "Entry", Fields: graphFields{"sys": sysField}}
-	asset := &graphql.ObjectType{Name: "Asset", Fields: graphFields{
-		"sys":         sysField,
-		"title":       graphScalarField("title", stringValue),
-		"description": graphScalarField("description", stringValue),
-		"url":         {Type: graphql.StringType, Arguments: graphLocaleArguments(), Resolve: resolveGraphAssetURL},
-	}}
-	query := &graphql.ObjectType{Name: "Query", Fields: graphFields{}}
-	sysFilter := &graphql.InputObjectType{Name: "SysFilter", Fields: graphArguments{
-		"id": {Type: graphql.StringType},
-	}}
-	addGraphQueries(query, "asset", asset, sysFilter, store.Asset, seed.ContentType{})
-
-	types := make(map[string]*graphql.ObjectType, len(models))
+	var types, root strings.Builder
+	types.WriteString(`
+		scalar DateTime
+		type Sys { id: String! }
+		interface Entry { sys: Sys! }
+		input SysFilter { id: String }
+		type Asset {
+			sys: Sys!
+			title(locale: String): String
+			description(locale: String): String
+			url(locale: String): String
+		}
+	`)
+	schema.addQueries(&types, &root, "asset", "Asset", store.Asset, seed.ContentType{})
 	for _, model := range models {
 		name := graphName(model.ID, true)
 		if name == "" {
 			return nil, fmt.Errorf("content type %q does not produce a GraphQL name", model.ID)
 		}
-		types[model.ID] = &graphql.ObjectType{
-			Name: name, Description: model.Description, Fields: graphFields{"sys": sysField},
-			ImplementedInterfaces: []*graphql.InterfaceType{entry},
-			IsTypeOf: func(value any) bool {
-				node, ok := value.(graphNode)
-				return ok && node.data.ContentType == model.ID
-			},
-		}
+		schema.entryNames[model.ID] = name
 	}
-
 	for _, model := range models {
-		object := types[model.ID]
+		name := schema.entryNames[model.ID]
+		if model.Description != "" {
+			description, _ := json.Marshal(model.Description)
+			fmt.Fprintln(&types, string(description))
+		}
+		fmt.Fprintf(&types, "type %s implements Entry { sys: Sys!\n", name)
+		fields := map[string]graphResolve{"sys": resolveGraphSys}
 		names := map[string]string{"sys": "the built-in sys field"}
 		for _, field := range model.Fields {
-			definition := graphModelField(field, entry, asset, types)
-			if definition == nil {
+			output, args, resolve := schema.modelField(field)
+			if resolve == nil {
 				continue
 			}
-			name := graphName(field.ID, false)
-			if name == "" {
+			fieldName := graphName(field.ID, false)
+			if fieldName == "" {
 				return nil, fmt.Errorf("field %q on %q does not produce a GraphQL name", field.ID, model.ID)
 			}
-			if original, used := names[name]; used {
-				return nil, fmt.Errorf("field %q on %q conflicts with %s at GraphQL field %q", field.ID, model.ID, original, name)
+			if original, used := names[fieldName]; used {
+				return nil, fmt.Errorf("field %q on %q conflicts with %s at GraphQL field %q", field.ID, model.ID, original, fieldName)
 			}
-			names[name] = fmt.Sprintf("field %q", field.ID)
-			object.Fields[name] = definition
+			names[fieldName] = fmt.Sprintf("field %q", field.ID)
+			fields[fieldName] = resolve
+			fmt.Fprintf(&types, "%s(%s): %s\n", fieldName, args, output)
 		}
+		types.WriteString("}\n")
+		schema.resolvers[name] = fields
 
-		root := graphName(model.ID, false)
-		for _, name := range []string{root, root + "Collection"} {
-			if _, used := query.Fields[name]; used {
-				return nil, fmt.Errorf("content type %q conflicts with GraphQL query field %q", model.ID, name)
+		rootName := graphName(model.ID, false)
+		for _, field := range []string{rootName, rootName + "Collection"} {
+			if _, used := schema.resolvers["Query"][field]; used {
+				return nil, fmt.Errorf("content type %q conflicts with GraphQL query field %q", model.ID, field)
 			}
 		}
-		addGraphQueries(query, root, object, sysFilter, store.Entry, model)
+		schema.addQueries(&types, &root, rootName, name, store.Entry, model)
 	}
 
-	return graphql.NewSchema(&graphql.SchemaDefinition{
-		Query: query,
-		Directives: map[string]*graphql.DirectiveDefinition{
-			"include": graphql.IncludeDirective,
-			"skip":    graphql.SkipDirective,
-		},
-	})
+	fmt.Fprintf(&types, "type Query {\n%s}\n", root.String())
+	var err error
+	schema.document, err = gqlparser.LoadSchema(&ast.Source{Name: "seeded GraphQL schema", Input: types.String()})
+	if err != nil {
+		return nil, err
+	}
+	return schema, nil
 }
-
-type graphFields = map[string]*graphql.FieldDefinition
-type graphArguments = map[string]*graphql.InputValueDefinition
 
 // graphName translates model and field IDs to PascalCase and lower camel case.
 func graphName(id string, upper bool) string {
@@ -122,111 +124,90 @@ func graphName(id string, upper bool) string {
 	return strings.Join(words, "")
 }
 
-func graphLocaleArguments() graphArguments {
-	return graphArguments{"locale": {Type: graphql.StringType}}
-}
-
-func graphReadArguments() graphArguments {
-	args := graphLocaleArguments()
-	args["preview"] = &graphql.InputValueDefinition{Type: graphql.BooleanType}
-	return args
-}
-
-func graphModelField(field seed.FieldDefinition, entry *graphql.InterfaceType, asset *graphql.ObjectType, types map[string]*graphql.ObjectType) *graphql.FieldDefinition {
+func (schema *graphSchema) modelField(field seed.FieldDefinition) (string, string, graphResolve) {
+	const locale = "locale: String"
+	const link = locale + ", preview: Boolean"
 	switch {
 	case field.Type == "Link" && field.LinkType == "Asset":
-		return graphLinkField(field.ID, store.Asset, asset, "")
+		return "Asset", link, graphLinkField(field.ID, store.Asset, "")
 	case field.Type == "Link" && field.LinkType == "Entry":
-		if target := types[field.LinkTarget]; target != nil {
-			return graphLinkField(field.ID, store.Entry, target, field.LinkTarget)
+		if target := graphLinkTarget(field.Validations); schema.entryNames[target] != "" {
+			return schema.entryNames[target], link, graphLinkField(field.ID, store.Entry, target)
 		}
-		return graphLinkField(field.ID, store.Entry, entry, "")
+		return "Entry", link, graphLinkField(field.ID, store.Entry, "")
 	case field.Type == "Text":
-		return graphScalarField(field.ID, stringValue)
+		return "String", locale, graphScalarField(field.ID, stringValue)
 	default:
 		kind := modelValueKind(field.Type)
-		if graphScalarType(kind) == nil {
-			return nil
+		if scalar := graphScalarType(kind); scalar != "" {
+			return scalar, locale, graphScalarField(field.ID, kind)
 		}
-		return graphScalarField(field.ID, kind)
+		return "", "", nil
 	}
 }
 
-func graphScalarType(kind valueKind) graphql.Type {
+func graphLinkTarget(validations []json.RawMessage) string {
+	for _, raw := range validations {
+		var validation struct {
+			Types []string `json:"linkContentType"`
+		}
+		if json.Unmarshal(raw, &validation) == nil && len(validation.Types) != 0 {
+			if len(validation.Types) == 1 {
+				return validation.Types[0]
+			}
+			break
+		}
+	}
+	return ""
+}
+
+func graphScalarType(kind valueKind) string {
 	switch kind {
 	case stringValue:
-		return graphql.StringType
+		return "String"
 	case integerValue:
-		return graphql.IntType
+		return "Int"
 	case numberValue:
-		return graphql.FloatType
+		return "Float"
 	case dateValue:
-		return graphDateTime
+		return "DateTime"
 	case booleanValue:
-		return graphql.BooleanType
+		return "Boolean"
 	default:
-		return nil
+		return ""
 	}
 }
 
-func addGraphQueries(query *graphql.ObjectType, name string, item *graphql.ObjectType, sysFilter *graphql.InputObjectType, kind store.Kind, model seed.ContentType) {
-	singleArgs := graphReadArguments()
-	singleArgs["id"] = &graphql.InputValueDefinition{Type: graphql.NewNonNullType(graphql.StringType)}
-	query.Fields[name] = &graphql.FieldDefinition{
-		Type: item, Arguments: singleArgs, Resolve: resolveGraphEntry(kind, model.ID),
-	}
+func (schema *graphSchema) addQueries(types, root *strings.Builder, name, item string, kind store.Kind, model seed.ContentType) {
+	fmt.Fprintf(root, "%s(id: String!, locale: String, preview: Boolean): %s\n", name, item)
+	fmt.Fprintf(root, "%sCollection(locale: String, preview: Boolean, where: %sFilter, order: [%sOrder!], skip: Int = 0, limit: Int = %d): %sCollection\n",
+		name, item, item, collectionLimit, item)
+	fmt.Fprintf(types, "type %sCollection { total: Int!, skip: Int!, limit: Int!, items: [%s]! }\n", item, item)
 
-	filter := &graphql.InputObjectType{Name: item.Name + "Filter", Fields: graphArguments{
-		"sys": {Type: sysFilter},
-	}}
-	order := &graphql.EnumType{Name: item.Name + "Order", Values: make(map[string]*graphql.EnumValueDefinition)}
-	addGraphOrder(order, "sys_id", "sys.id")
+	var order strings.Builder
+	order.WriteString("sys_id_ASC sys_id_DESC\n")
+	fmt.Fprintf(types, "input %sFilter { sys: SysFilter\n", item)
 	for _, field := range model.Fields {
 		scalar := graphScalarType(modelValueKind(field.Type))
-		if scalar == nil {
+		if scalar == "" {
 			continue
 		}
 		fieldName := graphName(field.ID, false)
-		filter.Fields[fieldName] = &graphql.InputValueDefinition{Type: scalar}
-		addGraphOrder(order, fieldName, "fields."+field.ID)
+		fmt.Fprintf(types, "%s: %s\n", fieldName, scalar)
+		fmt.Fprintf(&order, "%s_ASC %s_DESC\n", fieldName, fieldName)
 	}
+	fmt.Fprintf(types, "}\nenum %sOrder { %s}\n", item, order.String())
 
-	args := graphReadArguments()
-	args["where"] = &graphql.InputValueDefinition{Type: filter}
-	args["order"] = &graphql.InputValueDefinition{Type: graphql.NewListType(graphql.NewNonNullType(order))}
-	args["skip"] = &graphql.InputValueDefinition{Type: graphql.IntType, DefaultValue: 0}
-	args["limit"] = &graphql.InputValueDefinition{Type: graphql.IntType, DefaultValue: collectionLimit}
-	query.Fields[name+"Collection"] = &graphql.FieldDefinition{
-		Type:      graphCollectionType(item),
-		Arguments: args,
-		Cost: func(field graphql.FieldCostContext) graphql.FieldCost {
-			return graphql.FieldCost{Resolver: 1, Multiplier: graphLimit(field.Arguments)}
-		},
-		Resolve: resolveGraphCollection(kind, model),
+	schema.resolvers["Query"][name] = resolveGraphEntry(kind, model.ID)
+	schema.resolvers["Query"][name+"Collection"] = resolveGraphCollection(kind, model)
+	schema.resolvers[item+"Collection"] = map[string]graphResolve{
+		"total": func(field graphField) (any, error) { return field.source.(graphCollection).total, nil },
+		"skip":  func(field graphField) (any, error) { return field.source.(graphCollection).skip, nil },
+		"limit": func(field graphField) (any, error) { return field.source.(graphCollection).limit, nil },
+		"items": func(field graphField) (any, error) { return field.source.(graphCollection).items, nil },
 	}
 }
 
-func addGraphOrder(order *graphql.EnumType, name, field string) {
-	order.Values[name+"_ASC"] = &graphql.EnumValueDefinition{Value: sortSpec{field: field}}
-	order.Values[name+"_DESC"] = &graphql.EnumValueDefinition{Value: sortSpec{field: field, descending: true}}
-}
-
-func graphCollectionType(item *graphql.ObjectType) *graphql.ObjectType {
-	return &graphql.ObjectType{Name: item.Name + "Collection", Fields: graphFields{
-		"total": graphCollectionInt(func(page graphCollection) int { return page.total }),
-		"skip":  graphCollectionInt(func(page graphCollection) int { return page.skip }),
-		"limit": graphCollectionInt(func(page graphCollection) int { return page.limit }),
-		"items": {
-			Type: graphql.NewNonNullType(graphql.NewListType(item)),
-			Resolve: func(field graphql.FieldContext) (any, error) {
-				return field.Object.(graphCollection).items, nil
-			},
-		},
-	}}
-}
-
-func graphCollectionInt(read func(graphCollection) int) *graphql.FieldDefinition {
-	return &graphql.FieldDefinition{Type: graphql.NewNonNullType(graphql.IntType), Resolve: func(field graphql.FieldContext) (any, error) {
-		return read(field.Object.(graphCollection)), nil
-	}}
+func resolveGraphSys(field graphField) (any, error) {
+	return field.source.(graphNode).data.ID, nil
 }

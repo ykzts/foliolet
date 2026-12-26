@@ -444,28 +444,43 @@ type searchMatch struct {
 }
 
 func selectPage(tx *store.Tx, view store.View, scope store.Scope, kind store.Kind, query deliveryQuery, catalog store.Catalog, locale localeSelection) (collection, error) {
+	snapshots, total, err := searchSnapshots(tx, view, scope, kind, query, catalog, locale)
+	if err != nil {
+		return collection{}, err
+	}
+	items := make([]resource, 0, len(snapshots))
+	for _, data := range snapshots {
+		items = append(items, describeResource(scope, kind, data, locale))
+	}
+	return collection{
+		Sys: responseSys{Type: "Array"}, Total: total,
+		Skip: query.skip, Limit: query.limit, Items: items,
+	}, nil
+}
+
+func searchSnapshots(tx *store.Tx, view store.View, scope store.Scope, kind store.Kind, query deliveryQuery, catalog store.Catalog, locale localeSelection) ([]store.Snapshot, int, error) {
 	searchLocale := locale
 	if locale.all {
 		var err error
 		if searchLocale, err = selectLocale(catalog, ""); err != nil {
-			return collection{}, err
+			return nil, 0, err
 		}
 	}
 	plan, err := compileQuery(query, catalog, searchLocale)
 	if err != nil {
-		return collection{}, fmt.Errorf("%w: %s", errInvalidSearch, err)
+		return nil, 0, fmt.Errorf("%w: %s", errInvalidSearch, err)
 	}
 
 	plan.search.View = view
 	candidates, err := tx.Search(scope, kind, plan.search)
 	if err != nil {
-		return collection{}, err
+		return nil, 0, err
 	}
 	candidates = slices.DeleteFunc(candidates, func(candidate store.Candidate) bool { return !plan.matches(candidate) })
 	for _, reference := range plan.references {
 		candidates, err = reference.filter(tx, scope, candidates)
 		if err != nil {
-			return collection{}, err
+			return nil, 0, err
 		}
 	}
 	var matches []searchMatch
@@ -485,18 +500,8 @@ func selectPage(tx *store.Tx, view store.View, scope store.Scope, kind store.Kin
 	for _, match := range matches[start : start+size] {
 		ids = append(ids, match.id)
 	}
-	resources, err := tx.ListSnapshots(view, scope, kind, ids)
-	if err != nil {
-		return collection{}, err
-	}
-	items := make([]resource, 0, size)
-	for _, data := range resources {
-		items = append(items, describeResource(scope, kind, data, locale))
-	}
-	return collection{
-		Sys: responseSys{Type: "Array"}, Total: len(matches),
-		Skip: query.skip, Limit: query.limit, Items: items,
-	}, nil
+	snapshots, err := tx.ListSnapshots(view, scope, kind, ids)
+	return snapshots, len(matches), err
 }
 
 func (plan filterPlan) matches(candidate store.Candidate) bool {

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/ccbrown/api-fu/graphql"
+	"github.com/99designs/gqlgen/graphql"
 	"github.com/ykzts/foliolet/internal/files"
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/store"
@@ -28,7 +28,7 @@ type graphRead struct {
 }
 
 type graphNode struct {
-	data   seed.Resource
+	data   store.Snapshot
 	locale localeSelection
 }
 
@@ -39,15 +39,11 @@ type graphCollection struct {
 	items []graphNode
 }
 
-func graphReader(field graphql.FieldContext) *graphRead {
-	return field.Context.Value(graphReadKey{}).(*graphRead)
-}
-
-func (read *graphRead) locale(field graphql.FieldContext, parent localeSelection) (localeSelection, error) {
-	if preview, _ := field.Arguments["preview"].(bool); preview {
+func (read *graphRead) locale(field graphField, parent localeSelection) (localeSelection, error) {
+	if preview, _ := field.args["preview"].(bool); preview {
 		return localeSelection{}, errGraphQLPreview
 	}
-	code, explicit := field.Arguments["locale"].(string)
+	code, explicit := field.args["locale"].(string)
 	if explicit && (code == "" || code == "*") {
 		return localeSelection{}, errors.New("GraphQL locale must name a configured locale")
 	}
@@ -66,7 +62,7 @@ func (read *graphRead) locale(field graphql.FieldContext, parent localeSelection
 }
 
 func (read *graphRead) node(kind store.Kind, id, contentType string, locale localeSelection) (any, error) {
-	data, err := read.tx.GetPublished(store.Key{Scope: read.scope, Kind: kind, ID: id})
+	data, err := read.tx.GetSnapshot(store.PublishedView, store.Key{Scope: read.scope, Kind: kind, ID: id})
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, nil
@@ -79,21 +75,21 @@ func (read *graphRead) node(kind store.Kind, id, contentType string, locale loca
 	}
 }
 
-func resolveGraphEntry(kind store.Kind, contentType string) func(graphql.FieldContext) (any, error) {
-	return func(field graphql.FieldContext) (any, error) {
-		read := graphReader(field)
+func resolveGraphEntry(kind store.Kind, contentType string) func(graphField) (any, error) {
+	return func(field graphField) (any, error) {
+		read := field.read
 		locale, err := read.locale(field, localeSelection{})
 		if err != nil {
 			return nil, err
 		}
-		return read.node(kind, field.Arguments["id"].(string), contentType, locale)
+		return read.node(kind, field.args["id"].(string), contentType, locale)
 	}
 }
 
-func graphLinkField(name string, kind store.Kind, target graphql.Type, contentType string) *graphql.FieldDefinition {
-	return &graphql.FieldDefinition{Type: target, Arguments: graphReadArguments(), Resolve: func(field graphql.FieldContext) (any, error) {
-		read := graphReader(field)
-		parent := field.Object.(graphNode)
+func graphLinkField(name string, kind store.Kind, contentType string) graphResolve {
+	return func(field graphField) (any, error) {
+		read := field.read
+		parent := field.source.(graphNode)
 		locale, err := read.locale(field, parent.locale)
 		if err != nil {
 			return nil, err
@@ -105,12 +101,12 @@ func graphLinkField(name string, kind store.Kind, target graphql.Type, contentTy
 			return nil, nil
 		}
 		return read.node(kind, reference.Sys.ID, contentType, locale)
-	}}
+	}
 }
 
-func graphFieldValue(field graphql.FieldContext, name string) (json.RawMessage, error) {
-	node := field.Object.(graphNode)
-	locale, err := graphReader(field).locale(field, node.locale)
+func graphFieldValue(field graphField, name string) (json.RawMessage, error) {
+	node := field.source.(graphNode)
+	locale, err := field.read.locale(field, node.locale)
 	if err != nil {
 		return nil, err
 	}
@@ -118,8 +114,8 @@ func graphFieldValue(field graphql.FieldContext, name string) (json.RawMessage, 
 	return raw, nil
 }
 
-func graphScalarField(name string, kind valueKind) *graphql.FieldDefinition {
-	return &graphql.FieldDefinition{Type: graphScalarType(kind), Arguments: graphLocaleArguments(), Resolve: func(field graphql.FieldContext) (any, error) {
+func graphScalarField(name string, kind valueKind) graphResolve {
+	return func(field graphField) (any, error) {
 		raw, err := graphFieldValue(field, name)
 		if err != nil {
 			return nil, err
@@ -142,15 +138,15 @@ func graphScalarField(name string, kind valueKind) *graphql.FieldDefinition {
 		default:
 			return value.text, nil
 		}
-	}}
+	}
 }
 
-func resolveGraphAssetURL(field graphql.FieldContext) (any, error) {
+func resolveGraphAssetURL(field graphField) (any, error) {
 	raw, err := graphFieldValue(field, "file")
 	if err != nil {
 		return nil, err
 	}
-	read := graphReader(field)
+	read := field.read
 	var file struct {
 		URL string `json:"url"`
 	}
@@ -163,25 +159,18 @@ func resolveGraphAssetURL(field graphql.FieldContext) (any, error) {
 	return file.URL, nil
 }
 
-func graphLimit(args map[string]any) int {
-	if limit, ok := args["limit"].(int); ok {
-		return limit
-	}
-	return collectionLimit
-}
-
-func resolveGraphCollection(kind store.Kind, model seed.ContentType) func(graphql.FieldContext) (any, error) {
-	return func(field graphql.FieldContext) (any, error) {
-		read := graphReader(field)
+func resolveGraphCollection(kind store.Kind, model seed.ContentType) func(graphField) (any, error) {
+	return func(field graphField) (any, error) {
+		read := field.read
 		locale, err := read.locale(field, localeSelection{})
 		if err != nil {
 			return nil, err
 		}
-		query, err := graphSearch(field.Arguments, model)
+		query, err := graphSearch(field.args, model)
 		if err != nil {
 			return nil, err
 		}
-		resources, total, err := searchPublishedPage(read.tx, read.scope, kind, query, read.catalog, locale)
+		resources, total, err := searchSnapshots(read.tx, store.PublishedView, read.scope, kind, query, read.catalog, locale)
 		if errors.Is(err, errInvalidSearch) {
 			return nil, err
 		}
@@ -197,28 +186,70 @@ func resolveGraphCollection(kind store.Kind, model seed.ContentType) func(graphq
 }
 
 func graphSearch(args map[string]any, model seed.ContentType) (deliveryQuery, error) {
-	skip, _ := args["skip"].(int)
-	query := deliveryQuery{contentType: model.ID, skip: skip, limit: graphLimit(args)}
-	if query.skip < 0 {
-		return deliveryQuery{}, errors.New("GraphQL skip must be non-negative")
+	skip, err := graphql.UnmarshalInt32(args["skip"])
+	if err != nil || skip < 0 {
+		return deliveryQuery{}, errors.New("GraphQL skip must be a non-negative Int")
 	}
-	if query.limit < 0 || query.limit > maxCollectionLimit {
+	limit := int32(collectionLimit)
+	if args["limit"] != nil {
+		limit, err = graphql.UnmarshalInt32(args["limit"])
+	}
+	if err != nil || limit < 0 || limit > maxCollectionLimit {
 		return deliveryQuery{}, fmt.Errorf("GraphQL limit must be between 0 and %d", maxCollectionLimit)
 	}
-	if terms, ok := args["order"].([]any); ok {
-		for _, value := range terms {
-			query.order = append(query.order, value.(sortSpec))
-		}
-	}
+	query := deliveryQuery{contentType: model.ID, skip: int(skip), limit: int(limit)}
 	where, _ := args["where"].(map[string]any)
 	sys, _ := where["sys"].(map[string]any)
 	if id, ok := sys["id"].(string); ok {
 		query.filters = append(query.filters, filterSpec{field: "sys.id", operand: id})
 	}
+	order, err := graphOrder(args["order"], model)
+	if err != nil {
+		return deliveryQuery{}, err
+	}
+	query.order = order
 	for _, field := range model.Fields {
-		if value := where[graphName(field.ID, false)]; value != nil && graphScalarType(modelValueKind(field.Type)) != nil {
-			query.filters = append(query.filters, filterSpec{field: "fields." + field.ID, operand: fmt.Sprint(value)})
+		kind := modelValueKind(field.Type)
+		value := where[graphName(field.ID, false)]
+		if value == nil || graphScalarType(kind) == "" {
+			continue
 		}
+		if kind == integerValue {
+			if _, err := graphql.UnmarshalInt32(value); err != nil {
+				return deliveryQuery{}, fmt.Errorf("%s expects a GraphQL Int", field.ID)
+			}
+		}
+		query.filters = append(query.filters, filterSpec{field: "fields." + field.ID, operand: fmt.Sprint(value)})
 	}
 	return query, nil
+}
+
+func graphOrder(value any, model seed.ContentType) ([]sortSpec, error) {
+	if value == nil {
+		return nil, nil
+	}
+	terms, ok := value.([]any)
+	if !ok {
+		terms = []any{value}
+	}
+	fields := map[string]string{"sys_id": "sys.id"}
+	for _, field := range model.Fields {
+		if graphScalarType(modelValueKind(field.Type)) != "" {
+			fields[graphName(field.ID, false)] = "fields." + field.ID
+		}
+	}
+	order := make([]sortSpec, 0, len(terms))
+	for _, term := range terms {
+		name, _ := term.(string)
+		separator := strings.LastIndexByte(name, '_')
+		if separator < 0 {
+			return nil, fmt.Errorf("Unsupported GraphQL order %q", name)
+		}
+		field, suffix := fields[name[:separator]], name[separator+1:]
+		if field == "" || (suffix != "ASC" && suffix != "DESC") {
+			return nil, fmt.Errorf("Unsupported GraphQL order %q", name)
+		}
+		order = append(order, sortSpec{field: field, descending: suffix == "DESC"})
+	}
+	return order, nil
 }

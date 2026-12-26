@@ -53,28 +53,6 @@ const exportJSON = `{
 	"entries": [ENTRY]
 }`
 
-func TestLoadExportReadsGraphQLLinkTargets(t *testing.T) {
-	const field = `{"id": "author", "type": "Link", "linkType": "Entry"}`
-	const withValidation = `{"id": "author", "type": "Link", "linkType": "Entry",
-		"validations": [{"linkContentType": ["author"]}]}`
-	content := strings.Replace(exportJSON, `{"id": "title", "type": "Symbol"}`, field, 1)
-	content = strings.Replace(content, "ENTRY", "", 1)
-	original, _, err := loadExport(t, content)
-	if err != nil {
-		t.Fatal(err)
-	}
-	imported, _, err := loadExport(t, strings.Replace(content, field, withValidation, 1))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := imported.ContentTypes[0].Fields[0].LinkTarget; got != "author" {
-		t.Fatalf("LinkTarget = %q, want author", got)
-	}
-	if encodeSeed(t, imported) != encodeSeed(t, original) {
-		t.Fatal("GraphQL link metadata changed the encoded seed used by existing database files")
-	}
-}
-
 func TestLoadExportPublicationStates(t *testing.T) {
 	const both = `{"title": {"en-US": "Title", "de": "Titel"}}`
 	const english = `{"title": {"en-US": "Title"}}`

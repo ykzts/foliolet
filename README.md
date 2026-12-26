@@ -157,6 +157,7 @@ environment `main`.
 | Area | Local support |
 | --- | --- |
 | Delivery | Published entries, asset metadata and local asset files, locale fallback, includes, filters, field selection, pagination and synchronization |
+| GraphQL | Published entry and asset queries, linked resources, filters, ordering and pagination |
 | Preview | Drafts of the same resources on a separate address, if enabled |
 | Management | Seeded catalog lookups, entry and asset metadata drafts, version checks, publish and unpublish |
 | Webhooks | Entry and asset subscriptions from a file or the Management API, optional retries and duplicates, and outcome checks |
@@ -420,6 +421,94 @@ and the [health checks](#health-checks) are not available on its address.
 [Local asset files](#local-asset-files) are, and their URLs use the preview
 address unless `--public-url` is set. Content source maps and Timeline Preview
 are not supported.
+
+## GraphQL Content API
+
+Query the same published data as Delivery at `/content/v1/spaces/<space>` or
+`/content/v1/spaces/<space>/environments/<environment>`. The shorter route
+uses the seed's environment. Send `query`, `variables`, and `operationName` in
+a JSON POST body or as GET parameters, with `variables` encoded as a JSON
+object. Local clients can use dummy access tokens as with Delivery.
+
+Run the example model with `foliolet serve --seed testdata/seeds/graphql`.
+The following named query looks up a localized page of featured articles.
+The seed's two featured publications both count toward `total`.
+
+```sh
+graphql=http://127.0.0.1:8080/content/v1/spaces/fixtures
+curl -sS "$graphql" -H 'Content-Type: application/json' --data-binary @- <<'JSON'
+{
+  "operationName": "List",
+  "variables": {"locale": "en-GB", "limit": 1, "featured": true},
+  "query": "query List($locale: String!, $limit: Int!, $featured: Boolean!) { articleCollection(locale: $locale, where: { featured: $featured }, order: rank_DESC, limit: $limit) { total skip limit items { sys { id } title author { name } hero { url } } } }"
+}
+JSON
+```
+
+The detail query requests `second`, whose author link initially resolves to
+`null`.
+
+```sh
+curl -sS "$graphql/environments/main" -H 'Content-Type: application/json' --data-binary @- <<'JSON'
+{
+  "operationName": "Detail",
+  "variables": {"id": "second"},
+  "query": "query Detail($id: String!) { article(id: $id) { sys { id } title author { name } } }"
+}
+JSON
+```
+
+Create and publish the missing author through Management, then rerun the
+detail query. The draft leaves `author` at `null` until publication, when
+`author.name` becomes `Ada`. The [reset control](#local-test-controls) restores
+the missing-link response. The commands use `jq` to extract the draft version.
+
+```sh
+author=http://127.0.0.1:8080/spaces/fixtures/environments/main/entries/missing
+version=$(curl -fsS -X PUT "$author" \
+  -H 'Content-Type: application/vnd.contentful.management.v1+json' \
+  -H 'X-Contentful-Content-Type: author' \
+  -d '{"fields":{"name":{"en-US":"Ada"}}}' | jq -r '.sys.version')
+curl -fsS -X PUT "$author/published" \
+  -H 'Content-Type: application/vnd.contentful.management.v1+json' \
+  -H "X-Contentful-Version: $version"
+```
+
+An unknown field yields a GraphQL `errors` array. Try this selection against
+the same model.
+
+```sh
+curl -sS --get "$graphql" --data-urlencode 'query={ article(id: "second") { unknownField } }'
+```
+
+### Supported GraphQL subset
+
+- Each model ID gives an object type such as `Article` and root fields such
+  as `article(id: String!)` and `articleCollection`. Field and root names use
+  lower camel case, and type names use PascalCase. Dashes, underscores, and
+  periods separate words. Invalid generated names and name collisions return a
+  GraphQL schema error for the catalog. Introspection exposes the generated schema.
+- Entries expose `sys.id`, Symbol and Text as `String`, Integer as 32-bit
+  `Int`, Number as `Float`, Boolean, Date as `DateTime`, and single Entry and
+  Asset links. Add `"validations": [{"linkContentType": ["author"]}]` to
+  a Link field to expose one declared target type directly. Other Entry links
+  use the `Entry` interface with `sys` and inline fragments for model fields.
+  Missing, unpublished, and wrong-type targets return `null`. Assets expose
+  `sys.id`, `title`, `description`, and `url`, plus `asset` and `assetCollection`
+  root fields. Asset URLs expand local paths and use HTTPS for protocol-relative
+  URLs. Arrays, location, object, rich text, and cross-space references are
+  omitted from the schema.
+- Collections accept equality filters for Symbol, Integer, Number, Boolean,
+  Date, and `sys` as in `where: {sys: {id: "intro"}}`. Order by these same
+  properties with enum values such as `title_ASC`, `rank_DESC`, and
+  `sys_id_ASC`. The default follows Delivery's publication order. `skip`
+  defaults to 0, `limit` defaults to 100 and caps at 1000, and `total` counts
+  matches before pagination.
+- `locale` cascades from the root through linked resources and can be set on
+  individual fields. Delivery's default locale and fallback rules apply,
+  including for filters and sort keys. Only published snapshots are visible.
+  `preview: true`, mutations, and subscriptions return GraphQL errors.
+  To read drafts, use the REST [Preview API](#preview-api).
 
 ## Native seed format
 

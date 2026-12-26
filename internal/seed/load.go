@@ -42,41 +42,11 @@ func Load(path string) (*Seed, []string, error) {
 }
 
 func (input manifest) seed(entries, assets []Resource) *Seed {
-	var models []ContentType
-	if input.ContentTypes != nil {
-		models = make([]ContentType, 0, len(input.ContentTypes))
-	}
-	for _, document := range input.ContentTypes {
-		model := document.ContentType
-		for _, field := range document.Fields {
-			definition := field.FieldDefinition
-			if field.Type == "Link" && field.LinkType == "Entry" {
-				definition.LinkTarget = singleLinkTarget(field.Validations)
-			}
-			model.Fields = append(model.Fields, definition)
-		}
-		models = append(models, model)
-	}
 	return &Seed{
 		Space: input.Space, Environment: input.Environment,
-		Locales: input.Locales, ContentTypes: models,
+		Locales: input.Locales, ContentTypes: input.ContentTypes,
 		Entries: entries, Assets: assets,
 	}
-}
-
-func singleLinkTarget(validations []json.RawMessage) string {
-	for _, raw := range validations {
-		var validation struct {
-			Types []string `json:"linkContentType"`
-		}
-		if json.Unmarshal(raw, &validation) == nil && len(validation.Types) > 0 {
-			if len(validation.Types) == 1 {
-				return validation.Types[0]
-			}
-			return ""
-		}
-	}
-	return ""
 }
 
 func readJSON(path string, destination any, strict bool) error {

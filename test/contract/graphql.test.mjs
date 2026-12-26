@@ -92,7 +92,10 @@ test("GraphQL lists and follows published links using the Delivery locale and se
 });
 
 test("GraphQL validates requests and exposes the supported schema through introspection", async (t) => {
-  const { baseURL } = await startFoliolet(t, { seedDirectory });
+  const { baseURL, previewURL } = await startFoliolet(t, { seedDirectory, preview: true });
+  const previewDraft = await request(previewURL, "/spaces/fixtures/entries/draft");
+  assert.equal(previewDraft.status, 200);
+  assert.equal((await previewDraft.json()).fields.title, "Draft");
   const metadata = await data(baseURL, `{
     __type(name: "Article") { fields { name } }
     __schema { queryType { fields { name } } mutationType { name } subscriptionType { name } }
@@ -108,11 +111,11 @@ test("GraphQL validates requests and exposes the supported schema through intros
 
   for (const [document, message] of [
     ["{ article(id: \"intro\") { invalidField } }", /invalidField/i],
-    ["{ article(id: \"intro\") { title { id } } }", /title|selection/i],
+    ["{ article(id: \"intro\") { title { id } } }", /String|title|selection/i],
     ["{ article(id: \"intro\") { author } }", /author|selection/i],
     ["{ articleCollection(where: {extra: 1}) { total } }", /ArticleFilter/i],
-    ["mutation { article(id: \"intro\") { title } }", /unsupported operation/i],
-    ["subscription { article(id: \"intro\") { title } }", /unsupported operation/i],
+    ["mutation { article(id: \"intro\") { title } }", /operation|mutation/i],
+    ["subscription { article(id: \"intro\") { title } }", /operation|subscription/i],
     ["{ article(id: \"draft\", preview: true) { title } }", /preview/i],
     ["{ articleCollection(preview: true) { total } }", /preview/i],
     ["{ article(id: \"intro\") { author(preview: true) { name } } }", /preview/i],
@@ -128,7 +131,17 @@ test("GraphQL validates requests and exposes the supported schema through intros
   const ambiguous = await query(baseURL, "query A { __typename } query B { __typename }");
   assert.match(ambiguous.errors?.[0]?.message ?? "", /operation/i);
   const missingVariable = await query(baseURL, "query A($id: String!) { article(id: $id) { title } }");
-  assert.match(missingVariable.errors?.[0]?.message ?? "", /id/i);
+  assert.deepEqual(missingVariable.errors?.[0]?.path, ["variable", "id"]);
+
+  const badBoolean = await query(baseURL, "query A($featured: Boolean!) { articleCollection(where: { featured: $featured }) { total } }", {
+    featured: "true",
+  });
+  assert.deepEqual(badBoolean.errors?.[0]?.path, ["variable", "featured"]);
+
+  assert.deepEqual(await data(baseURL, `query A($include: Boolean!) {
+    article(id: "intro", locale: null) { ...Title @include(if: $include) body @skip(if: $include) }
+  }
+  fragment Title on Article { title }`, { include: true }), { article: { title: "Color" } });
 
   for (const [path, options, status] of [
     [`${graphPath}/environments/missing`, {}, 404],
