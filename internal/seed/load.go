@@ -12,28 +12,33 @@ import (
 )
 
 // Load returns a complete fixture, or an error with the source file and field.
-func Load(path string) (*Seed, error) {
+// The warnings describe validations that are not enforced.
+func Load(path string) (*Seed, []string, error) {
 	manifestPath := filepath.Join(path, "seed.json")
 	var input manifest
 	if err := readJSON(manifestPath, &input, true); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	scope, err := validateManifest(input)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", manifestPath, err)
+		return nil, nil, fmt.Errorf("%s: %w", manifestPath, err)
 	}
 	entries, err := loadResources(path, "entries", input.Entries, scope, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	files := make(localFiles)
 	assets, err := loadResources(path, "assets", input.Assets, scope, files)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	fixture := input.seed(entries, assets)
 	fixture.Files = files
-	return fixture, nil
+	var warnings []string
+	for _, warning := range scope.warnings {
+		warnings = append(warnings, manifestPath+": "+warning)
+	}
+	return fixture, warnings, nil
 }
 
 func (input manifest) seed(entries, assets []Resource) *Seed {

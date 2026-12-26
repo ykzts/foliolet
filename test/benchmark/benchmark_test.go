@@ -27,7 +27,7 @@ func TestGenerateReproducesValidSeeds(t *testing.T) {
 		if data.digest != digest {
 			t.Errorf("seed with %d entries has digest %s, want %s", size, data.digest, digest)
 		}
-		fixture, err := seed.Load(data.dir)
+		fixture, _, err := seed.Load(data.dir)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -108,6 +108,10 @@ usable do change it. Startup fails and leaves the file unchanged in these cases.
 | Not created by Foliolet | Startup still fails |
 | In use by another process | Startup still fails |
 
+The digest includes the [validations](#custom-validations) of the content types.
+A file created from an export by a version that ignored them therefore needs
+`--reset-database` once.
+
 Add `--reset-database` to a single start to discard the stored state. The
 [reset control](#local-test-controls) also replaces the contents of the file
 with the startup seed.
@@ -380,9 +384,11 @@ values. A link may refer to an absent or draft resource.
 Define content types in `contentTypes` with an `id`, optional `name`,
 `description` and `displayField`, and optional `fields`. Each field definition can
 give its `id`, `name`, `type`, `required`, `localized`, `linkType`, and for
-arrays, `items` with a `type` and optional `linkType`. A field without
-`"localized": true` is not localized, and Delivery reads it from the default
-locale. Entries reference a declared content type with `contentType`.
+arrays, `items` with a `type` and optional `linkType`. Fields and `items` can
+also have a list of `validations`, which [limit the values](#custom-validations)
+that can be published. A field without `"localized": true` is not localized, and
+Delivery reads it from the default locale. Entries reference a declared content
+type with `contentType`.
 
 Store resources inline in the manifest's `entries` and `assets` arrays or as
 individual JSON objects in `entries/*.json` and `assets/*.json`. The `id` inside
@@ -480,12 +486,12 @@ Remove personal data and secrets from an export before sharing it.
 | Export section | Handling |
 | --- | --- |
 | `locales` | Code, default, fallback, and optional settings |
-| `contentTypes` | ID, name, description, display field, and field definitions, including unpublished model changes |
+| `contentTypes` | ID, name, description, display field, and field definitions with their [validations](#custom-validations), including unpublished model changes |
 | `entries`, `assets` | Localized fields, links, versions, timestamps, and publication counters |
 | All others | Ignored, including `webhooks`, `roles`, `tags`, `editorInterfaces`, and `releases` |
 
-Field validations, resource tags, and users are also ignored. Exported webhooks
-and their credentials stay inactive. Use `--webhooks` to configure local ones.
+Resource tags and users are also ignored. Exported webhooks and their
+credentials stay inactive. Use `--webhooks` to configure local ones.
 
 ### Publication state
 
@@ -588,7 +594,7 @@ their index to the path.
 | --- | --- | --- |
 | Create or update | Undeclared field IDs | `422 UnknownField` |
 | Create or update | Type and limits of every supplied value | `422 InvalidEntry` |
-| Publish | Both of the above and required fields | `422 ValidationFailed` |
+| Publish | Both of the above, required fields, and [custom validations](#custom-validations) | `422 ValidationFailed` |
 
 Drafts can leave out required fields. A null translation counts as missing.
 
@@ -614,7 +620,46 @@ not in the table accepts every value. An `Array` without `items` accepts every
 list, and a `Link` without a `linkType` accepts entries and assets.
 Startup does not apply these checks to seeds and imported exports, so an entry
 that does not match its content type can be read but not published again.
-Custom field validations such as `in` or `unique` are not supported.
+
+### Custom validations
+
+A content type can restrict its fields further with `validations`, in the
+[format of Contentful](https://www.contentful.com/developers/docs/references/content-management-api/content-types/).
+The rules are the same for native seeds and imported exports.
+
+```json
+{
+  "id": "tags",
+  "type": "Array",
+  "validations": [{"size": {"max": 3}}],
+  "items": {"type": "Symbol", "validations": [{"in": ["go", "web"]}]}
+}
+```
+
+| Rule | Types | Accepted value |
+| --- | --- | --- |
+| `size` | `Symbol`, `Text`, `Array` | From `min` to `max` characters or array elements |
+| `range` | `Integer`, `Number` | From `min` to `max` |
+| `in` | `Symbol`, `Text`, `Integer`, `Number` | One of the listed values |
+
+Both limits are inclusive, and either can be omitted or null. The types apply to
+the field or, for rules in `items`, to each array element.
+
+Publishing checks every supplied value in every locale. Drafts can be saved with
+values that break a rule. Missing and null values pass, so add
+`"required": true` if a field needs a value. An empty string is a value of size 0.
+A rejected publication keeps the version and the published snapshot. The items of
+`details.errors` have the rule as their `name` and contain the `min` and `max` or
+the `expected` values.
+
+Foliolet does not enforce other rules, such as `unique`, `regexp`, `dateRange`, and
+`linkContentType`, or a supported rule on another type. For each of them, a
+warning at startup names the content type and the field. A malformed `size`,
+`range`, or `in` rule on a supported type stops the startup.
+
+Management reads of a content type return all rules as supplied, including those
+that are not enforced and the optional `message`. Error details do not contain the
+`message`.
 
 ### Lists
 

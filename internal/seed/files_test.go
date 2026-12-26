@@ -15,7 +15,8 @@ func TestLoadResolvesLocalFiles(t *testing.T) {
 		dir := t.TempDir()
 		writeFile(t, dir, "seed.json", manifest)
 		writeFile(t, dir, "assets/a.json", asset)
-		return Load(dir)
+		fixture, _, err := Load(dir)
+		return fixture, err
 	}
 	file := func(properties string) string {
 		return `{"file":{"en-US":{"fileName":"a.png",` + properties + `}}}`
