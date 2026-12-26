@@ -433,10 +433,10 @@ breaking changes on `main`. It updates `CHANGELOG.md` and
 `.release-please-manifest.json`. Merge it to publish the release. Do not create
 tags or releases by hand.
 
-The first version is `v0.1.0`. Before `v1.0.0`, features and breaking changes
-increase the minor version, and other changes increase the patch version. To
-choose the next version, include a `Release-As: 1.0.0` footer in the body of a
-pull request before merging it.
+The first version is `v0.1.0`. Before `v1.0.0`, breaking changes increase the
+minor version, and all other changes, including features, increase the patch
+version. To choose the next version, include a `Release-As: 1.0.0` footer in the
+body of a pull request before merging it.
 
 Merging the release pull request creates the tag and a draft release. The
 workflow then builds that tag, pushes the image to GHCR, uploads the archives
