@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/ykzts/foliolet/internal/control"
 	"github.com/ykzts/foliolet/internal/delivery"
 	"github.com/ykzts/foliolet/internal/management"
 	"github.com/ykzts/foliolet/internal/seed"
@@ -94,11 +95,11 @@ func initialize(ctx context.Context, seedPath string, webhooks webhook.Config, s
 		w.WriteHeader(http.StatusNoContent)
 	})
 	handler := management.Handler(mux, database, fixture.Environment)
-	stopWebhooks := webhook.Start(ctx, database, webhooks, stderr)
+	dispatcher := webhook.Start(ctx, database, webhooks, stderr)
 	return server.Application{
-		Handler: handler,
+		Handler: control.Handler(handler, database, fixture, webhooks, dispatcher),
 		Close: func() error {
-			stopWebhooks()
+			dispatcher.Close()
 			return database.Close()
 		},
 	}, nil

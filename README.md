@@ -156,3 +156,26 @@ By default, receivers must use loopback addresses. Pass
 `--allow-external-webhooks` to allow other configured destinations. Redirects
 must preserve the origin and POST method. Each request has a two-second
 timeout. Failed deliveries are reported on stderr.
+
+## Local test controls
+
+The Foliolet-only controls are available over loopback. A successful Management
+write returns an `X-Foliolet-Event` header containing the committed event ID.
+Use `GET /__foliolet/deliveries/<event-id>` to inspect its matching subscriptions
+and their outcomes. The response includes the topic, subscription names, and
+available HTTP status codes. Receiver URLs, headers, and payloads stay private.
+
+Add `?wait_ms=1000` to wait up to one second for every matching subscription to
+finish. The upper bound is 5000 milliseconds. An inspection returns `pending`,
+`success`, or `failed`. A wait that expires returns HTTP 408 with `timeout` and
+the latest known outcomes. Events with no subscribers complete immediately.
+
+```sh
+curl -X POST -H 'X-Foliolet-Control: reset' http://127.0.0.1:8080/__foliolet/reset
+```
+
+Reset waits for the current HTTP attempt, discards queued work, and restores
+the startup seed and clears event and delivery history in a single transaction.
+It returns HTTP 204 on success. Previous event IDs then return HTTP 404. A
+concurrent mutation or reset can return HTTP 409. New mutations during a reset
+receive HTTP 503. Start a separate Foliolet process per parallel test worker.

@@ -3,15 +3,14 @@ package webhook
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"errors"
 	"io"
 	"log"
 	"net"
 	"net/http"
-	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ykzts/foliolet/internal/store"
@@ -19,58 +18,105 @@ import (
 
 const deliveryTimeout = 2 * time.Second
 
-// Start consumes committed events in order. The returned stop function waits
-// for the worker to exit, so the database can then be closed.
-func Start(ctx context.Context, db *store.Store, config Config, stderr io.Writer) func() {
-	if len(config.subscriptions) == 0 {
-		return func() {}
+// Dispatcher consumes committed events in order and can pause between attempts.
+type Dispatcher struct {
+	ctx    context.Context
+	db     *store.Store
+	config Config
+	logger *log.Logger
+
+	mu     sync.Mutex
+	cancel context.CancelFunc
+	done   <-chan struct{}
+	after  int64
+	next   int
+}
+
+func Start(ctx context.Context, db *store.Store, config Config, stderr io.Writer) *Dispatcher {
+	dispatcher := &Dispatcher{ctx: ctx, db: db, config: config, logger: log.New(stderr, "foliolet: ", 0)}
+	dispatcher.resume()
+	return dispatcher
+}
+
+// WithPaused waits for the current attempt, then runs work before allowing
+// further attempts. Work clears the outbox on success. Event sequences stay
+// monotonic across resets, so the cursor remains valid.
+func (d *Dispatcher) WithPaused(work func() error) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.pause()
+	defer d.resume()
+
+	if err := work(); err != nil {
+		return err
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	d.next = 0
+	return nil
+}
+
+func (d *Dispatcher) Close() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.pause()
+}
+
+func (d *Dispatcher) resume() {
+	if len(d.config.subscriptions) == 0 || d.ctx.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(d.ctx)
 	done := make(chan struct{})
+	d.cancel, d.done = cancel, done
 	go func() {
 		defer close(done)
-		dispatch(ctx, db, config, log.New(stderr, "foliolet: ", 0))
+		d.dispatch(ctx)
 	}()
-	return func() {
-		cancel()
-		<-done
+}
+
+func (d *Dispatcher) pause() {
+	if d.cancel != nil {
+		d.cancel()
+		<-d.done
+		d.cancel, d.done = nil, nil
 	}
 }
 
-func dispatch(ctx context.Context, db *store.Store, config Config, logger *log.Logger) {
+func (d *Dispatcher) dispatch(ctx context.Context) {
 	client := newHTTPClient()
 	defer client.CloseIdleConnections()
-	instance := rand.Text()
 
-	var after int64
 	for ctx.Err() == nil {
-		event, err := db.NextEvent(ctx, after)
+		event, err := d.db.NextEvent(ctx, d.after)
 		if errors.Is(err, sql.ErrNoRows) {
 			select {
 			case <-ctx.Done():
 				return
-			case <-db.EventReady():
+			case <-d.db.EventReady():
 				continue
 			}
 		}
 		if err != nil {
 			if ctx.Err() == nil {
-				logger.Print("could not read the webhook event queue")
+				d.logger.Print("could not read the webhook event queue")
 			}
 			return
 		}
 
-		after = event.Sequence
-		key := instance + "-" + strconv.FormatInt(event.Sequence, 10)
-		for _, subscription := range config.subscriptions {
+		key := d.db.EventID(event.Sequence)
+		for d.next < len(d.config.subscriptions) {
 			if ctx.Err() != nil {
 				return
 			}
+			subscription := d.config.subscriptions[d.next]
 			if subscription.topics[event.Topic] {
-				result := deliver(ctx, client, subscription, event, key)
-				recordDelivery(ctx, db, logger, result)
+				// Pausing stops dequeuing. The server context lets the active
+				// receiver finish and still cancels it during process shutdown.
+				result := deliver(d.ctx, client, subscription, event, key)
+				recordDelivery(d.ctx, d.db, d.logger, result)
 			}
+			d.next++
 		}
+		d.after, d.next = event.Sequence, 0
 	}
 }
 

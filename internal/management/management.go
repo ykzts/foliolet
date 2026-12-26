@@ -72,6 +72,7 @@ func (api management) run(w http.ResponseWriter, r *http.Request, handle action)
 	}
 
 	var status int
+	var sequence int64
 	var payload any
 	err = api.database.Transact(r.Context(), func(tx *store.Tx) error {
 		catalog, err := tx.Catalog(scope)
@@ -79,11 +80,15 @@ func (api management) run(w http.ResponseWriter, r *http.Request, handle action)
 			return err
 		}
 		status, payload, err = handle(tx, scope, catalog)
+		sequence = tx.EventSequence()
 		return err
 	})
 	if err != nil {
 		writeError(w, err)
 		return
+	}
+	if sequence != 0 {
+		w.Header().Set("X-Foliolet-Event", api.database.EventID(sequence))
 	}
 	writeJSON(w, status, payload)
 }
