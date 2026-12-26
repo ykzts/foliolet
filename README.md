@@ -101,7 +101,8 @@ Omitted `fields` gives an empty field map. Explicit `sys` metadata may override
 defaults. `createdAt` defaults to `1970-01-01T00:00:00Z` and `updatedAt` to
 `createdAt`. For a published snapshot, `publishedAt` defaults to `updatedAt`
 and `firstPublishedAt` to `publishedAt`. Timestamp overrides use RFC 3339.
-Snapshot `publishedVersion` and `revision` default to 1. With an explicit
+Snapshot `publishedVersion` and `revision` default to 1. The Management
+`publishedCounter` defaults to the seeded revision. With an explicit
 `publishedVersion`, the automatic draft version is one greater for `published`
 and two greater for `changed`. Explicit version overrides must agree with the
 chosen state. Omitted values are independent of the wall clock and file order.
@@ -124,3 +125,11 @@ generates an ID, and a PUT to an unused entry ID uses that ID. Send the
 current `X-Contentful-Version` to replace an existing draft. A stale version
 returns `409 VersionMismatch`. Updating a draft preserves the published
 snapshot, and a published entry must be unpublished before deletion.
+
+Publish with PUT to `/entries/<id>/published` and the current entry version.
+Required fields use the default locale, or every non-optional locale for
+localized fields. Mark a non-default seed locale with `"optional": true` to
+allow its required translations to be omitted. A validation failure returns
+`422 ValidationFailed`. After a successful publish, Delivery reads the new
+snapshot. DELETE on the same path removes the snapshot while keeping the
+draft and publication history.

@@ -29,8 +29,8 @@ func TestOpenImportsScopedResources(t *testing.T) {
 	entry.CreatedAt = time.Unix(100, 0).UTC()
 	entry.UpdatedAt = time.Unix(400, 456).UTC()
 	entry.Published.PublishedVersion = 5
-	entry.Published.Revision = 3
-	entry.Published.FirstPublishedAt = time.Unix(200, 0).UTC()
+	entry.History.Revision = 3
+	entry.History.FirstPublishedAt = time.Unix(200, 0).UTC()
 	entry.Published.PublishedAt = time.Unix(300, 123).UTC()
 
 	otherEnvironment := *populated

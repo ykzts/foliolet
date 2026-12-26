@@ -33,15 +33,17 @@ CREATE TABLE resources (
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL,
 	published_version INTEGER,
-	revision INTEGER,
+	published_counter INTEGER NOT NULL,
+ revision INTEGER NOT NULL,
 	first_published_at TEXT,
 	published_at TEXT,
 	PRIMARY KEY (space, environment, kind, id),
 	FOREIGN KEY (space, environment) REFERENCES catalogs (space, environment),
-	CHECK ((published IS NULL AND published_version IS NULL AND revision IS NULL AND
-		first_published_at IS NULL AND published_at IS NULL) OR
-		(published IS NOT NULL AND published_version IS NOT NULL AND revision IS NOT NULL AND
-		first_published_at IS NOT NULL AND published_at IS NOT NULL))
+	CHECK ((published_counter = 0 AND revision = 0 AND first_published_at IS NULL) OR
+  (published_counter > 0 AND revision > 0 AND first_published_at IS NOT NULL)),
+ CHECK ((published IS NULL AND published_version IS NULL AND published_at IS NULL) OR
+  (published IS NOT NULL AND published_version IS NOT NULL AND published_at IS NOT NULL AND
+   first_published_at IS NOT NULL))
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE events (

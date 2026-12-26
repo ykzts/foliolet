@@ -68,11 +68,13 @@ func describeEntry(scope store.Scope, resource seed.Resource) entryResponse {
 	sys.ContentType = resourceLink("ContentType", resource.ContentType)
 	sys.CreatedAt = resource.CreatedAt.Format(time.RFC3339Nano)
 	sys.UpdatedAt = resource.UpdatedAt.Format(time.RFC3339Nano)
+	if resource.History.Counter > 0 {
+		sys.FirstPublishedAt = resource.History.FirstPublishedAt.Format(time.RFC3339Nano)
+		sys.PublishedCounter = resource.History.Counter
+	}
 	if published := resource.Published; published != nil {
 		sys.PublishedVersion = published.PublishedVersion
 		sys.PublishedAt = published.PublishedAt.Format(time.RFC3339Nano)
-		sys.FirstPublishedAt = published.FirstPublishedAt.Format(time.RFC3339Nano)
-		sys.PublishedCounter = published.Revision
 	}
 	return entryResponse{Sys: sys, Fields: resource.Draft}
 }

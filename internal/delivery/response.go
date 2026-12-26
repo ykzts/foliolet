@@ -76,8 +76,8 @@ func publishedResource(scope store.Scope, kind store.Kind, data seed.Resource, l
 	sys := resourceSys{
 		ID: data.ID, Type: kind,
 		Space: resourceLink("Space", scope.Space), Environment: resourceLink("Environment", scope.Environment),
-		Locale: locale.code, Revision: publication.Revision, PublishedVersion: publication.PublishedVersion,
-		CreatedAt: publication.FirstPublishedAt.Format(time.RFC3339Nano),
+		Locale: locale.code, Revision: data.History.Revision, PublishedVersion: publication.PublishedVersion,
+		CreatedAt: data.History.FirstPublishedAt.Format(time.RFC3339Nano),
 		UpdatedAt: publication.PublishedAt.Format(time.RFC3339Nano),
 	}
 	if kind == store.Entry {

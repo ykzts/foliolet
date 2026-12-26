@@ -32,6 +32,8 @@ func Handler(next http.Handler, database *store.Store, defaultEnvironment string
 	mux.HandleFunc("POST "+environment+"/entries", api.writeEntry)
 	mux.HandleFunc("PUT "+environment+"/entries/{id}", api.writeEntry)
 	mux.HandleFunc("DELETE "+environment+"/entries/{id}", api.deleteEntry)
+	mux.HandleFunc("PUT "+environment+"/entries/{id}/published", api.changePublication)
+	mux.HandleFunc("DELETE "+environment+"/entries/{id}/published", api.changePublication)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sdk := r.Header.Get("X-Contentful-User-Agent")
 		if strings.Contains(sdk, "sdk contentful-management.js/") ||
