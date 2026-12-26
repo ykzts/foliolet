@@ -460,6 +460,45 @@ allow its required translations to be omitted. A validation failure returns
 snapshot. DELETE on the same path removes the snapshot while keeping the
 draft and publication history.
 
+### Field validation
+
+Entry fields are checked against the content type in the seed. A rejected
+request changes nothing and sends no Webhook. `details.errors` lists every
+problem with a `path` such as `["fields", "title", "en-US"]`. Array elements add
+their index to the path.
+
+| Request | Checks | Error |
+| --- | --- | --- |
+| Create or update | Undeclared field IDs | `422 UnknownField` |
+| Create or update | Type and limits of every supplied value | `422 InvalidEntry` |
+| Publish | Both of the above and required fields | `422 ValidationFailed` |
+
+Drafts can leave out required fields. A null translation counts as missing.
+
+| Field type | Accepted value |
+| --- | --- |
+| `Symbol`, `Text` | String of up to 256 or 50,000 characters |
+| `Integer`, `Number` | Number from -2^53 to 2^53, without a fraction for `Integer` |
+| `Boolean` | `true` or `false` |
+| `Date` | ISO 8601 string in one of the [forms that Delivery reads](#delivery-api) |
+| `Location` | Object with `lat` from -90 to 90 and `lon` from -180 to 180 |
+| `Object` | JSON object or array |
+| `RichText` | Object with the `nodeType` `document`, a `data` object, and a `content` array. The nodes inside it are not checked |
+| `Link` | Link object with a valid `id` and the declared `linkType` |
+| `ResourceLink` | ResourceLink object with a `urn` and the declared `linkType` |
+| `Array` | List of values that match `items` |
+
+A well-formed link can refer to a missing or draft resource, also when
+publishing. Delivery reports such a link as `notResolvable`.
+
+Undeclared parts of a minimal seed are not checked. A content type without
+`fields` accepts every field, and a field without a `type` or with a type that is
+not in the table accepts every value. An `Array` without `items` accepts every
+list, and a `Link` without a `linkType` accepts entries and assets.
+Startup does not apply these checks to seeds and imported exports, so an entry
+that does not match its content type can be read but not published again.
+Custom field validations such as `in` or `unique` are not supported.
+
 ### Lists
 
 Entry, asset, and webhook definition lists accept these query options.

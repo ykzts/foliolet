@@ -86,7 +86,7 @@ func (api management) writeResource(kind store.Kind) http.HandlerFunc {
 				}
 				return 0, nil, conflict("An " + noun(kind) + " with that ID already exists.")
 			default:
-				if kind == store.Entry && !hasContentType(catalog, contentType) {
+				if _, seeded := findContentType(catalog, contentType); kind == store.Entry && !seeded {
 					return 0, nil, invalid(contentTypeHeader + " must identify a seeded content type.")
 				}
 				resource = seed.Resource{
@@ -96,6 +96,12 @@ func (api management) writeResource(kind store.Kind) http.HandlerFunc {
 			}
 			if err := validateFieldLocales(fields, catalog.Locales); err != nil {
 				return 0, nil, err
+			}
+			if kind == store.Entry {
+				model, _ := findContentType(catalog, resource.ContentType)
+				if err := validateEntryDraft(fields, model); err != nil {
+					return 0, nil, err
+				}
 			}
 			resource.Draft = fields
 			if err := tx.Save(scope, kind, resource); err != nil {
@@ -188,15 +194,6 @@ func checkVersion(resource string, current, supplied int) error {
 		status: http.StatusConflict, kind: "VersionMismatch", message: "The " + resource + " version has changed.",
 		details: map[string]int{"expected": current, "provided": supplied},
 	}
-}
-
-func hasContentType(catalog store.Catalog, id string) bool {
-	for _, model := range catalog.ContentTypes {
-		if model.ID == id {
-			return true
-		}
-	}
-	return false
 }
 
 func validateFieldLocales(fields seed.Fields, locales []seed.Locale) error {
