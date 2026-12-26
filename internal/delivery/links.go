@@ -32,7 +32,7 @@ type unresolvedLink struct {
 	Details linkDetails `json:"details"`
 }
 
-func collectIncludes(tx *store.Tx, scope store.Scope, page []resource, depth int, locale localeSelection) (*includedResources, []unresolvedLink, error) {
+func collectIncludes(tx *store.Tx, view store.View, scope store.Scope, page []resource, depth int, locale localeSelection) (*includedResources, []unresolvedLink, error) {
 	if depth == 0 || len(page) == 0 {
 		return nil, nil, nil
 	}
@@ -56,7 +56,7 @@ func collectIncludes(tx *store.Tx, scope store.Scope, page []resource, depth int
 					continue
 				}
 				seen[target] = true
-				item, err := readPublished(tx, scope, target.Kind, target.ID, locale)
+				item, err := readResource(tx, view, scope, target.Kind, target.ID, locale)
 				if errors.Is(err, sql.ErrNoRows) {
 					unresolved = append(unresolved, unresolvedLink{
 						Sys:     responseSys{Type: "error", ID: "notResolvable"},

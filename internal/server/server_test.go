@@ -22,24 +22,29 @@ func TestRunStartupFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		address string
+		preview string
 		initErr error
 		want    string
 	}{
-		{"initialization", "127.0.0.1:0", errors.New("invalid seed"), "invalid seed"},
-		{"bind", busy.Addr().String(), nil, "listen on"},
+		{"initialization", "127.0.0.1:0", "", errors.New("invalid seed"), "invalid seed"},
+		{"bind", busy.Addr().String(), "", nil, "listen on"},
+		{"bind with a preview address", busy.Addr().String(), "127.0.0.1:0", nil, "listen on"},
+		{"bind the preview address", "127.0.0.1:0", busy.Addr().String(), nil, "listen on"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var output strings.Builder
 			closed := false
 			err := Run(t.Context(), Options{
-				Addr:  tc.address,
-				Ready: &output,
+				Addr:        tc.address,
+				PreviewAddr: tc.preview,
+				Ready:       &output,
 				Initialize: func(context.Context) (Application, error) {
 					if tc.initErr != nil {
 						return Application{}, tc.initErr
 					}
 					return Application{
 						Handler: http.NotFoundHandler(),
+						Preview: http.NotFoundHandler(),
 						Close:   func() error { closed = true; return nil },
 					}, nil
 				},
@@ -118,5 +123,62 @@ func TestRunGracefulShutdown(t *testing.T) {
 	}
 	if err := <-result; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRunServesThePreviewAddressSeparately(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	ready, report := io.Pipe()
+	defer ready.Close()
+	respond := func(status int) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
+	}
+	result := make(chan error, 1)
+	go func() {
+		result <- Run(ctx, Options{
+			Addr:        "127.0.0.1:0",
+			PreviewAddr: "127.0.0.1:0",
+			Ready:       report,
+			Initialize: func(context.Context) (Application, error) {
+				return Application{Handler: respond(http.StatusNoContent), Preview: respond(http.StatusAccepted)}, nil
+			},
+		})
+		report.Close()
+	}()
+
+	lines := bufio.NewScanner(ready)
+	var addresses []string
+	for _, endpoint := range []struct {
+		prefix string
+		status int
+	}{
+		{"FOLIOLET_PREVIEW_ADDR=", http.StatusAccepted},
+		{"FOLIOLET_ADDR=", http.StatusNoContent},
+	} {
+		lines.Scan()
+		address, found := strings.CutPrefix(lines.Text(), endpoint.prefix)
+		if !found {
+			t.Fatalf("readiness line = %q, want prefix %q", lines.Text(), endpoint.prefix)
+		}
+		response, err := http.Get("http://" + address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != endpoint.status {
+			t.Errorf("%s = %d, want %d", lines.Text(), response.StatusCode, endpoint.status)
+		}
+		addresses = append(addresses, address)
+	}
+	cancel()
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	for _, address := range addresses {
+		if conn, err := net.Dial("tcp", address); err == nil {
+			conn.Close()
+			t.Errorf("%s accepts connections after shutdown", address)
+		}
 	}
 }

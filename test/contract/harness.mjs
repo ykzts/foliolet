@@ -9,7 +9,7 @@ import { createClient as createDeliveryClient } from "contentful";
 import { createClient as createManagementClient } from "contentful-management";
 
 export async function startFoliolet(t, {
-  seedDirectory, importFile, webhooks, databaseFile, resetDatabase, assetFiles, publicURL,
+  seedDirectory, importFile, webhooks, databaseFile, resetDatabase, assetFiles, publicURL, preview,
 } = {}) {
   const binary = process.env.FOLIOLET_BIN;
   if (!binary) {
@@ -41,6 +41,9 @@ export async function startFoliolet(t, {
   }
 
   const args = ["serve", "--addr", "127.0.0.1:0"];
+  if (preview) {
+    args.push("--preview-addr", "127.0.0.1:0");
+  }
   if (importFile) {
     args.push("--import", importFile);
   } else {
@@ -83,20 +86,23 @@ export async function startFoliolet(t, {
       fail(new Error(`Foliolet exited before readiness (${code ?? signal}): ${stderr}`));
     });
     const lines = createInterface({ input: child.stdout });
+    let previewURL;
     lines.on("line", (line) => {
-      const match = /^FOLIOLET_ADDR=(127\.0\.0\.1:\d+)$/.exec(line);
-      if (match) {
-        ready(new URL(`http://${match[1]}`));
+      const match = /^FOLIOLET_(PREVIEW_)?ADDR=(127\.0\.0\.1:\d+)$/.exec(line);
+      if (match?.[1]) {
+        previewURL = new URL(`http://${match[2]}`);
+      } else if (match) {
+        ready({ baseURL: new URL(`http://${match[2]}`), previewURL });
       }
     });
   });
-  const baseURL = await Promise.race([
+  const { baseURL, previewURL } = await Promise.race([
     address,
     delay(5000, undefined, { ref: false }).then(() => {
       throw new Error(`Foliolet did not report readiness: ${stderr}`);
     }),
   ]);
-  return { baseURL, stop, readStderr: () => stderr };
+  return { baseURL, previewURL, stop, readStderr: () => stderr };
 }
 
 async function stopProcess(child, closed) {

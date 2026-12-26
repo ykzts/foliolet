@@ -16,16 +16,22 @@ func (api management) checkCaller(r *http.Request) error {
 	if !AcceptsHost(r.Host, api.allowedHosts) {
 		return forbidden("The Management API does not accept this Host. Start Foliolet with --allow-host to allow it.")
 	}
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		return nil
-	}
-	page, err := url.Parse(origin)
-	if err != nil || (page.Scheme != "http" && page.Scheme != "https") ||
-		(!loopbackName(page.Hostname()) && !strings.EqualFold(page.Host, r.Host)) {
+	if !AcceptsOrigin(r) {
 		return forbidden("The Management API does not accept requests from this Origin.")
 	}
 	return nil
+}
+
+// AcceptsOrigin reports whether a request comes from a page on a loopback host
+// or on this server, or from a client that is not a web page.
+func AcceptsOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	page, err := url.Parse(origin)
+	return err == nil && (page.Scheme == "http" || page.Scheme == "https") &&
+		(loopbackName(page.Hostname()) || strings.EqualFold(page.Host, r.Host))
 }
 
 // AcceptsHost reports whether a Host header names this server in a way that a

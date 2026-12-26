@@ -101,6 +101,13 @@ url=$(curl --fail --silent --show-error --max-time 5 \
 [[ "$url" == "http://$addr/files/"* ]]
 curl --fail --silent --show-error --max-time 5 "$url" | cmp "$fixtures/local-files/files/cards/card.png" -
 
+# Drafts are only available from the published preview port.
+options=(--publish 127.0.0.1::8081)
+start serve --seed /seed --addr 0.0.0.0:8080 --preview-addr 0.0.0.0:8081
+draft=spaces/fixtures/environments/main/entries/draft
+expect_status 404 "http://$addr/$draft"
+expect_status 200 "http://$(docker port "$container" 8081/tcp)/$draft"
+
 # The health check of the image follows another port.
 port=9090
 options=(--env FOLIOLET_HEALTHCHECK_ADDR=127.0.0.1:9090)

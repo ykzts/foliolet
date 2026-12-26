@@ -3,7 +3,6 @@ package delivery
 import (
 	"time"
 
-	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/store"
 )
 
@@ -33,7 +32,7 @@ type resourceSys struct {
 	CreatedAt        string     `json:"createdAt"`
 	UpdatedAt        string     `json:"updatedAt"`
 	Revision         int        `json:"revision"`
-	PublishedVersion int        `json:"publishedVersion"`
+	PublishedVersion int        `json:"publishedVersion,omitempty"`
 }
 
 type resource struct {
@@ -71,14 +70,13 @@ type apiError struct {
 	Details errorDetails `json:"details"`
 }
 
-func publishedResource(scope store.Scope, kind store.Kind, data seed.Resource, locale localeSelection) resource {
-	publication := data.Published
+func describeResource(scope store.Scope, kind store.Kind, data store.Snapshot, locale localeSelection) resource {
 	sys := resourceSys{
 		ID: data.ID, Type: kind,
 		Space: resourceLink("Space", scope.Space), Environment: resourceLink("Environment", scope.Environment),
-		Locale: locale.code, Revision: data.History.Revision, PublishedVersion: publication.PublishedVersion,
-		CreatedAt: data.History.FirstPublishedAt.Format(time.RFC3339Nano),
-		UpdatedAt: publication.PublishedAt.Format(time.RFC3339Nano),
+		Locale: locale.code, Revision: data.Revision, PublishedVersion: data.PublishedVersion,
+		CreatedAt: data.CreatedAt.Format(time.RFC3339Nano),
+		UpdatedAt: data.UpdatedAt.Format(time.RFC3339Nano),
 	}
 	if kind == store.Entry {
 		contentType := resourceLink("ContentType", data.ContentType)

@@ -1,4 +1,5 @@
-// Package delivery serves published Contentful Delivery API resources.
+// Package delivery serves entries and assets like the Contentful Delivery API
+// and their drafts like the Content Preview API.
 package delivery
 
 import (
@@ -19,15 +20,35 @@ const (
 	maxIncludeDepth     = 10
 )
 
-// Register adds entry, asset, and sync routes with the startup environment as the
-// shorthand for paths that omit an environment.
+// prefixes are the paths of an environment. The first one is the shorthand.
+var prefixes = []string{"/spaces/{space}/", "/spaces/{space}/environments/{environment}/"}
+
+// Register adds entry, asset, and sync routes for published resources, with the
+// startup environment as the shorthand for paths that omit an environment.
 func Register(mux *http.ServeMux, database *store.Store, library *files.Library, defaultEnvironment string) {
 	api := delivery{database: database, library: library, defaultEnvironment: defaultEnvironment}
-	prefixes := []string{"/spaces/{space}/", "/spaces/{space}/environments/{environment}/"}
+	api.register(mux, anyOrigin)
 	for _, prefix := range prefixes {
-		mux.HandleFunc("GET "+prefix+"sync", allowAnyOrigin(api.sync))
-		mux.HandleFunc("OPTIONS "+prefix+"sync", preflight)
+		mux.HandleFunc("GET "+prefix+"sync", originPolicy(anyOrigin).read(api.sync))
+		mux.HandleFunc("OPTIONS "+prefix+"sync", originPolicy(anyOrigin).preflight)
 	}
+}
+
+// PreviewHandler serves the drafts on the same entry and asset paths. It must
+// not share a listener with Register, because the clients of that one can be on
+// any site.
+// Hosts that could be public domains must be listed in allowedHosts.
+func PreviewHandler(database *store.Store, library *files.Library, defaultEnvironment string, allowedHosts ...string) http.Handler {
+	api := delivery{
+		database: database, library: library, defaultEnvironment: defaultEnvironment, view: store.PreviewView,
+	}
+	mux := http.NewServeMux()
+	library.Register(mux)
+	api.register(mux, requestOrigin)
+	return limitPreview(mux, allowedHosts)
+}
+
+func (api delivery) register(mux *http.ServeMux, origins originPolicy) {
 	for _, route := range []struct {
 		path string
 		kind store.Kind
@@ -36,10 +57,10 @@ func Register(mux *http.ServeMux, database *store.Store, library *files.Library,
 		{"assets", store.Asset},
 	} {
 		for _, prefix := range prefixes {
-			handler := allowAnyOrigin(api.handler(route.kind))
+			handler := origins.read(api.handler(route.kind))
 			for _, path := range []string{prefix + route.path, prefix + route.path + "/{id}"} {
 				mux.HandleFunc("GET "+path, handler)
-				mux.HandleFunc("OPTIONS "+path, preflight)
+				mux.HandleFunc("OPTIONS "+path, origins.preflight)
 			}
 		}
 	}
@@ -49,6 +70,7 @@ type delivery struct {
 	database           *store.Store
 	library            *files.Library
 	defaultEnvironment string
+	view               store.View
 }
 
 func (api delivery) scope(r *http.Request) store.Scope {
@@ -80,7 +102,7 @@ func (api delivery) handler(kind store.Kind) http.HandlerFunc {
 				return err
 			}
 			if id != "" {
-				item, err := readPublished(tx, scope, kind, id, locale)
+				item, err := readResource(tx, api.view, scope, kind, id, locale)
 				if err != nil {
 					return err
 				}
@@ -89,7 +111,7 @@ func (api delivery) handler(kind store.Kind) http.HandlerFunc {
 				result = items[0]
 				return nil
 			}
-			page, err := selectPage(tx, scope, kind, query, catalog, locale)
+			page, err := selectPage(tx, api.view, scope, kind, query, catalog, locale)
 			if err != nil {
 				return err
 			}
@@ -98,7 +120,7 @@ func (api delivery) handler(kind store.Kind) http.HandlerFunc {
 				return fmt.Errorf("%w: %s", errInvalidSearch, err)
 			}
 			selected.narrowFields(page.Items)
-			page.Includes, page.Errors, err = collectIncludes(tx, scope, page.Items, query.include, locale)
+			page.Includes, page.Errors, err = collectIncludes(tx, api.view, scope, page.Items, query.include, locale)
 			if err != nil {
 				return err
 			}
@@ -126,12 +148,12 @@ func (api delivery) handler(kind store.Kind) http.HandlerFunc {
 	}
 }
 
-func readPublished(tx *store.Tx, scope store.Scope, kind store.Kind, id string, locale localeSelection) (resource, error) {
-	data, err := tx.GetPublished(store.Key{Scope: scope, Kind: kind, ID: id})
+func readResource(tx *store.Tx, view store.View, scope store.Scope, kind store.Kind, id string, locale localeSelection) (resource, error) {
+	data, err := tx.GetSnapshot(view, store.Key{Scope: scope, Kind: kind, ID: id})
 	if err != nil {
 		return resource{}, err
 	}
-	return publishedResource(scope, kind, data, locale), nil
+	return describeResource(scope, kind, data, locale), nil
 }
 
 // expandFiles gives local asset files a URL that the client can fetch.

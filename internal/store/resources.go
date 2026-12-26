@@ -29,15 +29,9 @@ ON CONFLICT (space, environment, kind, id) DO UPDATE SET
 	first_published_at = excluded.first_published_at,
 	published_at = excluded.published_at`
 
-const snapshotColumns = `
-	published, version, created_at, updated_at,
+const resourceColumns = `
+	id, content_type, draft, published, version, created_at, updated_at,
 	published_version, published_counter, revision, first_published_at, published_at`
-
-// Both lists suit readResource. Only the first one reads the draft.
-const (
-	resourceColumns  = "id, content_type, draft, " + snapshotColumns
-	publishedColumns = "id, content_type, NULL, " + snapshotColumns
-)
 
 // Save creates or replaces a record within its scope and resource namespace.
 // Use SavePublication if the published snapshot changes.
@@ -132,8 +126,8 @@ func (tx *Tx) List(scope Scope, kind Kind) ([]seed.Resource, error) {
 }
 
 func readResource(row interface{ Scan(...any) error }) (resource seed.Resource, err error) {
-	var createdAt, updatedAt string
-	var draft, snapshot, firstPublishedAt, publishedAt *string
+	var draft, createdAt, updatedAt string
+	var snapshot, firstPublishedAt, publishedAt *string
 	var publishedVersion *int
 	if err := row.Scan(
 		&resource.ID, &resource.ContentType, &draft, &snapshot, &resource.Version,
@@ -141,10 +135,8 @@ func readResource(row interface{ Scan(...any) error }) (resource seed.Resource, 
 	); err != nil {
 		return seed.Resource{}, err
 	}
-	if draft != nil {
-		if err := json.Unmarshal([]byte(*draft), &resource.Draft); err != nil {
-			return seed.Resource{}, fmt.Errorf("decode draft: %w", err)
-		}
+	if err := json.Unmarshal([]byte(draft), &resource.Draft); err != nil {
+		return seed.Resource{}, fmt.Errorf("decode draft: %w", err)
 	}
 	if resource.CreatedAt, err = time.Parse(time.RFC3339Nano, createdAt); err != nil {
 		return seed.Resource{}, fmt.Errorf("decode created_at: %w", err)
