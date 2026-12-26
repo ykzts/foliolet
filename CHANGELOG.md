@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.1.2](https://github.com/ykzts/foliolet/compare/v0.1.1...v0.1.2) (2026-12-26)
+
+
+### Features
+
+* add livez and readyz endpoints and a container health check ([#81](https://github.com/ykzts/foliolet/issues/81)) ([31e16fd](https://github.com/ykzts/foliolet/commit/31e16fd4bd570ac839e8f088941c059c3a9ed73a)), refs [#79](https://github.com/ykzts/foliolet/issues/79)
+* allow browser applications to read the Delivery API across origins ([#76](https://github.com/ykzts/foliolet/issues/76)) ([ee52b2e](https://github.com/ykzts/foliolet/commit/ee52b2e3280c690f2a2528425a27c772b8e30d89)), refs [#63](https://github.com/ykzts/foliolet/issues/63)
+* allow test controls from clients outside loopback ([#68](https://github.com/ykzts/foliolet/issues/68)) ([84d9e3f](https://github.com/ykzts/foliolet/commit/84d9e3f209c9f322a692ea6fb85b3a72113467f4))
+* serve asset files downloaded by contentful-export ([#80](https://github.com/ykzts/foliolet/issues/80)) ([ec6e2dc](https://github.com/ykzts/foliolet/commit/ec6e2dce7f6d6aa2e732002201f23a495b78ed9c)), refs [#78](https://github.com/ykzts/foliolet/issues/78)
+* serve local asset files referenced by a seed ([#77](https://github.com/ykzts/foliolet/issues/77)) ([021817c](https://github.com/ykzts/foliolet/commit/021817cc85eede4f8f8d690a4756e65fa1185d44)), refs [#72](https://github.com/ykzts/foliolet/issues/72)
+* support pagination and content type filters in management lists ([#69](https://github.com/ykzts/foliolet/issues/69)) ([f6178df](https://github.com/ykzts/foliolet/commit/f6178df31e7f6d29c7462c1d04b950e8c8cf0e13)), refs [#62](https://github.com/ykzts/foliolet/issues/62)
+* support the select parameter in delivery collections ([#67](https://github.com/ykzts/foliolet/issues/67)) ([21c41fa](https://github.com/ykzts/foliolet/commit/21c41fa65982c072b35a3d6367cfc55a265456ee)), refs [#66](https://github.com/ykzts/foliolet/issues/66)
+
+
+### Bug Fixes
+
+* accept ISO 8601 dates without a full timestamp in delivery queries ([#75](https://github.com/ykzts/foliolet/issues/75)) ([70b47c4](https://github.com/ykzts/foliolet/commit/70b47c4b28bc0ffe2b9d897d81dc7c7fba2863d3)), refs [#61](https://github.com/ykzts/foliolet/issues/61)
+* omit other locales' values of fields that are not localized ([#74](https://github.com/ykzts/foliolet/issues/74)) ([b26aa10](https://github.com/ykzts/foliolet/commit/b26aa10de0203e103b8021f6e74f5cdf534aec1b)), refs [#70](https://github.com/ykzts/foliolet/issues/70)
+* return default-locale values for fields that are not localized ([#71](https://github.com/ykzts/foliolet/issues/71)) ([c395e34](https://github.com/ykzts/foliolet/commit/c395e345a009c7f4dcb3bfcb8305bc71cb0cfa00)), refs [#60](https://github.com/ykzts/foliolet/issues/60)
+
 ## [0.1.1](https://github.com/ykzts/foliolet/compare/v0.1.0...v0.1.1) (2026-12-26)
 
 
