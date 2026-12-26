@@ -2,10 +2,10 @@
 
 ## Issues and pull requests
 
-- Work on one issue at a time, in order. Start each issue branch from the current `main` after the preceding issue has landed, and target `main` in the PR.
+- Follow the order requested for the task and respect dependencies between issues. Use the current `main` as the default PR base.
 - Open completed PRs ready for review. Post `@codex review` when the PR is ready and after updates that need another review.
 - Treat mergeability checks as read-only. Check the current PR head, CI, approvals, commit signatures, and active branch rules before judging merge readiness.
-- Obtain explicit authorization before merging, deleting a shared repository or branch, rewriting shared history, or changing repository settings or permissions. Use squash merges when authorized.
+- Follow the user's authorization and any stated conditions for merges, deletions, shared-history changes, and repository settings or permissions. A single request can authorize a batch or an automated workflow. Confirm the scope only when authorization for a needed operation is unclear. Use squash merges.
 
 ## Commits
 
