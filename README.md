@@ -76,8 +76,8 @@ the stored drafts, published versions, and version numbers. Foliolet only reads
 the seed files. The directory of the database must exist and be writable.
 
 Pass the same `--seed` or `--import` on every start. The file records a digest
-of the validated seed and a schema version. Formatting and moving resources
-between seed files do not change the digest. Startup fails and leaves the file
+of the validated seed and a schema version. JSON formatting, object key order,
+and moving resources between seed files do not change the digest. Startup fails and leaves the file
 unchanged in these cases.
 
 | File | With `--reset-database` |

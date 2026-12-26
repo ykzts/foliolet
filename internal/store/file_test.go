@@ -211,3 +211,23 @@ func checkRejected(t *testing.T, path string, reset bool, diagnostic string, fix
 		t.Errorf("OpenFile(reset=%t) changed the file", reset)
 	}
 }
+
+func TestSeedDigestIgnoresJSONFormatting(t *testing.T) {
+	digest := func(value string) string {
+		t.Helper()
+		fixture := loadFixture(t, "populated")
+		fixture.Assets[0].Draft["file"]["en-US"] = json.RawMessage(value)
+		result, err := seedDigest(fixture)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	original := digest(`{"url":"//example.test/é","details":{"size":9007199254740993,"image":{"width":1,"height":2}}}`)
+	if digest(`{ "details": {"image": {"height": 2, "width": 1}, "size": 9007199254740993}, "url": "//example.test/\u00e9" }`) != original {
+		t.Error("key order, whitespace, or string escapes changed the digest")
+	}
+	if digest(`{"url":"//example.test/é","details":{"size":9007199254740992,"image":{"width":1,"height":2}}}`) == original {
+		t.Error("a different number did not change the digest")
+	}
+}

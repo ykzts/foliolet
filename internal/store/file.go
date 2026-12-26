@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -170,11 +171,22 @@ func (tx *Tx) checkSeeds(fixtures []*seed.Seed) error {
 	return nil
 }
 
-// seedDigest identifies a seed by its validated content. Formatting, file
+// seedDigest identifies a seed by its validated content. JSON formatting, file
 // layout, and resource order do not affect it.
 func seedDigest(fixture *seed.Seed) (string, error) {
 	data, err := json.Marshal(fixture)
 	if err != nil {
+		return "", fmt.Errorf("encode seed identity: %w", err)
+	}
+	// Field values keep their source JSON. Decode them to normalize key order
+	// and string escapes without losing number precision.
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var content any
+	if err := decoder.Decode(&content); err != nil {
+		return "", fmt.Errorf("decode seed identity: %w", err)
+	}
+	if data, err = json.Marshal(content); err != nil {
 		return "", fmt.Errorf("encode seed identity: %w", err)
 	}
 	sum := sha256.Sum256(data)
