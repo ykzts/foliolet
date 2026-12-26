@@ -202,6 +202,20 @@ selected. An unknown property returns `400 InvalidQuery`, and so does
 As in [Contentful](https://www.contentful.com/developers/docs/references/content-delivery-api/search-parameters/),
 reads of a single entry or asset ignore `select`.
 
+### Browser applications
+
+Client-side code on any origin can read entries and assets, for example with
+the official Delivery SDK on a development server at `http://localhost:3000`.
+Every response to these reads, including an error, allows all origins. Preflight
+requests succeed for `GET` and `HEAD` with the headers that the SDK uses:
+`Authorization`, `Content-Type`, `X-Contentful-User-Agent`,
+`X-Contentful-Locale-Based-Publishing`, and `X-Contentful-Resource-Resolution`.
+Browsers block requests with other custom headers.
+
+Foliolet does not check tokens, so any site open in a browser that can reach
+the server can read the published content. The [Management API](#management-api)
+and the [test controls](#local-test-controls) do not send CORS headers.
+
 ## Native seed format
 
 A seed directory contains a required `seed.json` manifest. This example defines

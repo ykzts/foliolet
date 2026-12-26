@@ -29,9 +29,11 @@ func Register(mux *http.ServeMux, database *store.Store, defaultEnvironment stri
 		{"assets", store.Asset},
 	} {
 		for _, prefix := range []string{"/spaces/{space}/", "/spaces/{space}/environments/{environment}/"} {
-			handler := api.handler(route.kind)
-			mux.HandleFunc("GET "+prefix+route.path, handler)
-			mux.HandleFunc("GET "+prefix+route.path+"/{id}", handler)
+			handler := allowAnyOrigin(api.handler(route.kind))
+			for _, path := range []string{prefix + route.path, prefix + route.path + "/{id}"} {
+				mux.HandleFunc("GET "+path, handler)
+				mux.HandleFunc("OPTIONS "+path, preflight)
+			}
 		}
 	}
 }
