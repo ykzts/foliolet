@@ -6,38 +6,57 @@ import (
 	"fmt"
 
 	"github.com/ykzts/foliolet/internal/seed"
+	"github.com/ykzts/foliolet/internal/store"
 )
 
 var errUnknownLocale = errors.New("unknown locale")
 
 type localeSelection struct {
-	code  string
-	chain []string
-	all   bool
+	code         string
+	defaultCode  string
+	chain        []string
+	notLocalized map[fieldKey]bool
+	all          bool
 }
 
-func selectLocale(locales []seed.Locale, requested string) (localeSelection, error) {
+type fieldKey struct {
+	contentType string
+	field       string
+}
+
+func selectLocale(catalog store.Catalog, requested string) (localeSelection, error) {
 	if requested == "*" {
 		return localeSelection{all: true}, nil
 	}
 
-	fallbacks := make(map[string]string, len(locales))
-	code := requested
-	for _, locale := range locales {
+	fallbacks := make(map[string]string, len(catalog.Locales))
+	var defaultCode string
+	for _, locale := range catalog.Locales {
 		fallbacks[locale.Code] = locale.Fallback
-		if requested == "" && locale.Default {
-			code = locale.Code
+		if locale.Default {
+			defaultCode = locale.Code
 		}
 	}
-	if code == "" {
+	if defaultCode == "" {
 		return localeSelection{}, errors.New("catalog has no default locale")
+	}
+	code := requested
+	if code == "" {
+		code = defaultCode
 	}
 	if _, found := fallbacks[code]; !found {
 		return localeSelection{}, fmt.Errorf("%w %q", errUnknownLocale, code)
 	}
 
-	selection := localeSelection{code: code}
-	visited := make(map[string]bool, len(locales))
+	selection := localeSelection{code: code, defaultCode: defaultCode, notLocalized: make(map[fieldKey]bool)}
+	for _, model := range catalog.ContentTypes {
+		for _, field := range model.Fields {
+			if !field.Localized {
+				selection.notLocalized[fieldKey{contentType: model.ID, field: field.ID}] = true
+			}
+		}
+	}
+	visited := make(map[string]bool, len(catalog.Locales))
 	for current := code; current != ""; current = fallbacks[current] {
 		if visited[current] {
 			return localeSelection{}, fmt.Errorf("locale fallback cycle at %q", current)
@@ -51,9 +70,15 @@ func selectLocale(locales []seed.Locale, requested string) (localeSelection, err
 	return selection, nil
 }
 
-// value resolves a single field by presence. An explicit null, empty string,
-// zero, or false stops fallback just like any other stored translation.
-func (locale localeSelection) value(translations map[string]json.RawMessage) (json.RawMessage, bool) {
+// value resolves a single published field by presence. An explicit null, empty
+// string, zero, or false stops fallback just like any other stored translation.
+// Fields that the content type does not localize only use the default locale.
+func (locale localeSelection) value(data seed.Resource, field string) (json.RawMessage, bool) {
+	translations := data.Published.Fields[field]
+	if locale.notLocalized[fieldKey{contentType: data.ContentType, field: field}] {
+		value, exists := translations[locale.defaultCode]
+		return value, exists
+	}
 	for _, code := range locale.chain {
 		if value, exists := translations[code]; exists {
 			return value, true
@@ -62,13 +87,14 @@ func (locale localeSelection) value(translations map[string]json.RawMessage) (js
 	return nil, false
 }
 
-func (locale localeSelection) fields(fields seed.Fields) any {
+func (locale localeSelection) fields(data seed.Resource) any {
+	fields := data.Published.Fields
 	if locale.all {
 		return fields
 	}
 	selected := make(map[string]json.RawMessage, len(fields))
-	for name, translations := range fields {
-		if value, exists := locale.value(translations); exists {
+	for name := range fields {
+		if value, exists := locale.value(data, name); exists {
 			selected[name] = value
 		}
 	}

@@ -149,6 +149,8 @@ Read published entries and assets under `/spaces/<space>/environments/<environme
 The shorthand `/spaces/<space>` uses the environment selected by the seed.
 Choose a locale with `locale=<code>`, or omit it to use the default locale.
 Missing published translations follow the configured fallback chain per field.
+Entry fields that their content type does not mark as `localized` always return
+the default locale's value, even when the requested locale has no fallback.
 An explicit empty string, null, zero, or false is returned as supplied.
 `locale=*` returns the stored publication's locale maps. Asset reads return
 file metadata.
@@ -167,8 +169,8 @@ Symbol, Text, Integer, Number, Date, and Boolean fields support equality and
 RFC 3339 date fields also support `[lt]`, `[lte]`, `[gt]`, and `[gte]`.
 Entry and asset collections support the same operators for applicable system
 fields `sys.id`, `sys.createdAt`, `sys.updatedAt`, and `sys.revision`.
-Field comparisons use the selected locale's fallback rules. When requesting
-`locale=*`, comparisons use the default locale.
+Field comparisons use the values that the selected locale returns. When
+requesting `locale=*`, comparisons use the default locale.
 
 Set `order` to a comma-separated list of supported fields and prefix a key
 with `-` for descending order. Missing sort values come last, and ID breaks
@@ -205,8 +207,9 @@ values. A link may refer to an absent or draft resource.
 Define content types in `contentTypes` with an `id`, optional `name`,
 `description` and `displayField`, and optional `fields`. Each field definition can
 give its `id`, `name`, `type`, `required`, `localized`, `linkType`, and for
-arrays, `items` with a `type` and optional `linkType`. Entries reference a
-declared content type with `contentType`.
+arrays, `items` with a `type` and optional `linkType`. A field without
+`"localized": true` is not localized, and Delivery reads it from the default
+locale. Entries reference a declared content type with `contentType`.
 
 Store resources inline in the manifest's `entries` and `assets` arrays or as
 individual JSON objects in `entries/*.json` and `assets/*.json`. The `id` inside

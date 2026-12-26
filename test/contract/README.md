@@ -28,7 +28,7 @@ with an explicit projection when the raw and SDK representations differ.
 | Local SDK connection | Raw HTTP and both SDKs receive the same status for an unknown space | Implemented |
 | Delivery reads | Published entries and assets, empty collections, missing resources, and unpublished edits | Implemented |
 | Filtering and pagination | Localized field filters, combined queries, ordering, totals, page boundaries, and invalid options | Implemented |
-| Locales | Explicit and default locales, per-field fallback, all locales, and unpublished translations | Implemented |
+| Locales | Explicit and default locales, per-field fallback, fields that are not localized, all locales, and unpublished translations | Implemented |
 | Links | Shared and cyclic links, resolution depth, locale selection, and SDK modifiers for unresolved links | Implemented |
 | Management entries | Space, environment, and content type lookups; create, read, update, and delete drafts; reject stale writes | Implemented |
 | Management assets | Metadata edits, stale writes, publication through a linked entry, tombstones, reset, separate ID namespaces, rejected uploads, and no image requests | Implemented |

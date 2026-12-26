@@ -59,7 +59,7 @@ func (api delivery) handler(kind store.Kind) http.HandlerFunc {
 			if err != nil {
 				return err
 			}
-			locale, err := selectLocale(catalog.Locales, query.locale)
+			locale, err := selectLocale(catalog, query.locale)
 			if err != nil {
 				return err
 			}
