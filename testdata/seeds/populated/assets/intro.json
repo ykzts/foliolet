@@ -1,0 +1,15 @@
+{
+  "id": "intro",
+  "status": "published",
+  "fields": {
+    "title": {"en-US": "Sample image"},
+    "file": {
+      "en-US": {
+        "url": "//example.invalid/assets/sample.png",
+        "fileName": "sample.png",
+        "contentType": "image/png",
+        "details": {"size": 67, "image": {"width": 1, "height": 1}}
+      }
+    }
+  }
+}

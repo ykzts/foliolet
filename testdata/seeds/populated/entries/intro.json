@@ -1,0 +1,16 @@
+{
+  "id": "intro",
+  "contentType": "article",
+  "status": "published",
+  "fields": {
+    "title": {"en-US": "A tiny catalog", "en-GB": "A tiny catalogue"},
+    "slug": {"en-US": "the-catalog", "en-GB": "the-catalogue"},
+    "hero": {"en-US": {"sys": {"type": "Link", "linkType": "Asset", "id": "intro"}}},
+    "related": {
+      "en-US": [
+        {"sys": {"type": "Link", "linkType": "Entry", "id": "missing"}},
+        {"sys": {"type": "Link", "linkType": "Entry", "id": "draft"}}
+      ]
+    }
+  }
+}
