@@ -23,7 +23,7 @@ import (
 
 const usage = `Usage: foliolet serve (--seed <path> | --import <file>) [--addr <host:port>]
                       [--database <path> [--reset-database]] [--webhooks <file>] [--allow-external-webhooks]
-                      [--allow-host <name>]...
+                      [--allow-external-controls] [--allow-host <name>]...
        foliolet licenses`
 
 func main() {
@@ -58,8 +58,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	resetDatabase := flags.Bool("reset-database", false, "replace the contents of the database file with the seed")
 	webhookFile := flags.String("webhooks", "", "JSON file of webhook subscriptions")
 	allowExternal := flags.Bool("allow-external-webhooks", false, "allow webhooks outside loopback")
+	allowExternalControls := flags.Bool("allow-external-controls", false, "allow test controls from clients outside loopback")
 	var allowedHosts []string
-	flags.Func("allow-host", "additional Host name accepted by the Management API", func(name string) error {
+	flags.Func("allow-host", "additional Host name accepted by the Management API and external test controls", func(name string) error {
 		if name == "" || strings.ContainsAny(name, ":/*") {
 			return errors.New("expected a host name without a scheme, port, or wildcard")
 		}
@@ -116,7 +117,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			if err != nil {
 				return server.Application{}, err
 			}
-			return initialize(ctx, database, fixture, *allowExternal, allowedHosts, stderr), nil
+			return initialize(ctx, database, fixture, *allowExternal, *allowExternalControls, allowedHosts, stderr), nil
 		},
 	})
 }
@@ -139,7 +140,7 @@ func openStore(ctx context.Context, path string, reset bool, fixture *seed.Seed)
 	return store.OpenFile(ctx, path, reset, fixture)
 }
 
-func initialize(ctx context.Context, database *store.Store, fixture *seed.Seed, allowExternalWebhooks bool, allowedHosts []string, stderr io.Writer) server.Application {
+func initialize(ctx context.Context, database *store.Store, fixture *seed.Seed, allowExternalWebhooks, allowExternalControls bool, allowedHosts []string, stderr io.Writer) server.Application {
 	mux := http.NewServeMux()
 	delivery.Register(mux, database, fixture.Environment)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -148,7 +149,7 @@ func initialize(ctx context.Context, database *store.Store, fixture *seed.Seed, 
 	handler := management.Handler(mux, database, fixture.Environment, allowExternalWebhooks, allowedHosts...)
 	dispatcher := webhook.Start(ctx, database, stderr)
 	return server.Application{
-		Handler: control.Handler(handler, database, fixture, dispatcher),
+		Handler: control.Handler(handler, database, fixture, dispatcher, allowExternalControls, allowedHosts...),
 		Close: func() error {
 			dispatcher.Close()
 			return database.Close()

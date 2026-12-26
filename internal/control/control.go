@@ -1,4 +1,4 @@
-// Package control serves Foliolet's loopback-only test controls.
+// Package control serves Foliolet's test controls, by default only to loopback clients.
 package control
 
 import (
@@ -8,27 +8,33 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ykzts/foliolet/internal/management"
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/store"
 	"github.com/ykzts/foliolet/internal/webhook"
 )
 
 type controls struct {
-	db         *store.Store
-	fixture    *seed.Seed
-	dispatcher *webhook.Dispatcher
-	mutations  sync.RWMutex
+	db            *store.Store
+	fixture       *seed.Seed
+	dispatcher    *webhook.Dispatcher
+	allowExternal bool
+	allowedHosts  []string
+	mutations     sync.RWMutex
 }
 
-func Handler(next http.Handler, db *store.Store, fixture *seed.Seed, dispatcher *webhook.Dispatcher) http.Handler {
-	api := &controls{db: db, fixture: fixture, dispatcher: dispatcher}
+func Handler(next http.Handler, db *store.Store, fixture *seed.Seed, dispatcher *webhook.Dispatcher, allowExternal bool, allowedHosts ...string) http.Handler {
+	api := &controls{
+		db: db, fixture: fixture, dispatcher: dispatcher,
+		allowExternal: allowExternal, allowedHosts: allowedHosts,
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /__foliolet/deliveries/{event}", api.deliveries)
 	mux.HandleFunc("POST /__foliolet/reset", api.reset)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/__foliolet/") {
 			w.Header().Set("Cache-Control", "no-store")
-			if !localRequest(r) {
+			if !api.accepts(r) {
 				http.NotFound(w, r)
 				return
 			}
@@ -47,6 +53,16 @@ func Handler(next http.Handler, db *store.Store, fixture *seed.Seed, dispatcher 
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// accepts limits the controls to loopback clients unless other clients are
+// allowed explicitly. The Host check still applies to them, because a page that
+// rebinds its own domain to this server could otherwise read delivery outcomes.
+func (api *controls) accepts(r *http.Request) bool {
+	if api.allowExternal {
+		return management.AcceptsHost(r.Host, api.allowedHosts)
+	}
+	return localRequest(r)
 }
 
 func localRequest(r *http.Request) bool {
@@ -68,7 +84,7 @@ func loopbackIP(host string) bool {
 
 func (api *controls) reset(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("X-Foliolet-Control") != "reset" || r.Header.Get("Origin") != "" {
-		http.Error(w, "Reset requires the X-Foliolet-Control header and a local client.", http.StatusForbidden)
+		http.Error(w, "Reset requires the X-Foliolet-Control header and no Origin header.", http.StatusForbidden)
 		return
 	}
 	if !api.mutations.TryLock() {

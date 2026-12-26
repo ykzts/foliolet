@@ -37,6 +37,18 @@ that user. The default container command listens on `0.0.0.0:8080`. To use
 another port, pass `serve --seed /seed --addr 0.0.0.0:<port>` after the image
 and change the published container port to match.
 
+The [test controls](#local-test-controls) reject requests through a published
+port by default, because they do not reach the container from a loopback
+address. Pass `--allow-external-controls` to use them.
+
+```sh
+docker run --rm --read-only -p 127.0.0.1:8080:8080 \
+  --mount "type=bind,source=$PWD/testdata/seeds/populated,target=/seed,readonly" \
+  "ghcr.io/ykzts/foliolet:$FOLIOLET_VERSION" \
+  serve --seed /seed --addr 0.0.0.0:8080 --allow-external-controls
+curl -X POST -H 'X-Foliolet-Control: reset' http://127.0.0.1:8080/__foliolet/reset
+```
+
 For a Webhook receiver on the Docker host, configure a subscription to
 `http://host.docker.internal:9000`. On Linux, pass
 `--add-host=host.docker.internal:host-gateway` to Docker. Bind the receiver to
@@ -464,8 +476,15 @@ from the file.
 
 ## Local test controls
 
-The Foliolet-only controls are available over loopback. A successful Management
-write returns an `X-Foliolet-Event` header containing the committed event ID.
+The Foliolet-only controls accept only loopback clients by default and return
+HTTP 404 to others. Pass `--allow-external-controls` to accept every client
+that can connect, for example through a published container port. Anyone who
+can reach the port can then reset the instance, so keep the port on a trusted
+network. The `Host` header must still be one that the
+[Management API](#management-api) accepts, including names from `--allow-host`.
+
+A successful Management write returns an `X-Foliolet-Event` header containing
+the committed event ID.
 Use `GET /__foliolet/deliveries/<event-id>` to inspect its matching subscriptions
 and their outcomes. The response includes the topic, subscription names, and
 available HTTP status codes. Each subscription lists its `attempts` in order
