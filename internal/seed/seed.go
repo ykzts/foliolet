@@ -1,4 +1,5 @@
-// Package seed loads and validates the native Foliolet fixture format.
+// Package seed loads and validates the native Foliolet fixture format and
+// converts Contentful exports to it.
 package seed
 
 import (

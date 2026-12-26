@@ -189,6 +189,69 @@ See the [empty](testdata/seeds/empty/seed.json),
 [unpublished edits](testdata/seeds/unpublished-edits/entries/intro.json)
 fixtures.
 
+## Import a Contentful export
+
+Pass `--import <file>` instead of `--seed` to start from a JSON file written by
+[contentful-export](https://github.com/contentful/contentful-export).
+
+```sh
+./foliolet serve --import testdata/exports/management.json
+```
+
+Foliolet reads the local file once, converts it in memory, and applies the
+native seed validation. It does not contact Contentful or download assets, and
+keeps exported asset URLs as metadata. Reset restores the imported state.
+Remove personal data and secrets from an export before sharing it.
+
+| Export section | Handling |
+| --- | --- |
+| `locales` | Code, default, fallback, and optional settings |
+| `contentTypes` | ID, name, description, display field, and field definitions, including unpublished model changes |
+| `entries`, `assets` | Localized fields, links, versions, timestamps, and publication counters |
+| All others | Ignored, including `webhooks`, `roles`, `tags`, `editorInterfaces`, and `releases` |
+
+Field validations, resource tags, and users are also ignored. Exported webhooks
+and their credentials stay inactive. Use `--webhooks` to configure local ones.
+
+### Publication state
+
+A default export holds the latest values from the Management API. It does not
+hold the previously published values of a resource with newer changes.
+
+| Exported resource | Imported as |
+| --- | --- |
+| `version` is one more than `publishedVersion` | Published |
+| `version` is higher than that | Draft with a warning |
+| `publishedVersion` without `version` or `revision` | Draft with a warning |
+| Locale-based publishing with unpublished values in a locale | Draft with a warning |
+| No `publishedVersion` or `revision` | Draft |
+| `revision` without `version`, from an export with `deliveryToken` | Published |
+| `archivedVersion` | Skipped with a warning |
+
+Delivery does not serve a resource imported as a draft. Warnings go to stderr
+and name the resource. To serve the published values of resources with newer
+changes, export with `deliveryToken` and without `includeDrafts`.
+
+### Export options
+
+| Option | Support |
+| --- | --- |
+| `environmentId`, `queryEntries`, `queryAssets`, `skipAssets`, `skipContent` | Supported. Links to resources outside the export are unresolved |
+| `includeDrafts`, `includeArchived`, `deliveryToken` | Supported as described above |
+| `skipEditorInterfaces`, `skipRoles`, `skipTags`, `skipWebhooks`, `skipReleases`, `stripTags`, `includeExperienceOrchestration` | No effect on the import |
+| `downloadAssets` | Downloaded files are not used |
+| `skipContentModel`, `contentOnly` | Not supported because locales and content types are required |
+
+### Omitted metadata
+
+The space and environment come from the `sys` links of the exported resources
+and must agree. At least one resource must name the space. The environment
+defaults to `master`. Other omitted values use the defaults of the
+[native format](#publication-and-metadata), except that a missing `revision`
+uses `publishedCounter`. Unpublished resources do not keep their publication
+history. Locales disabled for Delivery and fields marked `omitted` are served
+with a warning.
+
 ## Management API
 
 The Management API serves seeded space, environment, and content type lookups

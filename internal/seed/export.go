@@ -1,0 +1,252 @@
+package seed
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+)
+
+// exportDocument lists the parts of a contentful-export file that Foliolet
+// reads. Every other section, including webhooks and roles, is discarded while
+// decoding.
+type exportDocument struct {
+	Locales      []exportLocale      `json:"locales"`
+	ContentTypes []exportContentType `json:"contentTypes"`
+	Entries      []exportResource    `json:"entries"`
+	Assets       []exportResource    `json:"assets"`
+}
+
+type exportLink struct {
+	Sys struct {
+		ID string `json:"id"`
+	} `json:"sys"`
+}
+
+type exportScope struct {
+	Space       exportLink `json:"space"`
+	Environment exportLink `json:"environment"`
+}
+
+type exportLocale struct {
+	Sys                exportScope `json:"sys"`
+	Code               string      `json:"code"`
+	Default            bool        `json:"default"`
+	FallbackCode       string      `json:"fallbackCode"`
+	Optional           bool        `json:"optional"`
+	ContentDeliveryAPI *bool       `json:"contentDeliveryApi"`
+}
+
+type exportContentType struct {
+	Sys struct {
+		exportScope
+		ID string `json:"id"`
+	} `json:"sys"`
+	Name         string        `json:"name"`
+	Description  string        `json:"description"`
+	DisplayField string        `json:"displayField"`
+	Fields       []exportField `json:"fields"`
+}
+
+type exportField struct {
+	FieldDefinition
+	Omitted bool `json:"omitted"`
+}
+
+type exportResource struct {
+	Sys    exportResourceSys `json:"sys"`
+	Fields Fields            `json:"fields"`
+}
+
+type exportResourceSys struct {
+	exportScope
+	resourceMetadata
+	ID              string     `json:"id"`
+	ContentType     exportLink `json:"contentType"`
+	ArchivedVersion *int       `json:"archivedVersion"`
+	// FieldStatus holds per-locale publication states under the "*" key in
+	// environments with locale-based publishing.
+	FieldStatus map[string]map[string]string `json:"fieldStatus"`
+}
+
+// LoadExport converts a contentful-export JSON file to a fixture through the
+// native validation. The warnings describe exported state that the fixture
+// cannot represent.
+func LoadExport(path string) (*Seed, []string, error) {
+	var input exportDocument
+	if err := readJSON(path, &input, false); err != nil {
+		return nil, nil, err
+	}
+	if len(input.Locales) == 0 {
+		return nil, nil, fmt.Errorf("%s: locales: missing from the export; include the content model", path)
+	}
+	var warnings []string
+	warn := func(format string, args ...any) {
+		warnings = append(warnings, path+": "+fmt.Sprintf(format, args...))
+	}
+
+	converted := manifest{Version: 1}
+	var err error
+	if converted.Space, converted.Environment, err = input.scope(); err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", path, err)
+	}
+	for i, locale := range input.Locales {
+		if locale.ContentDeliveryAPI != nil && !*locale.ContentDeliveryAPI {
+			warn("locales[%d] %q: disabled for Delivery in Contentful, but Foliolet serves it", i, locale.Code)
+		}
+		converted.Locales = append(converted.Locales, Locale{
+			Code: locale.Code, Default: locale.Default, Fallback: locale.FallbackCode, Optional: locale.Optional,
+		})
+	}
+	for i, contentType := range input.ContentTypes {
+		var fields []FieldDefinition
+		for _, field := range contentType.Fields {
+			if field.Omitted {
+				warn("contentTypes[%d] %q: field %q is omitted from Delivery in Contentful, but Foliolet serves it", i, contentType.Sys.ID, field.ID)
+			}
+			fields = append(fields, field.FieldDefinition)
+		}
+		converted.ContentTypes = append(converted.ContentTypes, ContentType{
+			ID: contentType.Sys.ID, Name: contentType.Name, Description: contentType.Description,
+			DisplayField: contentType.DisplayField, Fields: fields,
+		})
+	}
+	scope, err := validateManifest(converted)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: %w", path, err)
+	}
+
+	convert := func(collection string, resources []exportResource) ([]Resource, error) {
+		set := newResourceSet(scope, collection)
+		for i, resource := range resources {
+			source := fmt.Sprintf("%s[%d]", collection, i)
+			if resource.Sys.ArchivedVersion != nil {
+				warn("%s %q: skipped because it is archived", source, resource.Sys.ID)
+				continue
+			}
+			document, ambiguity := resource.document()
+			if ambiguity != "" {
+				warn("%s %q: %s; imported as a draft that Delivery does not serve", source, resource.Sys.ID, ambiguity)
+			}
+			if err := set.add(document, path+": "+source); err != nil {
+				return nil, err
+			}
+		}
+		return set.sorted(), nil
+	}
+	entries, err := convert("entries", input.Entries)
+	if err != nil {
+		return nil, nil, err
+	}
+	assets, err := convert("assets", input.Assets)
+	if err != nil {
+		return nil, nil, err
+	}
+	return converted.seed(entries, assets), warnings, nil
+}
+
+// scope finds the one space and environment that the exported resources name.
+func (input exportDocument) scope() (space, environment string, err error) {
+	merge := func(found *string, id, source string) error {
+		if *found == "" {
+			*found = id
+		}
+		if id != "" && id != *found {
+			return fmt.Errorf("%s: %q conflicts with %q elsewhere in the export", source, id, *found)
+		}
+		return nil
+	}
+	check := func(collection string, index int, scope exportScope) error {
+		source := fmt.Sprintf("%s[%d].sys", collection, index)
+		if err := merge(&space, scope.Space.Sys.ID, source+".space"); err != nil {
+			return err
+		}
+		return merge(&environment, scope.Environment.Sys.ID, source+".environment")
+	}
+	for i, locale := range input.Locales {
+		if err := check("locales", i, locale.Sys); err != nil {
+			return "", "", err
+		}
+	}
+	for i, contentType := range input.ContentTypes {
+		if err := check("contentTypes", i, contentType.Sys.exportScope); err != nil {
+			return "", "", err
+		}
+	}
+	for i, entry := range input.Entries {
+		if err := check("entries", i, entry.Sys.exportScope); err != nil {
+			return "", "", err
+		}
+	}
+	for i, asset := range input.Assets {
+		if err := check("assets", i, asset.Sys.exportScope); err != nil {
+			return "", "", err
+		}
+	}
+	if space == "" {
+		return "", "", errors.New("sys.space: no exported resource identifies its space")
+	}
+	if environment == "" {
+		environment = "master"
+	}
+	return space, environment, nil
+}
+
+// document maps a resource to the native format. An export holds one set of
+// field values per resource, so a nonempty ambiguity explains why those values
+// cannot be trusted as the published snapshot.
+func (resource exportResource) document() (document resourceDocument, ambiguity string) {
+	sys := resource.Sys
+	document = resourceDocument{
+		ID: sys.ID, ContentType: sys.ContentType.Sys.ID, Fields: resource.Fields,
+		Status: "published", Sys: sys.resourceMetadata,
+	}
+
+	if sys.Version == nil && sys.Revision != nil {
+		// Delivery resources have a revision and no version. Their timestamps
+		// describe the first and the latest publication.
+		document.Sys.FirstPublishedAt = sys.CreatedAt
+		document.Sys.PublishedAt = sys.UpdatedAt
+		return document, ""
+	}
+
+	switch {
+	case sys.PublishedVersion == nil:
+	case sys.Version == nil:
+		ambiguity = "sys.version is missing, so the fields may be newer than the published version"
+	case *sys.Version-1 > *sys.PublishedVersion:
+		ambiguity = fmt.Sprintf("version %d has changes after published version %d, whose fields are not in the export", *sys.Version, *sys.PublishedVersion)
+	default:
+		if locale := unpublishedLocale(resource); locale != "" {
+			ambiguity = fmt.Sprintf("locale %q has unpublished changes that the export does not separate from the published fields", locale)
+			break
+		}
+		if sys.Revision == nil {
+			document.Sys.Revision = sys.PublishedCounter
+		}
+		return document, ""
+	}
+	document.Status = "draft"
+	document.Sys = resourceMetadata{Version: sys.Version, CreatedAt: sys.CreatedAt, UpdatedAt: sys.UpdatedAt}
+	return document, ambiguity
+}
+
+// unpublishedLocale returns a locale whose exported values are not published.
+// A draft locale without values does not affect the snapshot.
+func unpublishedLocale(resource exportResource) string {
+	statuses := resource.Sys.FieldStatus["*"]
+	for _, locale := range slices.Sorted(maps.Keys(statuses)) {
+		switch statuses[locale] {
+		case "published":
+			continue
+		case "changed":
+			return locale
+		}
+		for _, translations := range resource.Fields {
+			if _, exists := translations[locale]; exists {
+				return locale
+			}
+		}
+	}
+	return ""
+}

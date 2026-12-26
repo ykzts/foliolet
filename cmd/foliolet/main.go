@@ -20,7 +20,7 @@ import (
 	"github.com/ykzts/foliolet/internal/webhook"
 )
 
-const usage = `Usage: foliolet serve --seed <path> [--addr <host:port>] [--webhooks <file>] [--allow-external-webhooks]
+const usage = `Usage: foliolet serve (--seed <path> | --import <file>) [--addr <host:port>] [--webhooks <file>] [--allow-external-webhooks]
        foliolet licenses`
 
 func main() {
@@ -50,6 +50,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	flags.SetOutput(io.Discard)
 	addr := flags.String("addr", "127.0.0.1:8080", "HTTP listen address")
 	seedPath := flags.String("seed", "", "path to the seed directory")
+	importFile := flags.String("import", "", "path to a Contentful export JSON file")
 	webhookFile := flags.String("webhooks", "", "JSON file of webhook subscriptions")
 	allowExternal := flags.Bool("allow-external-webhooks", false, "allow configured webhooks outside loopback")
 	if err := flags.Parse(args[1:]); err != nil {
@@ -62,8 +63,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if flags.NArg() != 0 {
 		return fmt.Errorf("unexpected argument %q\n%s", flags.Arg(0), usage)
 	}
-	if *seedPath == "" || *addr == "" {
-		return fmt.Errorf("--seed and --addr must have nonempty values\n%s", usage)
+	set := make(map[string]bool)
+	flags.Visit(func(option *flag.Flag) { set[option.Name] = true })
+	if set["seed"] && set["import"] {
+		return fmt.Errorf("--seed and --import cannot be used together\n%s", usage)
+	}
+	if *seedPath == "" && *importFile == "" {
+		return fmt.Errorf("--seed or --import must have a nonempty value\n%s", usage)
+	}
+	if *addr == "" {
+		return fmt.Errorf("--addr must have a nonempty value\n%s", usage)
 	}
 
 	var webhooks webhook.Config
@@ -79,16 +88,27 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		Addr:  *addr,
 		Ready: stdout,
 		Initialize: func(ctx context.Context) (server.Application, error) {
-			return initialize(ctx, *seedPath, webhooks, stderr)
+			fixture, err := loadFixture(*seedPath, *importFile, stderr)
+			if err != nil {
+				return server.Application{}, err
+			}
+			return initialize(ctx, fixture, webhooks, stderr)
 		},
 	})
 }
 
-func initialize(ctx context.Context, seedPath string, webhooks webhook.Config, stderr io.Writer) (server.Application, error) {
-	fixture, err := seed.Load(seedPath)
-	if err != nil {
-		return server.Application{}, err
+func loadFixture(seedPath, importFile string, stderr io.Writer) (*seed.Seed, error) {
+	if importFile == "" {
+		return seed.Load(seedPath)
 	}
+	fixture, warnings, err := seed.LoadExport(importFile)
+	for _, warning := range warnings {
+		fmt.Fprintf(stderr, "foliolet: warning: %s\n", warning)
+	}
+	return fixture, err
+}
+
+func initialize(ctx context.Context, fixture *seed.Seed, webhooks webhook.Config, stderr io.Writer) (server.Application, error) {
 	database, err := store.Open(ctx, fixture)
 	if err != nil {
 		return server.Application{}, err

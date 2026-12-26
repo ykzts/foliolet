@@ -8,13 +8,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createClient as createDeliveryClient } from "contentful";
 import { createClient as createManagementClient } from "contentful-management";
 
-export async function startFoliolet(t, { seedDirectory, webhooks } = {}) {
+export async function startFoliolet(t, { seedDirectory, importFile, webhooks } = {}) {
   const binary = process.env.FOLIOLET_BIN;
   if (!binary) {
     throw new Error("Set FOLIOLET_BIN to a built Foliolet executable");
   }
 
-  const temporaryDirectory = !seedDirectory || webhooks
+  const temporaryDirectory = !(seedDirectory || importFile) || webhooks
     ? await mkdtemp(join(tmpdir(), "foliolet-contract-"))
     : undefined;
   let stop;
@@ -27,7 +27,7 @@ export async function startFoliolet(t, { seedDirectory, webhooks } = {}) {
       }
     }
   });
-  if (!seedDirectory) {
+  if (!seedDirectory && !importFile) {
     const emptySeed = {
       version: 1,
       space: "fixtures",
@@ -38,7 +38,12 @@ export async function startFoliolet(t, { seedDirectory, webhooks } = {}) {
     await writeFile(join(temporaryDirectory, "seed.json"), JSON.stringify(emptySeed));
   }
 
-  const args = ["serve", "--seed", seedDirectory ?? temporaryDirectory, "--addr", "127.0.0.1:0"];
+  const args = ["serve", "--addr", "127.0.0.1:0"];
+  if (importFile) {
+    args.push("--import", importFile);
+  } else {
+    args.push("--seed", seedDirectory ?? temporaryDirectory);
+  }
   if (webhooks) {
     const config = join(temporaryDirectory, "webhooks.json");
     await writeFile(config, JSON.stringify(webhooks));
