@@ -55,3 +55,23 @@ func TestResetRestoresSeedAndClearsEventHistory(t *testing.T) {
 		}
 	}
 }
+
+func TestInMemoryDatabaseSkipsTheSeedDigest(t *testing.T) {
+	fixture := loadFixture(t, "populated")
+	db := openStore(t, fixture)
+	check := func(step string) {
+		t.Helper()
+		var digest string
+		if err := db.db.QueryRowContext(t.Context(), "SELECT seed_digest FROM catalogs").Scan(&digest); err != nil {
+			t.Fatal(err)
+		}
+		if digest != "" {
+			t.Errorf("%s computed the seed digest %q", step, digest)
+		}
+	}
+	check("opening")
+	if err := db.Reset(t.Context(), fixture); err != nil {
+		t.Fatal(err)
+	}
+	check("resetting")
+}
