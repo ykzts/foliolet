@@ -5,22 +5,78 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ykzts/foliolet/internal/seed"
 )
 
-// Column is a publication property that is stored outside the snapshot.
-type Column string
+// View selects the state of resources that a read returns.
+type View uint8
 
 const (
-	IDColumn               Column = "id"
-	RevisionColumn         Column = "revision"
-	PublishedAtColumn      Column = "published_at"
-	FirstPublishedAtColumn Column = "first_published_at"
+	// PublishedView holds the published snapshots. It is the zero value, so
+	// that reads only return drafts when they ask for them.
+	PublishedView View = iota
+	// PreviewView holds the drafts of all resources, published or not.
+	PreviewView
 )
 
-// Property selects one value of every published resource. It is either a column
+// Column is a property of a snapshot that is stored outside its fields.
+type Column uint8
+
+const (
+	noColumn Column = iota
+	IDColumn
+	RevisionColumn
+	CreatedAtColumn
+	UpdatedAtColumn
+)
+
+// column names the SQL column that holds a property in this view.
+func (view View) column(column Column) string {
+	switch column {
+	case IDColumn:
+		return "id"
+	case RevisionColumn:
+		return "revision"
+	case CreatedAtColumn:
+		if view == PreviewView {
+			return "created_at"
+		}
+		return "first_published_at"
+	case UpdatedAtColumn:
+		if view == PreviewView {
+			return "updated_at"
+		}
+		return "published_at"
+	default:
+		panic(fmt.Sprintf("unknown snapshot column %d", column))
+	}
+}
+
+// fields names the SQL column with the JSON fields. It is null for resources
+// that the view does not contain.
+func (view View) fields() string {
+	if view == PreviewView {
+		return "draft"
+	}
+	return "published"
+}
+
+// Snapshot is a resource as one view presents it. PublishedVersion is zero for
+// a draft without a publication.
+type Snapshot struct {
+	ID               string
+	ContentType      string
+	Fields           seed.Fields
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	Revision         int
+	PublishedVersion int
+}
+
+// Property selects one value of every resource in a view. It is either a column
 // or a field, which has the JSON value of the first locale that is present.
 type Property struct {
 	Column  Column
@@ -34,14 +90,15 @@ type Equality struct {
 	Texts    []string
 }
 
-// Search describes the published resources of a scope that a query can match.
+// Search describes the resources of a scope that a query can match.
 type Search struct {
+	View        View
 	ContentType string // any content type if empty
 	Properties  []Property
 	Equalities  []Equality
 }
 
-// Candidate is a published resource with the values of Search.Properties.
+// Candidate is a resource of the view with the values of Search.Properties.
 // Fields have JSON values, so a stored null differs from an absent value.
 type Candidate struct {
 	ID     string
@@ -76,7 +133,7 @@ func (tx *Tx) Search(scope Scope, kind Kind, search Search) ([]Candidate, error)
 		}
 		if unread != nil {
 			if err := search.readFields(*unread, candidate.Values); err != nil {
-				return nil, fmt.Errorf("decode publication of %s %q: %w", kind, candidate.ID, err)
+				return nil, fmt.Errorf("decode fields of %s %q: %w", kind, candidate.ID, err)
 			}
 		}
 		candidates = append(candidates, candidate)
@@ -90,21 +147,21 @@ func (tx *Tx) Search(scope Scope, kind Kind, search Search) ([]Candidate, error)
 // statement selects the ID, the snapshot if SQLite cannot read it, and the
 // properties. SQLite limits the nesting of JSON more strictly than seeds do.
 func (search Search) statement(scope Scope, kind Kind) (string, []any, error) {
-	unread, columns := "NULL", ""
+	unread, columns, fields := "NULL", "", search.View.fields()
 	var arguments []any
 	for _, property := range search.Properties {
-		if property.Column != "" {
-			columns += ", " + string(property.Column)
+		if property.Column != noColumn {
+			columns += ", " + search.View.column(property.Column)
 			continue
 		}
-		unread = "iif(json_valid(published), NULL, published)"
+		unread = "iif(json_valid(" + fields + "), NULL, " + fields + ")"
 		// The operator returns a JSON null as text, which stops the fallback.
-		value, paths := property.extract("->")
-		columns += ", CASE WHEN json_valid(published) THEN " + value + " END"
+		value, paths := property.extract(fields, "->")
+		columns += ", CASE WHEN json_valid(" + fields + ") THEN " + value + " END"
 		arguments = append(arguments, paths...)
 	}
 
-	conditions := "space = ? AND environment = ? AND kind = ? AND published IS NOT NULL"
+	conditions := "space = ? AND environment = ? AND kind = ? AND " + fields + " IS NOT NULL"
 	arguments = append(arguments, scope.Space, scope.Environment, kind)
 	if search.ContentType != "" {
 		conditions += " AND content_type = ?"
@@ -122,13 +179,13 @@ func (search Search) statement(scope Scope, kind Kind) (string, []any, error) {
 			}
 			operand, argument = " IN (SELECT value FROM json_each(?))", string(list)
 		}
-		if property := search.Properties[equality.Property]; property.Column != "" {
-			conditions += " AND " + string(property.Column) + operand
+		if property := search.Properties[equality.Property]; property.Column != noColumn {
+			conditions += " AND " + search.View.column(property.Column) + operand
 		} else {
 			// The operator returns a JSON null as NULL. A fallback behind it
 			// can only add candidates.
-			value, paths := property.extract("->>")
-			conditions += " AND CASE WHEN json_valid(published) THEN " + value + operand + " ELSE TRUE END"
+			value, paths := property.extract(fields, "->>")
+			conditions += " AND CASE WHEN json_valid(" + fields + ") THEN " + value + operand + " ELSE TRUE END"
 			arguments = append(arguments, paths...)
 		}
 		arguments = append(arguments, argument)
@@ -138,11 +195,11 @@ func (search Search) statement(scope Scope, kind Kind) (string, []any, error) {
 
 // extract returns an expression for the first locale with a value and its
 // arguments. Field IDs and locale codes contain no quotes or backslashes.
-func (property Property) extract(operator string) (string, []any) {
+func (property Property) extract(fields, operator string) (string, []any) {
 	expression := "coalesce(NULL"
 	paths := make([]any, 0, len(property.Locales))
 	for _, locale := range property.Locales {
-		expression += ", published " + operator + " ?"
+		expression += ", " + fields + " " + operator + " ?"
 		paths = append(paths, `$."`+property.Field+`"."`+locale+`"`)
 	}
 	return expression + ")", paths
@@ -176,21 +233,28 @@ func (search Search) readFields(snapshot string, values []sql.NullString) error 
 	return nil
 }
 
-// GetPublished reads a published resource without its draft.
-func (tx *Tx) GetPublished(key Key) (seed.Resource, error) {
-	row := tx.sql.QueryRowContext(tx.ctx, "SELECT "+publishedColumns+`
-		FROM resources WHERE space = ? AND environment = ? AND kind = ? AND id = ? AND published IS NOT NULL`,
-		key.Space, key.Environment, key.Kind, key.ID)
-	resource, err := readResource(row)
-	if err != nil {
-		return seed.Resource{}, fmt.Errorf("read published %s %q in %q/%q: %w", key.Kind, key.ID, key.Space, key.Environment, err)
-	}
-	return resource, nil
+// selectSnapshots returns a statement that reads the snapshots of one kind. Its
+// arguments are those of the scope and the kind.
+func (view View) selectSnapshots() string {
+	return "SELECT id, content_type, " + view.fields() + ", " + view.column(CreatedAtColumn) + ", " +
+		view.column(UpdatedAtColumn) + `, revision, coalesce(published_version, 0)
+		FROM resources WHERE space = ? AND environment = ? AND kind = ? AND ` + view.fields() + " IS NOT NULL"
 }
 
-// ListPublished reads published resources without their drafts in the order of
-// the IDs, which must be distinct.
-func (tx *Tx) ListPublished(scope Scope, kind Kind, ids []string) ([]seed.Resource, error) {
+// GetSnapshot reads a resource as the view presents it.
+func (tx *Tx) GetSnapshot(view View, key Key) (Snapshot, error) {
+	row := tx.sql.QueryRowContext(tx.ctx, view.selectSnapshots()+" AND id = ?",
+		key.Space, key.Environment, key.Kind, key.ID)
+	snapshot, err := readSnapshot(row)
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("read snapshot of %s %q in %q/%q: %w", key.Kind, key.ID, key.Space, key.Environment, err)
+	}
+	return snapshot, nil
+}
+
+// ListSnapshots reads resources as the view presents them, in the order of the
+// IDs, which must be distinct.
+func (tx *Tx) ListSnapshots(view View, scope Scope, kind Kind, ids []string) ([]Snapshot, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -198,11 +262,10 @@ func (tx *Tx) ListPublished(scope Scope, kind Kind, ids []string) ([]seed.Resour
 	if err != nil {
 		return nil, fmt.Errorf("encode %s IDs: %w", kind, err)
 	}
-	rows, err := tx.sql.QueryContext(tx.ctx, "SELECT "+publishedColumns+`
-		FROM resources WHERE space = ? AND environment = ? AND kind = ? AND published IS NOT NULL
-		AND id IN (SELECT value FROM json_each(?))`, scope.Space, scope.Environment, kind, string(list))
+	rows, err := tx.sql.QueryContext(tx.ctx, view.selectSnapshots()+" AND id IN (SELECT value FROM json_each(?))",
+		scope.Space, scope.Environment, kind, string(list))
 	if err != nil {
-		return nil, fmt.Errorf("list published %s in %q/%q: %w", kind, scope.Space, scope.Environment, err)
+		return nil, fmt.Errorf("list snapshots of %s in %q/%q: %w", kind, scope.Space, scope.Environment, err)
 	}
 	defer rows.Close()
 
@@ -210,21 +273,39 @@ func (tx *Tx) ListPublished(scope Scope, kind Kind, ids []string) ([]seed.Resour
 	for i, id := range ids {
 		positions[id] = i
 	}
-	resources := make([]seed.Resource, len(ids))
+	snapshots := make([]Snapshot, len(ids))
 	found := 0
 	for rows.Next() {
-		resource, err := readResource(rows)
+		snapshot, err := readSnapshot(rows)
 		if err != nil {
-			return nil, fmt.Errorf("decode published %s: %w", kind, err)
+			return nil, fmt.Errorf("decode snapshot of %s: %w", kind, err)
 		}
-		resources[positions[resource.ID]] = resource
+		snapshots[positions[snapshot.ID]] = snapshot
 		found++
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate published %s: %w", kind, err)
+		return nil, fmt.Errorf("iterate snapshots of %s: %w", kind, err)
 	}
 	if found != len(ids) {
-		return nil, fmt.Errorf("list published %s in %q/%q: found %d of %d", kind, scope.Space, scope.Environment, found, len(ids))
+		return nil, fmt.Errorf("list snapshots of %s in %q/%q: found %d of %d", kind, scope.Space, scope.Environment, found, len(ids))
 	}
-	return resources, nil
+	return snapshots, nil
+}
+
+func readSnapshot(row interface{ Scan(...any) error }) (snapshot Snapshot, err error) {
+	var fields, createdAt, updatedAt string
+	if err := row.Scan(&snapshot.ID, &snapshot.ContentType, &fields, &createdAt, &updatedAt,
+		&snapshot.Revision, &snapshot.PublishedVersion); err != nil {
+		return Snapshot{}, err
+	}
+	if err := json.Unmarshal([]byte(fields), &snapshot.Fields); err != nil {
+		return Snapshot{}, fmt.Errorf("decode fields: %w", err)
+	}
+	if snapshot.CreatedAt, err = time.Parse(time.RFC3339Nano, createdAt); err != nil {
+		return Snapshot{}, fmt.Errorf("decode creation time: %w", err)
+	}
+	if snapshot.UpdatedAt, err = time.Parse(time.RFC3339Nano, updatedAt); err != nil {
+		return Snapshot{}, fmt.Errorf("decode update time: %w", err)
+	}
+	return snapshot, nil
 }

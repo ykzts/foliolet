@@ -25,7 +25,14 @@
           "name": "Title",
           "type": "Symbol",
           "localized": true,
-          "required": true
+          "required": true,
+          "validations": [
+            {
+              "size": {
+                "max": 80
+              }
+            }
+          ]
         },
         {
           "id": "rank",
@@ -44,7 +51,14 @@
           "type": "Array",
           "items": {
             "type": "Link",
-            "linkType": "Entry"
+            "linkType": "Entry",
+            "validations": [
+              {
+                "linkContentType": [
+                  "article"
+                ]
+              }
+            ]
           }
         }
       ]

@@ -89,7 +89,7 @@ func eachStore(t *testing.T, test func(*testing.T, *store.Store, *seed.Seed)) {
 	if err := os.WriteFile(filepath.Join(directory, "seed.json"), []byte(searchSeed), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fixture, err := seed.Load(directory)
+	fixture, _, err := seed.Load(directory)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,14 +112,19 @@ func eachStore(t *testing.T, test func(*testing.T, *store.Store, *seed.Seed)) {
 
 func getPage(t *testing.T, database *store.Store, query string) searchPage {
 	t.Helper()
+	mux := http.NewServeMux()
+	Register(mux, database, &files.Library{}, "main")
+	return requestPage(t, mux, query)
+}
+
+func requestPage(t *testing.T, handler http.Handler, query string) searchPage {
+	t.Helper()
 	parameters, err := url.ParseQuery(query)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux := http.NewServeMux()
-	Register(mux, database, &files.Library{}, "main")
 	response := httptest.NewRecorder()
-	mux.ServeHTTP(response, httptest.NewRequest("GET", "/spaces/fixtures/entries?"+parameters.Encode(), nil))
+	handler.ServeHTTP(response, httptest.NewRequest("GET", "http://127.0.0.1/spaces/fixtures/entries?"+parameters.Encode(), nil))
 	var page searchPage
 	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || response.Code != http.StatusOK {
 		t.Fatalf("%s: status %d, error %v: %.300s", query, response.Code, err, response.Body)

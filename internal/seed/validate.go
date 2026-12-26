@@ -1,6 +1,7 @@
 package seed
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"regexp"
@@ -21,6 +22,7 @@ func ValidID(id string) bool {
 type validationScope struct {
 	locales      map[string]Locale
 	contentTypes map[string]struct{}
+	warnings     []string
 }
 
 func validateManifest(input manifest) (validationScope, error) {
@@ -88,9 +90,30 @@ func validateManifest(input manifest) (validationScope, error) {
 				return scope, fmt.Errorf("%s.fields[%d].id: invalid or duplicate field ID %q", path, j, field.ID)
 			}
 			fields[field.ID] = true
+			source := fmt.Sprintf("%s %q: field %q", path, contentType.ID, field.ID)
+			if err := scope.checkValidations(source, field.Type, field.Validations); err != nil {
+				return scope, err
+			}
+			if field.Items != nil {
+				if err := scope.checkValidations(source+" items", field.Items.Type, field.Items.Validations); err != nil {
+					return scope, err
+				}
+			}
 		}
 	}
 	return scope, nil
+}
+
+func (scope *validationScope) checkValidations(source, fieldType string, validations []json.RawMessage) error {
+	_, unsupported, err := Constraints(fieldType, validations)
+	if err != nil {
+		return fmt.Errorf("%s: %w", source, err)
+	}
+	for _, name := range unsupported {
+		scope.warnings = append(scope.warnings, fmt.Sprintf(
+			"%s: validation %q is not supported for type %q; publishing does not enforce it", source, name, fieldType))
+	}
+	return nil
 }
 
 func (scope validationScope) validateFields(fields Fields, path string) error {

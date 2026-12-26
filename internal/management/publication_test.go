@@ -16,7 +16,7 @@ import (
 )
 
 func TestPublicationEventsRecordOnlyCommittedTransitions(t *testing.T) {
-	fixture, err := seed.Load(filepath.Join("..", "..", "testdata", "seeds", "populated"))
+	fixture, _, err := seed.Load(filepath.Join("..", "..", "testdata", "seeds", "populated"))
 	if err != nil {
 		t.Fatal(err)
 	}

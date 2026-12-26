@@ -81,10 +81,10 @@ func (locale localeSelection) codes(contentType, field string) []string {
 	return locale.chain
 }
 
-// value resolves a single published field by presence. An explicit null, empty
+// value resolves a single field by presence. An explicit null, empty
 // string, zero, or false stops fallback just like any other stored translation.
-func (locale localeSelection) value(data seed.Resource, field string) (json.RawMessage, bool) {
-	translations := data.Published.Fields[field]
+func (locale localeSelection) value(data store.Snapshot, field string) (json.RawMessage, bool) {
+	translations := data.Fields[field]
 	for _, code := range locale.codes(data.ContentType, field) {
 		if value, exists := translations[code]; exists {
 			return value, true
@@ -93,13 +93,12 @@ func (locale localeSelection) value(data seed.Resource, field string) (json.RawM
 	return nil, false
 }
 
-func (locale localeSelection) fields(data seed.Resource) any {
-	fields := data.Published.Fields
+func (locale localeSelection) fields(data store.Snapshot) any {
 	if locale.all {
 		return locale.translations(data)
 	}
-	selected := make(map[string]json.RawMessage, len(fields))
-	for name := range fields {
+	selected := make(map[string]json.RawMessage, len(data.Fields))
+	for name := range data.Fields {
 		if value, exists := locale.value(data, name); exists {
 			selected[name] = value
 		}
@@ -110,9 +109,9 @@ func (locale localeSelection) fields(data seed.Resource) any {
 // translations returns the stored locale maps. Fields that the content type
 // does not localize keep only their default-locale value, and are left out
 // without one.
-func (locale localeSelection) translations(data seed.Resource) seed.Fields {
-	selected := make(seed.Fields, len(data.Published.Fields))
-	for name, translations := range data.Published.Fields {
+func (locale localeSelection) translations(data store.Snapshot) seed.Fields {
+	selected := make(seed.Fields, len(data.Fields))
+	for name, translations := range data.Fields {
 		if !locale.notLocalized[fieldKey{contentType: data.ContentType, field: name}] {
 			selected[name] = translations
 		} else if value, exists := translations[locale.defaultCode]; exists {

@@ -120,6 +120,9 @@ func LoadExport(path string, checkDownload func(name string) error) (*Seed, []st
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", path, err)
 	}
+	for _, warning := range scope.warnings {
+		warn("%s", warning)
+	}
 
 	files := make(localFiles)
 	convert := func(collection string, resources []exportResource) ([]Resource, error) {

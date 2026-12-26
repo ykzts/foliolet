@@ -261,7 +261,7 @@ func readVersion(t *testing.T, server *httptest.Server) int {
 
 func loadFixture(t *testing.T, name string) *seed.Seed {
 	t.Helper()
-	fixture, err := seed.Load(filepath.Join("..", "..", "testdata", "seeds", name))
+	fixture, _, err := seed.Load(filepath.Join("..", "..", "testdata", "seeds", name))
 	if err != nil {
 		t.Fatal(err)
 	}
