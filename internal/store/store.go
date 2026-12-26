@@ -1,0 +1,209 @@
+// Package store owns the SQLite state of one Foliolet instance.
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/ykzts/foliolet/internal/seed"
+	_ "modernc.org/sqlite"
+)
+
+const schema = `
+CREATE TABLE catalogs (
+	space TEXT NOT NULL,
+	environment TEXT NOT NULL,
+	locales TEXT NOT NULL,
+	content_types TEXT NOT NULL,
+	PRIMARY KEY (space, environment)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE resources (
+	space TEXT NOT NULL,
+	environment TEXT NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('Entry', 'Asset')),
+	id TEXT NOT NULL,
+	content_type TEXT NOT NULL,
+	draft TEXT NOT NULL,
+	published TEXT,
+	version INTEGER NOT NULL CHECK (version >= 1),
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL,
+	published_version INTEGER,
+	revision INTEGER,
+	first_published_at TEXT,
+	published_at TEXT,
+	PRIMARY KEY (space, environment, kind, id),
+	FOREIGN KEY (space, environment) REFERENCES catalogs (space, environment),
+	CHECK ((published IS NULL AND published_version IS NULL AND revision IS NULL AND
+		first_published_at IS NULL AND published_at IS NULL) OR
+		(published IS NOT NULL AND published_version IS NOT NULL AND revision IS NOT NULL AND
+		first_published_at IS NOT NULL AND published_at IS NOT NULL))
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE events (
+	sequence INTEGER PRIMARY KEY,
+	space TEXT NOT NULL,
+	environment TEXT NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('Entry', 'Asset')),
+	resource_id TEXT NOT NULL,
+	topic TEXT NOT NULL CHECK (topic <> ''),
+	payload TEXT NOT NULL CHECK (json_valid(payload)),
+	FOREIGN KEY (space, environment) REFERENCES catalogs (space, environment)
+) STRICT;
+`
+
+type Scope struct {
+	Space       string
+	Environment string
+}
+
+type Kind string
+
+const (
+	Entry Kind = "Entry"
+	Asset Kind = "Asset"
+)
+
+type Key struct {
+	Scope
+	Kind Kind
+	ID   string
+}
+
+type Catalog struct {
+	Locales      []seed.Locale
+	ContentTypes []seed.ContentType
+}
+
+type Store struct {
+	db *sql.DB
+}
+
+type Tx struct {
+	ctx context.Context
+	sql *sql.Tx
+}
+
+// Open creates an isolated database with all supplied seed data imported in one
+// transaction. SQLite's private in-memory database belongs to one connection.
+func Open(ctx context.Context, fixtures ...*seed.Seed) (*Store, error) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		return nil, fmt.Errorf("open SQLite: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	store := &Store{db: db}
+
+	if _, err := db.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
+		return nil, errors.Join(fmt.Errorf("enable SQLite foreign keys: %w", err), store.Close())
+	}
+	if err := store.Transact(ctx, func(tx *Tx) error {
+		if _, err := tx.sql.ExecContext(tx.ctx, schema); err != nil {
+			return fmt.Errorf("create SQLite schema: %w", err)
+		}
+		for _, fixture := range fixtures {
+			if err := tx.importSeed(fixture); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, errors.Join(err, store.Close())
+	}
+	return store, nil
+}
+
+func (store *Store) Close() error {
+	return store.db.Close()
+}
+
+// Transact gives reads, resource writes, and queued events a single transaction.
+// Returning an error from work rolls back every write made by that callback.
+func (store *Store) Transact(ctx context.Context, work func(*Tx) error) error {
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin SQLite transaction: %w", err)
+	}
+	defer tx.Rollback()
+	if err := work(&Tx{ctx: ctx, sql: tx}); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit SQLite transaction: %w", err)
+	}
+	return nil
+}
+
+func (tx *Tx) importSeed(data *seed.Seed) error {
+	if data == nil {
+		return errors.New("import SQLite seed: missing fixture")
+	}
+	scope := Scope{Space: data.Space, Environment: data.Environment}
+	locales, err := json.Marshal(data.Locales)
+	if err != nil {
+		return fmt.Errorf("encode seed locales: %w", err)
+	}
+	contentTypes, err := json.Marshal(data.ContentTypes)
+	if err != nil {
+		return fmt.Errorf("encode seed content types: %w", err)
+	}
+	if _, err := tx.sql.ExecContext(tx.ctx, `
+		INSERT INTO catalogs (space, environment, locales, content_types)
+		VALUES (?, ?, ?, ?)`, scope.Space, scope.Environment, string(locales), string(contentTypes)); err != nil {
+		return fmt.Errorf("import catalog %q/%q: %w", scope.Space, scope.Environment, err)
+	}
+	for _, group := range []struct {
+		kind      Kind
+		resources []seed.Resource
+	}{
+		{Entry, data.Entries},
+		{Asset, data.Assets},
+	} {
+		for _, resource := range group.resources {
+			if err := tx.save(insertResource, scope, group.kind, resource); err != nil {
+				return fmt.Errorf("import SQLite seed: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+func (tx *Tx) Catalog(scope Scope) (Catalog, error) {
+	var locales, contentTypes string
+	err := tx.sql.QueryRowContext(tx.ctx, `
+		SELECT locales, content_types FROM catalogs
+		WHERE space = ? AND environment = ?`, scope.Space, scope.Environment).Scan(&locales, &contentTypes)
+	if err != nil {
+		return Catalog{}, fmt.Errorf("read catalog %q/%q: %w", scope.Space, scope.Environment, err)
+	}
+	var catalog Catalog
+	if err := json.Unmarshal([]byte(locales), &catalog.Locales); err != nil {
+		return Catalog{}, fmt.Errorf("decode stored locales: %w", err)
+	}
+	if err := json.Unmarshal([]byte(contentTypes), &catalog.ContentTypes); err != nil {
+		return Catalog{}, fmt.Errorf("decode stored content types: %w", err)
+	}
+	return catalog, nil
+}
+
+// Enqueue records the event payload in the same transaction as the resource
+// write. Events keep their resource IDs even when the resource is deleted.
+func (tx *Tx) Enqueue(key Key, topic string, payload json.RawMessage) (int64, error) {
+	result, err := tx.sql.ExecContext(tx.ctx, `
+		INSERT INTO events (space, environment, kind, resource_id, topic, payload)
+		VALUES (?, ?, ?, ?, ?, ?)`,
+		key.Space, key.Environment, key.Kind, key.ID, topic, string(payload))
+	if err != nil {
+		return 0, fmt.Errorf("enqueue %s event for %q: %w", key.Kind, key.ID, err)
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		return 0, fmt.Errorf("read enqueued event ID: %w", err)
+	}
+	return id, nil
+}

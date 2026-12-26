@@ -1,0 +1,141 @@
+package store
+
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/ykzts/foliolet/internal/seed"
+)
+
+const insertResource = `
+INSERT INTO resources (
+	space, environment, kind, id, content_type, draft, published, version,
+	created_at, updated_at, published_version, revision, first_published_at, published_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
+const updateResource = insertResource + `
+ON CONFLICT (space, environment, kind, id) DO UPDATE SET
+	content_type = excluded.content_type,
+	draft = excluded.draft,
+	published = excluded.published,
+	version = excluded.version,
+	created_at = excluded.created_at,
+	updated_at = excluded.updated_at,
+	published_version = excluded.published_version,
+	revision = excluded.revision,
+	first_published_at = excluded.first_published_at,
+	published_at = excluded.published_at`
+
+const resourceColumns = `
+	id, content_type, draft, published, version, created_at, updated_at,
+	published_version, revision, first_published_at, published_at`
+
+// Save creates or replaces a record within its scope and resource namespace.
+func (tx *Tx) Save(scope Scope, kind Kind, resource seed.Resource) error {
+	return tx.save(updateResource, scope, kind, resource)
+}
+
+func (tx *Tx) save(query string, scope Scope, kind Kind, resource seed.Resource) error {
+	draft, err := encodeFields(resource.Draft)
+	if err != nil {
+		return fmt.Errorf("encode draft for %s %q: %w", kind, resource.ID, err)
+	}
+	var snapshot, publishedVersion, revision, firstPublishedAt, publishedAt any
+	if publication := resource.Published; publication != nil {
+		snapshot, err = encodeFields(publication.Fields)
+		if err != nil {
+			return fmt.Errorf("encode publication for %s %q: %w", kind, resource.ID, err)
+		}
+		publishedVersion = publication.PublishedVersion
+		revision = publication.Revision
+		firstPublishedAt = publication.FirstPublishedAt.Format(time.RFC3339Nano)
+		publishedAt = publication.PublishedAt.Format(time.RFC3339Nano)
+	}
+	_, err = tx.sql.ExecContext(tx.ctx, query,
+		scope.Space, scope.Environment, kind, resource.ID, resource.ContentType,
+		draft, snapshot, resource.Version, resource.CreatedAt.Format(time.RFC3339Nano),
+		resource.UpdatedAt.Format(time.RFC3339Nano), publishedVersion, revision, firstPublishedAt, publishedAt)
+	if err != nil {
+		return fmt.Errorf("save %s %q in %q/%q: %w", kind, resource.ID, scope.Space, scope.Environment, err)
+	}
+	return nil
+}
+
+func encodeFields(fields seed.Fields) (string, error) {
+	if fields == nil {
+		fields = seed.Fields{}
+	}
+	data, err := json.Marshal(fields)
+	return string(data), err
+}
+
+func (tx *Tx) Get(key Key) (seed.Resource, error) {
+	row := tx.sql.QueryRowContext(tx.ctx, "SELECT "+resourceColumns+`
+		FROM resources WHERE space = ? AND environment = ? AND kind = ? AND id = ?`,
+		key.Space, key.Environment, key.Kind, key.ID)
+	resource, err := readResource(row)
+	if err != nil {
+		return seed.Resource{}, fmt.Errorf("read %s %q in %q/%q: %w", key.Kind, key.ID, key.Space, key.Environment, err)
+	}
+	return resource, nil
+}
+
+func (tx *Tx) List(scope Scope, kind Kind) ([]seed.Resource, error) {
+	rows, err := tx.sql.QueryContext(tx.ctx, "SELECT "+resourceColumns+`
+		FROM resources WHERE space = ? AND environment = ? AND kind = ? ORDER BY id`,
+		scope.Space, scope.Environment, kind)
+	if err != nil {
+		return nil, fmt.Errorf("list %s in %q/%q: %w", kind, scope.Space, scope.Environment, err)
+	}
+	defer rows.Close()
+
+	resources := make([]seed.Resource, 0)
+	for rows.Next() {
+		resource, err := readResource(rows)
+		if err != nil {
+			return nil, fmt.Errorf("decode stored %s: %w", kind, err)
+		}
+		resources = append(resources, resource)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate stored %s: %w", kind, err)
+	}
+	return resources, nil
+}
+
+func readResource(row interface{ Scan(...any) error }) (resource seed.Resource, err error) {
+	var draft, createdAt, updatedAt string
+	var snapshot, firstPublishedAt, publishedAt *string
+	var publishedVersion, revision *int
+	if err := row.Scan(
+		&resource.ID, &resource.ContentType, &draft, &snapshot, &resource.Version,
+		&createdAt, &updatedAt, &publishedVersion, &revision, &firstPublishedAt, &publishedAt,
+	); err != nil {
+		return seed.Resource{}, err
+	}
+	if err := json.Unmarshal([]byte(draft), &resource.Draft); err != nil {
+		return seed.Resource{}, fmt.Errorf("decode draft: %w", err)
+	}
+	if resource.CreatedAt, err = time.Parse(time.RFC3339Nano, createdAt); err != nil {
+		return seed.Resource{}, fmt.Errorf("decode created_at: %w", err)
+	}
+	if resource.UpdatedAt, err = time.Parse(time.RFC3339Nano, updatedAt); err != nil {
+		return seed.Resource{}, fmt.Errorf("decode updated_at: %w", err)
+	}
+	if snapshot != nil {
+		// The schema requires all publication columns to accompany a snapshot.
+		publication := &seed.Publication{PublishedVersion: *publishedVersion, Revision: *revision}
+		if err := json.Unmarshal([]byte(*snapshot), &publication.Fields); err != nil {
+			return seed.Resource{}, fmt.Errorf("decode publication: %w", err)
+		}
+		if publication.FirstPublishedAt, err = time.Parse(time.RFC3339Nano, *firstPublishedAt); err != nil {
+			return seed.Resource{}, fmt.Errorf("decode first_published_at: %w", err)
+		}
+		if publication.PublishedAt, err = time.Parse(time.RFC3339Nano, *publishedAt); err != nil {
+			return seed.Resource{}, fmt.Errorf("decode published_at: %w", err)
+		}
+		resource.Published = publication
+	}
+	return resource, nil
+}
