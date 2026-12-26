@@ -85,12 +85,21 @@ test("loopback controls wait for specific outcomes and reset queued jobs between
 
   assert.equal((await request(baseURL, "/__foliolet/reset", { method: "POST" })).status, 403);
   let resetDone = false;
-  const reset = request(baseURL, "/__foliolet/reset", {
-    method: "POST", headers: { "X-Foliolet-Control": "reset" },
-  }).then((res) => {
-    resetDone = true;
-    return res;
-  });
+  // A probe that holds the mutation lock makes the reset return 409. Retry until
+  // the reset gets the lock between probes.
+  const startReset = async () => {
+    while (true) {
+      const res = await request(baseURL, "/__foliolet/reset", {
+        method: "POST", headers: { "X-Foliolet-Control": "reset" },
+      });
+      if (res.status !== 409) {
+        resetDone = true;
+        return res;
+      }
+      await res.body.cancel();
+    }
+  };
+  const reset = startReset();
   // Probe for the mutation gate to confirm the reset has started while the
   // receiver is still active. Outside a reset this malformed write is 400.
   let gate = false;
