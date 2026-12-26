@@ -1,6 +1,10 @@
 package store
 
-import "testing"
+import (
+	"database/sql"
+	"errors"
+	"testing"
+)
 
 func TestSearchNarrowsCandidatesWithoutLosingMatches(t *testing.T) {
 	fixture := loadFixture(t, "search")
@@ -15,6 +19,7 @@ func TestSearchNarrowsCandidatesWithoutLosingMatches(t *testing.T) {
 		{"published", Search{}, []string{"alpha", "beta", "delta", "different-type", "gamma"}},
 		{"content type", Search{ContentType: "other"}, []string{"different-type"}},
 		{"ID", Search{Properties: []Property{{Column: IDColumn}}, Equalities: []Equality{{Texts: []string{"beta"}}}}, []string{"beta"}},
+		{"preview", Search{View: PreviewView, ContentType: "article"}, []string{"alpha", "beta", "delta", "draft", "gamma"}},
 		{"draft ID", Search{Properties: []Property{{Column: IDColumn}}, Equalities: []Equality{{Texts: []string{"draft"}}}}, nil},
 		{"fallback", Search{Properties: []Property{slug}, Equalities: []Equality{{Texts: []string{"catalogue", "guide"}}}}, []string{"beta", "delta"}},
 		{"replaced translation", Search{Properties: []Property{slug}, Equalities: []Equality{{Texts: []string{"catalog"}}}}, nil},
@@ -37,29 +42,47 @@ func TestSearchNarrowsCandidatesWithoutLosingMatches(t *testing.T) {
 	}
 }
 
-func TestPublishedReadsLeaveOutDrafts(t *testing.T) {
+func TestSnapshotsFollowTheView(t *testing.T) {
 	fixture := loadFixture(t, "unpublished-edits")
 	key := entryKey(fixture)
 	if err := openStore(t, fixture).Transact(t.Context(), func(tx *Tx) error {
-		want, err := tx.Get(key)
+		resource, err := tx.Get(key)
 		if err != nil {
 			return err
 		}
-		want.Draft = nil
-		single, err := tx.GetPublished(key)
-		if err != nil {
+		published := Snapshot{
+			ID: resource.ID, ContentType: resource.ContentType, Fields: resource.Published.Fields,
+			CreatedAt: resource.History.FirstPublishedAt, UpdatedAt: resource.Published.PublishedAt,
+			Revision: resource.History.Revision, PublishedVersion: resource.Published.PublishedVersion,
+		}
+		preview := published
+		preview.Fields, preview.CreatedAt, preview.UpdatedAt = resource.Draft, resource.CreatedAt, resource.UpdatedAt
+		check := func(name string, view View, want Snapshot) error {
+			single, err := tx.GetSnapshot(view, key)
+			if err != nil {
+				return err
+			}
+			checkJSON(t, name+" snapshot", single, want)
+			listed, err := tx.ListSnapshots(view, key.Scope, key.Kind, []string{key.ID})
+			if err != nil {
+				return err
+			}
+			checkJSON(t, "listed "+name+" snapshots", listed, []Snapshot{want})
+			return nil
+		}
+		if err := errors.Join(check("published", PublishedView, published), check("preview", PreviewView, preview)); err != nil {
 			return err
 		}
-		checkJSON(t, "single publication", single, want)
-		listed, err := tx.ListPublished(key.Scope, key.Kind, []string{key.ID})
-		if err != nil {
+
+		resource.Published = nil
+		if err := tx.Save(key.Scope, key.Kind, resource); err != nil {
 			return err
 		}
-		if len(listed) != 1 {
-			t.Fatalf("listed %d publications", len(listed))
+		if _, err := tx.GetSnapshot(PublishedView, key); !errors.Is(err, sql.ErrNoRows) {
+			t.Errorf("published snapshot of an unpublished entry: %v", err)
 		}
-		checkJSON(t, "listed publication", listed[0], want)
-		return nil
+		preview.PublishedVersion = 0
+		return check("unpublished preview", PreviewView, preview)
 	}); err != nil {
 		t.Fatal(err)
 	}

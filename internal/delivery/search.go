@@ -65,8 +65,8 @@ type queryPlan struct {
 }
 
 var sysColumns = map[string]store.Column{
-	"sys.id": store.IDColumn, "sys.createdAt": store.FirstPublishedAtColumn,
-	"sys.updatedAt": store.PublishedAtColumn, "sys.revision": store.RevisionColumn,
+	"sys.id": store.IDColumn, "sys.createdAt": store.CreatedAtColumn,
+	"sys.updatedAt": store.UpdatedAtColumn, "sys.revision": store.RevisionColumn,
 }
 
 func compileQuery(query deliveryQuery, catalog store.Catalog, locale localeSelection) (queryPlan, error) {
@@ -402,7 +402,7 @@ type searchMatch struct {
 	keys []orderedValue
 }
 
-func selectPage(tx *store.Tx, scope store.Scope, kind store.Kind, query deliveryQuery, catalog store.Catalog, locale localeSelection) (collection, error) {
+func selectPage(tx *store.Tx, view store.View, scope store.Scope, kind store.Kind, query deliveryQuery, catalog store.Catalog, locale localeSelection) (collection, error) {
 	searchLocale := locale
 	if locale.all {
 		var err error
@@ -415,6 +415,7 @@ func selectPage(tx *store.Tx, scope store.Scope, kind store.Kind, query delivery
 		return collection{}, fmt.Errorf("%w: %s", errInvalidSearch, err)
 	}
 
+	plan.search.View = view
 	candidates, err := tx.Search(scope, kind, plan.search)
 	if err != nil {
 		return collection{}, err
@@ -439,13 +440,13 @@ func selectPage(tx *store.Tx, scope store.Scope, kind store.Kind, query delivery
 	for _, match := range matches[start : start+size] {
 		ids = append(ids, match.id)
 	}
-	resources, err := tx.ListPublished(scope, kind, ids)
+	resources, err := tx.ListSnapshots(view, scope, kind, ids)
 	if err != nil {
 		return collection{}, err
 	}
 	items := make([]resource, 0, size)
 	for _, data := range resources {
-		items = append(items, publishedResource(scope, kind, data, locale))
+		items = append(items, describeResource(scope, kind, data, locale))
 	}
 	return collection{
 		Sys: responseSys{Type: "Array"}, Total: len(matches),

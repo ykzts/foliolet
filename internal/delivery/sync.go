@@ -143,7 +143,7 @@ func (api delivery) readChanges(r *http.Request, tx *store.Tx, scope store.Scope
 			items = append(items, deletedItem(scope, change))
 			continue
 		}
-		item, err := readPublished(tx, scope, change.Kind, change.ID, locale)
+		item, err := readResource(tx, store.PublishedView, scope, change.Kind, change.ID, locale)
 		if err != nil {
 			// The change names a published resource, so this is not a client error.
 			return nil, syncCursor{}, fmt.Errorf("read changed %s %q: %v", change.Kind, change.ID, err)

@@ -17,7 +17,8 @@ suite in a network namespace with only the loopback interface enabled.
 Add endpoint tests alongside [smoke.test.mjs](smoke.test.mjs). Use
 `startFoliolet(t, { seedDirectory })` for a native fixture or
 `startFoliolet(t, { importFile })` for a Contentful export, `request` for the raw HTTP
-response, and `createClients` for the SDK clients. Use `assertContractEqual`
+response, and `createClients` for the SDK clients. Pass `preview: true` to also
+serve drafts, and create a second Delivery client with the returned `previewURL`. Use `assertContractEqual`
 with an explicit projection when the raw and SDK representations differ.
 
 ## Coverage
@@ -32,6 +33,7 @@ with an explicit projection when the raw and SDK representations differ.
 | Links | Shared and cyclic links, resolution depth, locale selection, and SDK modifiers for unresolved links | Implemented |
 | Synchronization | Cache rebuilt over several pages, empty and paged deltas, deletions, type filters, changes between pages, and recovery from tokens that are invalid after a reset or restart | Implemented |
 | Browser access | Cross-origin reads, errors, preflights for the headers that the Delivery SDK sends, and no access to other APIs | Implemented |
+| Preview | Creation, draft edits, publication, unpublication, deletion, and reset next to Delivery, linked drafts and assets, locales, filters, ordering, paging, local files, no Webhooks, and rejected sites | Implemented |
 | Management entries | Space, environment, and content type lookups; create, read, update, and delete drafts; reject stale writes | Implemented |
 | Management assets | Metadata edits, stale writes, publication through a linked entry, tombstones, reset, separate ID namespaces, rejected uploads, and no image requests | Implemented |
 | Local asset files | URLs through both SDKs and a linked asset, HEAD, ranges, other origins, unlisted paths, edits, Webhook payloads, restart, reset, configured directory and address, and startup errors | Implemented |

@@ -27,6 +27,7 @@ import (
 const defaultAddr = "127.0.0.1:8080"
 
 const usage = `Usage: foliolet serve (--seed <path> | --import <file>) [--addr <host:port>]
+                      [--preview-addr <host:port>]
                       [--asset-files <directory>] [--public-url <url>]
                       [--database <path> [--reset-database]] [--webhooks <file>] [--allow-external-webhooks]
                       [--allow-external-controls] [--allow-host <name>]...
@@ -62,6 +63,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	addr := flags.String("addr", defaultAddr, "HTTP listen address")
+	previewAddr := flags.String("preview-addr", "", "additional HTTP listen address that serves drafts through the Preview API")
 	seedPath := flags.String("seed", "", "path to the seed directory")
 	importFile := flags.String("import", "", "path to a Contentful export JSON file")
 	assetFiles := flags.String("asset-files", "", "directory of the local asset files (default: files in the seed directory), or of the files that contentful-export downloaded")
@@ -76,7 +78,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	allowExternal := flags.Bool("allow-external-webhooks", false, "allow webhooks outside loopback")
 	allowExternalControls := flags.Bool("allow-external-controls", false, "allow test controls from clients outside loopback")
 	var allowedHosts []string
-	flags.Func("allow-host", "additional Host name accepted by the Management API and external test controls", func(name string) error {
+	flags.Func("allow-host", "additional Host name accepted by the Management API, the Preview API, and external test controls", func(name string) error {
 		if name == "" || strings.ContainsAny(name, ":/*") {
 			return errors.New("expected a host name without a scheme, port, or wildcard")
 		}
@@ -110,6 +112,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if *addr == "" {
 		return fmt.Errorf("--addr must have a nonempty value\n%s", usage)
 	}
+	if set["preview-addr"] && *previewAddr == "" {
+		return fmt.Errorf("--preview-addr must have a nonempty value\n%s", usage)
+	}
 	if set["database"] && *databasePath == "" {
 		return fmt.Errorf("--database must have a nonempty value\n%s", usage)
 	}
@@ -127,8 +132,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 
 	return server.Run(ctx, server.Options{
-		Addr:  *addr,
-		Ready: stdout,
+		Addr:        *addr,
+		PreviewAddr: *previewAddr,
+		Ready:       stdout,
 		Initialize: func(ctx context.Context) (server.Application, error) {
 			fixture, err := loadFixture(*seedPath, *importFile, *assetFiles, stderr)
 			if err != nil {
@@ -196,6 +202,7 @@ func initialize(ctx context.Context, database *store.Store, library *files.Libra
 	dispatcher := webhook.Start(ctx, database, stderr)
 	return server.Application{
 		Handler: control.Handler(handler, database, fixture, dispatcher, allowExternalControls, allowedHosts...),
+		Preview: delivery.PreviewHandler(database, library, fixture.Environment, allowedHosts...),
 		Close: func() error {
 			dispatcher.Close()
 			return errors.Join(database.Close(), library.Close())

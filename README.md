@@ -54,6 +54,8 @@ curl -X POST -H 'X-Foliolet-Control: reset' http://127.0.0.1:8080/__foliolet/res
 seed need no further options. Their URLs use the published port because they
 follow the address that the client requested.
 
+To [preview drafts](#preview-api), also publish the port of the preview address.
+
 For a Webhook receiver on the Docker host, configure a subscription to
 `http://host.docker.internal:9000`. On Linux, pass
 `--add-host=host.docker.internal:host-gateway` to Docker. Bind the receiver to
@@ -77,7 +79,8 @@ to let the OS assign a free port. Each process imports the selected seed into
 its own in-memory SQLite database before reporting readiness. Restarting the
 process reloads the seed unless a [database file](#keep-state-across-restarts)
 is configured. After initialization and binding, the process writes
-one line to stdout, for example `FOLIOLET_ADDR=127.0.0.1:49152`.
+one line to stdout, for example `FOLIOLET_ADDR=127.0.0.1:49152`. With a
+[preview address](#preview-api), a line with `FOLIOLET_PREVIEW_ADDR` precedes it.
 Send SIGINT or SIGTERM to shut down gracefully. [Health checks](#health-checks)
 report the state of a running process.
 
@@ -150,6 +153,7 @@ environment `main`.
 | Area | Local support |
 | --- | --- |
 | Delivery | Published entries, asset metadata and local asset files, locale fallback, includes, filters, field selection, pagination and synchronization |
+| Preview | Drafts of the same resources on a separate address, if enabled |
 | Management | Seeded catalog lookups, entry and asset metadata drafts, version checks, publish and unpublish |
 | Webhooks | Entry and asset subscriptions from a file or the Management API, optional retries and duplicates, and outcome checks |
 | Test controls | Event-specific wait and reset to the startup seed |
@@ -324,8 +328,70 @@ requests succeed for `GET` and `HEAD` with the headers that the SDK uses:
 Browsers block requests with other custom headers.
 
 Foliolet does not check tokens, so any site open in a browser that can reach
-the server can read the published content. The [Management API](#management-api)
+the server can read the published content. The [Preview API](#preview-api) only
+allows pages that run locally. The [Management API](#management-api)
 and the [test controls](#local-test-controls) do not send CORS headers.
+
+## Preview API
+
+Pass `--preview-addr <host:port>` to read drafts before publication, like with
+the [Content Preview API](https://www.contentful.com/developers/docs/references/content-preview-api/overview/).
+Foliolet then listens on a second address that serves entries and assets from
+their latest drafts. It is off by default, and the address of the Delivery API
+never returns drafts to Delivery clients.
+
+```sh
+./foliolet serve --seed testdata/seeds/unpublished-edits --preview-addr 127.0.0.1:8081
+```
+
+The official Delivery SDK selects Preview by its `host`, as it does with
+`preview.contentful.com`. Any `accessToken` works.
+
+```js
+import { createClient } from "contentful";
+
+const connection = { space: "fixtures", environment: "main", accessToken: "local", insecure: true };
+const delivery = createClient({ ...connection, host: "127.0.0.1:8080" });
+const preview = createClient({ ...connection, host: "127.0.0.1:8081" });
+
+(await delivery.getEntry("intro")).fields.title; // "Original title"
+(await preview.getEntry("intro")).fields.title; // "Edited title"
+```
+
+Port 0 selects a free port, which the `FOLIOLET_PREVIEW_ADDR` line on stdout
+reports. In a container, listen on all interfaces and publish both ports.
+
+```sh
+docker run --rm --read-only -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 \
+  --mount "type=bind,source=$PWD/testdata/seeds/populated,target=/seed,readonly" \
+  "ghcr.io/ykzts/foliolet:$FOLIOLET_VERSION" \
+  serve --seed /seed --addr 0.0.0.0:8080 --preview-addr 0.0.0.0:8081
+```
+
+The paths and the query options are those of the [Delivery API](#delivery-api),
+except for [synchronization](#synchronization), which Preview does not support.
+Links, locale fallback, filters, ordering, and paging use the drafts.
+
+| | Delivery | Preview |
+| --- | --- | --- |
+| Resources | Published | All, including drafts and unpublished resources |
+| Fields and links | Last publication | Latest draft, which can lack required fields |
+| `sys.createdAt` | First publication | Creation of the resource |
+| `sys.updatedAt` | Last publication | Last change, including edits, publishing, and unpublishing |
+| `sys.revision` | Number of publications | The same number, and 0 before the first one |
+| `sys.publishedVersion` | Always present | Left out while the resource is not published |
+| Web pages | Any origin | Loopback origins, or the same host and port |
+
+Preview returns `403 AccessDenied` for other origins and for a `Host` header that
+the [Management API](#management-api) does not accept. `--allow-host` applies to
+both. Preview does not check tokens, so keep its port on a trusted network.
+
+Preview only reads. Its requests do not publish anything, change versions, or
+send Webhooks. The Management API, the [test controls](#local-test-controls),
+and the [health checks](#health-checks) are not available on its address.
+[Local asset files](#local-asset-files) are, and their URLs use the preview
+address unless `--public-url` is set. Content source maps and Timeline Preview
+are not supported.
 
 ## Native seed format
 
@@ -478,7 +544,8 @@ hold the previously published values of a resource with newer changes.
 | `revision` without `version`, from an export with `deliveryToken` | Published |
 | `archivedVersion` | Skipped with a warning |
 
-Delivery does not serve a resource imported as a draft. Warnings go to stderr
+Delivery does not serve a resource imported as a draft, but
+[Preview](#preview-api) does. Warnings go to stderr
 and name the resource. To serve the published values of resources with newer
 changes, export with `deliveryToken` and without `includeDrafts`.
 
