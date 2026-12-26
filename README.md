@@ -187,11 +187,37 @@ the header or in `access_token`.
 
 Entry collections can be narrowed with `content_type`. To filter or order by
 a declared entry field, specify its content type and use `fields.<id>`.
-Symbol, Text, Integer, Number, Date, and Boolean fields support equality and
-`[in]`. Use `[exists]` with `true` or `false` for field presence. Numeric and
-Date fields also support `[lt]`, `[lte]`, `[gt]`, and `[gte]`.
-Entry and asset collections support the same operators for applicable system
-fields `sys.id`, `sys.createdAt`, `sys.updatedAt`, and `sys.revision`.
+These operators are available:
+
+| Fields | Operators |
+| --- | --- |
+| Symbol, Text, Boolean | equality, `[ne]`, `[in]`, `[nin]`, `[exists]` |
+| Integer, Number, Date | the above, `[lt]`, `[lte]`, `[gt]`, `[gte]` |
+| Array of Symbol | equality, `[ne]`, `[in]`, `[nin]`, `[all]`, `[exists]` |
+| Other fields, including links and arrays of links | `[exists]` |
+| `sys.id` | equality, `[ne]`, `[in]`, `[nin]`, `[exists]` |
+| `sys.createdAt`, `sys.updatedAt`, `sys.revision` | the above, `[lt]`, `[lte]`, `[gt]`, `[gte]` |
+
+Entry and asset collections support the system fields without `content_type`.
+`[in]`, `[nin]`, and `[all]` take a comma-separated list without empty values,
+and `[exists]` takes `true` or `false`. For example:
+
+| Query | Matches |
+| --- | --- |
+| `sys.id[ne]=intro` | Every entry or asset except `intro` |
+| `sys.id[nin]=intro,about` | Every entry or asset except these two |
+| `content_type=article&fields.tags=go` | Articles tagged `go` |
+| `content_type=article&fields.tags[ne]=go` | Articles not tagged `go` |
+| `content_type=article&fields.tags[in]=go,web` | Articles with at least one of the tags |
+| `content_type=article&fields.tags[all]=go,web` | Articles with both tags |
+| `content_type=article&fields.tags[nin]=go,web` | Articles with at least one tag other than these two |
+
+As in [Contentful](https://www.contentful.com/developers/docs/references/content-delivery-api/search-parameters/),
+`[nin]` on an array needs only one item outside the list, so an article tagged
+`go` and `news` matches the last query. An empty array does not match it.
+`[ne]` and `[nin]` also match entries whose field is missing or `null`. Add an
+`[exists]=true` filter to leave out entries without the field.
+
 Field comparisons use the values that the selected locale returns. When
 requesting `locale=*`, comparisons use the default locale.
 

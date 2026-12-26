@@ -404,6 +404,121 @@ test("invalid filters, orders, and pagination fail explicitly", async (t) => {
     (error) => error.name === "InvalidQuery" && JSON.parse(error.message).status === 400);
 });
 
+// Runs a query through raw HTTP and the SDK and returns the matching IDs.
+async function findIDs(baseURL, delivery, query, type = "entries") {
+  const raw = await getJSON(baseURL, `${scope}/${type}?${new URLSearchParams(query)}`);
+  const client = delivery.withoutLinkResolution;
+  const result = await (type === "assets" ? client.getAssets(query) : client.getEntries(query));
+  assertContractEqual(raw, result, toJSON);
+  const ids = raw.items.map((item) => item.sys.id);
+  if (!("limit" in query)) assert.equal(raw.total, ids.length);
+  return ids;
+}
+
+test("exclusion filters apply to system and scalar fields", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("tags") });
+  const { delivery } = createClients(baseURL);
+  for (const [query, expected] of [
+    [{ "sys.id[ne]": "all" }, ["changed", "empty", "missing", "null", "some"]],
+    [{ "sys.id[nin]": ["all", "empty", "unknown"] }, ["changed", "missing", "null", "some"]],
+    [{ "sys.id[ne]": "all", "sys.id[nin]": ["null", "some"] }, ["changed", "empty", "missing"]],
+    [{ "sys.id": "all", "sys.id[ne]": "all" }, []],
+    [{ "sys.revision[ne]": 1 }, []],
+    [{ "sys.createdAt[nin]": ["2025-01-01"] }, ["all", "changed", "empty", "missing", "null", "some"]],
+  ]) {
+    assert.deepEqual(await findIDs(baseURL, delivery, query), expected, JSON.stringify(query));
+  }
+  assert.deepEqual(await findIDs(baseURL, delivery, { "sys.id[ne]": "one" }, "assets"), ["two"]);
+  assert.deepEqual(await findIDs(baseURL, delivery, { "sys.id[nin]": ["one", "two"] }, "assets"), []);
+
+  for (const [query, expected] of [
+    [{ "fields.slug[ne]": "color" }, ["changed", "empty", "missing", "null", "some"]],
+    [{ "fields.slug[ne]": "color", locale: "en-GB" }, ["all", "changed", "empty", "missing", "null", "some"]],
+    [{ "fields.slug[nin]": ["colour", "some"], locale: "en-GB" }, ["changed", "empty", "missing", "null"]],
+    [{ "fields.slug[ne]": "live" }, ["all", "empty", "missing", "null", "some"]],
+    [{ "fields.slug[ne]": "draft", "fields.slug[exists]": true }, ["all", "changed", "empty", "null", "some"]],
+    [{ "fields.rank[ne]": 2 }, ["all", "empty", "missing", "null"]],
+    [{ "fields.rank[nin]": [1, 2] }, ["empty", "missing", "null"]],
+    [{ "fields.released[ne]": "2025-01-01T00:00:00Z" }, ["changed", "empty", "missing", "null", "some"]],
+    [{ "fields.featured[ne]": true }, ["changed", "empty", "missing", "null", "some"]],
+  ]) {
+    assert.deepEqual(await findIDs(baseURL, delivery, { content_type: "article", ...query }), expected,
+      JSON.stringify(query));
+  }
+});
+
+test("array filters compare the items of the selected locale", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("tags") });
+  const { delivery } = createClients(baseURL);
+  const find = (query) => findIDs(baseURL, delivery, { content_type: "article", ...query });
+  for (const [query, expected] of [
+    [{ "fields.tags": "go" }, ["all", "some"]],
+    [{ "fields.tags": "GO" }, []],
+    [{ "fields.tags[in]": ["web", "news"] }, ["all", "changed"]],
+    [{ "fields.tags[all]": ["go", "web"] }, ["all"]],
+    [{ "fields.tags[all]": ["go"] }, ["all", "some"]],
+    [{ "fields.tags[ne]": "go" }, ["changed", "empty", "missing", "null"]],
+    // One unlisted item is enough, so "all" matches through "news".
+    [{ "fields.tags[nin]": ["go", "web"] }, ["all", "changed", "missing", "null"]],
+    [{ "fields.tags[nin]": ["go", "web", "news"] }, ["missing", "null"]],
+    [{ "fields.tags[ne]": "go", "fields.tags[exists]": true }, ["changed", "empty", "null"]],
+    [{ "fields.related[exists]": false, "fields.tags[ne]": "news" }, ["empty", "missing", "null", "some"]],
+  ]) {
+    assert.deepEqual(await find(query), expected, JSON.stringify(query));
+  }
+
+  const british = { locale: "en-GB" };
+  assert.deepEqual(await find({ ...british, "fields.tags[all]": ["go"] }), ["some"]);
+  assert.deepEqual(await find({ ...british, "fields.tags[ne]": "news" }), ["empty", "missing", "null", "some"]);
+  const everyLocale = await delivery.withAllLocales.getEntries({
+    content_type: "article", "fields.tags[all]": ["go", "web"],
+  });
+  assert.deepEqual(everyLocale.items.map((item) => item.sys.id), ["all"]);
+
+  const page = await delivery.getEntries({
+    content_type: "article", "fields.tags[ne]": "go", order: ["-fields.rank"], skip: 1, limit: 1,
+  });
+  assert.equal(page.total, 4);
+  assert.deepEqual(page.items.map((item) => item.sys.id), ["changed"]);
+});
+
+test("unsupported exclusion and array filters fail explicitly", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("tags") });
+  const { delivery } = createClients(baseURL);
+  const article = { content_type: "article" };
+  for (const query of [
+    { "fields.slug[ne]": "color" },
+    { "fields.tags[all]": "go" },
+    { "sys.id[ne]": "" },
+    { "sys.id[ne]": "all,some" },
+    { "sys.id[nin]": "all,,some" },
+    { "sys.id[all]": "all" },
+    { "sys.revision[ne]": "one" },
+    { ...article, "fields.unknown[ne]": "color" },
+    { ...article, "fields.slug[nin]": "" },
+    { ...article, "fields.slug[all]": "color" },
+    { ...article, "fields.rank[ne]": "one" },
+    { ...article, "fields.rank[nin]": "1,two" },
+    { ...article, "fields.released[nin]": "2025-01-01,later" },
+    { ...article, "fields.featured[ne]": "yes" },
+    { ...article, "fields.tags[all]": "" },
+    { ...article, "fields.tags[all]": "go," },
+    { ...article, "fields.tags[nin": "go" },
+    { ...article, "fields.tags[gt]": "go" },
+    { ...article, order: "fields.tags" },
+    { ...article, "fields.hero[ne]": "one" },
+    { ...article, "fields.related": "all" },
+    { ...article, "fields.related[all]": "all" },
+  ]) {
+    const response = await getJSON(baseURL, `${scope}/entries?${new URLSearchParams(query)}`, 400);
+    assert.equal(response.sys.id, "InvalidQuery", JSON.stringify(query));
+  }
+  await getJSON(baseURL, `${scope}/entries?sys.id[ne]=all&sys.id[ne]=some`, 400);
+  await getJSON(baseURL, `${scope}/assets?fields.title[ne]=One`, 400);
+  await assert.rejects(delivery.getEntries({ ...article, "fields.slug[all]": ["color"] }),
+    (error) => error.name === "InvalidQuery" && JSON.parse(error.message).status === 400);
+});
+
 test("dates without a full timestamp are compared as instants", async (t) => {
   const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("dates") });
   const { delivery } = createClients(baseURL);

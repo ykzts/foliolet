@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "space": "fixtures",
+  "environment": "main",
+  "locales": [
+    {"code": "en-US", "default": true},
+    {"code": "en-GB", "fallback": "en-US"}
+  ],
+  "contentTypes": [
+    {
+      "id": "article",
+      "fields": [
+        {"id": "slug", "type": "Symbol", "localized": true},
+        {"id": "rank", "type": "Integer"},
+        {"id": "released", "type": "Date"},
+        {"id": "featured", "type": "Boolean"},
+        {"id": "tags", "type": "Array", "items": {"type": "Symbol"}, "localized": true},
+        {"id": "hero", "type": "Link", "linkType": "Asset"},
+        {"id": "related", "type": "Array", "items": {"type": "Link", "linkType": "Entry"}}
+      ]
+    }
+  ],
+  "entries": [
+    {
+      "id": "all",
+      "contentType": "article",
+      "status": "published",
+      "fields": {
+        "slug": {"en-US": "color", "en-GB": "colour"},
+        "rank": {"en-US": 1},
+        "released": {"en-US": "2025-01-01"},
+        "featured": {"en-US": true},
+        "tags": {"en-US": ["go", "web", "news"], "en-GB": ["news"]}
+      }
+    },
+    {
+      "id": "changed",
+      "contentType": "article",
+      "status": "changed",
+      "fields": {"slug": {"en-US": "draft"}, "tags": {"en-US": ["go", "web"]}},
+      "publishedFields": {"slug": {"en-US": "live"}, "rank": {"en-US": 2}, "tags": {"en-US": ["news"]}}
+    },
+    {"id": "draft", "contentType": "article", "fields": {"tags": {"en-US": ["go", "web"]}}},
+    {
+      "id": "empty",
+      "contentType": "article",
+      "status": "published",
+      "fields": {"slug": {"en-US": "empty"}, "rank": {"en-US": 3}, "featured": {"en-US": false}, "tags": {"en-US": []}}
+    },
+    {"id": "missing", "contentType": "article", "status": "published", "fields": {}},
+    {
+      "id": "null",
+      "contentType": "article",
+      "status": "published",
+      "fields": {"slug": {"en-US": null}, "tags": {"en-US": null}}
+    },
+    {
+      "id": "some",
+      "contentType": "article",
+      "status": "published",
+      "fields": {
+        "slug": {"en-US": "some"},
+        "rank": {"en-US": 2},
+        "released": {"en-US": "2025-01-02"},
+        "tags": {"en-US": ["go"]}
+      }
+    }
+  ],
+  "assets": [
+    {"id": "one", "status": "published", "fields": {"title": {"en-US": "One"}}},
+    {"id": "two", "status": "published", "fields": {"title": {"en-US": "Two"}}}
+  ]
+}
