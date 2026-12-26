@@ -54,6 +54,8 @@ curl -X POST -H 'X-Foliolet-Control: reset' http://127.0.0.1:8080/__foliolet/res
 seed need no further options. Their URLs use the published port because they
 follow the address that the client requested.
 
+To [preview drafts](#preview-api), also publish the port of the preview address.
+
 For a Webhook receiver on the Docker host, configure a subscription to
 `http://host.docker.internal:9000`. On Linux, pass
 `--add-host=host.docker.internal:host-gateway` to Docker. Bind the receiver to
@@ -77,7 +79,8 @@ to let the OS assign a free port. Each process imports the selected seed into
 its own in-memory SQLite database before reporting readiness. Restarting the
 process reloads the seed unless a [database file](#keep-state-across-restarts)
 is configured. After initialization and binding, the process writes
-one line to stdout, for example `FOLIOLET_ADDR=127.0.0.1:49152`.
+one line to stdout, for example `FOLIOLET_ADDR=127.0.0.1:49152`. With a
+[preview address](#preview-api), a line with `FOLIOLET_PREVIEW_ADDR` precedes it.
 Send SIGINT or SIGTERM to shut down gracefully. [Health checks](#health-checks)
 report the state of a running process.
 
@@ -107,6 +110,10 @@ usable do change it. Startup fails and leaves the file unchanged in these cases.
 | Created with another schema version | Replaced with the current seed |
 | Not created by Foliolet | Startup still fails |
 | In use by another process | Startup still fails |
+
+The digest includes the [validations](#custom-validations) of the content types.
+A file created from an export by a version that ignored them therefore needs
+`--reset-database` once.
 
 Add `--reset-database` to a single start to discard the stored state. The
 [reset control](#local-test-controls) also replaces the contents of the file
@@ -150,7 +157,7 @@ environment `main`.
 | Area | Local support |
 | --- | --- |
 | Delivery | Published entries, asset metadata and local asset files, locale fallback, includes, filters, field selection, pagination and synchronization |
-| GraphQL | Published entry and asset queries, linked resources, filters, ordering and pagination |
+| Preview | Drafts of the same resources on a separate address, if enabled |
 | Management | Seeded catalog lookups, entry and asset metadata drafts, version checks, publish and unpublish |
 | Webhooks | Entry and asset subscriptions from a file or the Management API, optional retries and duplicates, and outcome checks |
 | Test controls | Event-specific wait and reset to the startup seed |
@@ -224,6 +231,30 @@ As in [Contentful](https://www.contentful.com/developers/docs/references/content
 
 Field comparisons use the values that the selected locale returns. When
 requesting `locale=*`, comparisons use the default locale.
+
+Entry collections can filter by a single Entry link on the source content
+type. Use `fields.<link>.sys.id` to compare the ID stored in the link. It
+supports the same operators as `sys.id` and can match a link to a missing or
+unpublished entry.
+
+| Query | Matches |
+| --- | --- |
+| `content_type=article&fields.author.sys.id=ada` | Articles linked to the entry with ID `ada` |
+| `content_type=article&fields.author.sys.contentType.sys.id=author&fields.author.fields.slug=ada` | Articles linked to a published `author` entry whose slug is `ada` |
+
+To search fields of a linked entry, specify its content type with
+`fields.<link>.sys.contentType.sys.id=<type>` using equality. Apply the
+operators listed above for each target field's type. A query can search up to
+two distinct reference fields and combine multiple target filters on each.
+Direct link ID filters do not count toward this limit. Both the link and
+target fields use the requested locale and its fallback. A missing or
+unpublished target fails a reference search even when the target filter uses
+`[ne]`, `[nin]`, or `[exists]=false`.
+
+Arrays of links, Asset links, paths through multiple links, and ordering by
+linked properties return `400 InvalidQuery`. Reference matching works with
+`include=0` and with selections that omit the link. The collection's `total`
+counts the matches before paging.
 
 Dates in fields and queries are ISO 8601 and can omit the time, the seconds, or
 the zone, as in `2024-01-01`, `2024-01-01T10:00`, and `2024-01-01T10:00+09:00`.
@@ -325,95 +356,70 @@ requests succeed for `GET` and `HEAD` with the headers that the SDK uses:
 Browsers block requests with other custom headers.
 
 Foliolet does not check tokens, so any site open in a browser that can reach
-the server can read the published content. The [Management API](#management-api)
+the server can read the published content. The [Preview API](#preview-api) only
+allows pages that run locally. The [Management API](#management-api)
 and the [test controls](#local-test-controls) do not send CORS headers.
 
-## GraphQL Content API
+## Preview API
 
-Query the same published data as Delivery at `/content/v1/spaces/<space>` or
-`/content/v1/spaces/<space>/environments/<environment>`. The shorter route
-uses the seed's environment. Send `query`, `variables`, and `operationName` in
-a JSON POST body or as GET parameters, with `variables` encoded as a JSON
-object. Local clients can use dummy access tokens as with Delivery.
-
-Run the example model with `foliolet serve --seed testdata/seeds/graphql`.
-The following named query looks up a localized page of featured articles.
-The seed's two featured publications both count toward `total`.
+Pass `--preview-addr <host:port>` to read drafts before publication, like with
+the [Content Preview API](https://www.contentful.com/developers/docs/references/content-preview-api/overview/).
+Foliolet then listens on a second address that serves entries and assets from
+their latest drafts. It is off by default, and the address of the Delivery API
+never returns drafts to Delivery clients.
 
 ```sh
-graphql=http://127.0.0.1:8080/content/v1/spaces/fixtures
-curl -sS "$graphql" -H 'Content-Type: application/json' --data-binary @- <<'JSON'
-{
-  "operationName": "List",
-  "variables": {"locale": "en-GB", "limit": 1, "featured": true},
-  "query": "query List($locale: String!, $limit: Int!, $featured: Boolean!) { articleCollection(locale: $locale, where: { featured: $featured }, order: rank_DESC, limit: $limit) { total skip limit items { sys { id } title author { name } hero { url } } } }"
-}
-JSON
+./foliolet serve --seed testdata/seeds/unpublished-edits --preview-addr 127.0.0.1:8081
 ```
 
-The detail query requests `second`, whose author link initially resolves to
-`null`.
+The official Delivery SDK selects Preview by its `host`, as it does with
+`preview.contentful.com`. Any `accessToken` works.
+
+```js
+import { createClient } from "contentful";
+
+const connection = { space: "fixtures", environment: "main", accessToken: "local", insecure: true };
+const delivery = createClient({ ...connection, host: "127.0.0.1:8080" });
+const preview = createClient({ ...connection, host: "127.0.0.1:8081" });
+
+(await delivery.getEntry("intro")).fields.title; // "Original title"
+(await preview.getEntry("intro")).fields.title; // "Edited title"
+```
+
+Port 0 selects a free port, which the `FOLIOLET_PREVIEW_ADDR` line on stdout
+reports. In a container, listen on all interfaces and publish both ports.
 
 ```sh
-curl -sS "$graphql/environments/main" -H 'Content-Type: application/json' --data-binary @- <<'JSON'
-{
-  "operationName": "Detail",
-  "variables": {"id": "second"},
-  "query": "query Detail($id: String!) { article(id: $id) { sys { id } title author { name } } }"
-}
-JSON
+docker run --rm --read-only -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 \
+  --mount "type=bind,source=$PWD/testdata/seeds/populated,target=/seed,readonly" \
+  "ghcr.io/ykzts/foliolet:$FOLIOLET_VERSION" \
+  serve --seed /seed --addr 0.0.0.0:8080 --preview-addr 0.0.0.0:8081
 ```
 
-Create and publish the missing author through Management, then rerun the
-detail query. The draft leaves `author` at `null` until publication, when
-`author.name` becomes `Ada`. The [reset control](#local-test-controls) restores
-the missing-link response. The commands use `jq` to extract the draft version.
+The paths and the query options are those of the [Delivery API](#delivery-api),
+except for [synchronization](#synchronization), which Preview does not support.
+Links, locale fallback, filters, ordering, and paging use the drafts.
 
-```sh
-author=http://127.0.0.1:8080/spaces/fixtures/environments/main/entries/missing
-version=$(curl -fsS -X PUT "$author" \
-  -H 'Content-Type: application/vnd.contentful.management.v1+json' \
-  -H 'X-Contentful-Content-Type: author' \
-  -d '{"fields":{"name":{"en-US":"Ada"}}}' | jq -r '.sys.version')
-curl -fsS -X PUT "$author/published" \
-  -H 'Content-Type: application/vnd.contentful.management.v1+json' \
-  -H "X-Contentful-Version: $version"
-```
+| | Delivery | Preview |
+| --- | --- | --- |
+| Resources | Published | All, including drafts and unpublished resources |
+| Fields and links | Last publication | Latest draft, which can lack required fields |
+| `sys.createdAt` | First publication | Creation of the resource |
+| `sys.updatedAt` | Last publication | Last change, including edits, publishing, and unpublishing |
+| `sys.revision` | Number of publications | The same number, and 0 before the first one |
+| `sys.publishedVersion` | Always present | Left out while the resource is not published |
+| Web pages | Any origin | Loopback origins, or the same host and port |
 
-An unknown field yields a GraphQL `errors` array. Try this selection against
-the same model.
+Preview returns `403 AccessDenied` for other origins and for a `Host` header that
+the [Management API](#management-api) does not accept. `--allow-host` applies to
+both. Preview does not check tokens, so keep its port on a trusted network.
 
-```sh
-curl -sS --get "$graphql" --data-urlencode 'query={ article(id: "second") { unknownField } }'
-```
-
-### Supported GraphQL subset
-
-- Each model ID gives an object type such as `Article` and root fields such
-  as `article(id: String!)` and `articleCollection`. Field and root names use
-  lower camel case, and type names use PascalCase. Dashes, underscores, and
-  periods separate words. Invalid generated names and name collisions return a
-  GraphQL schema error for the catalog. Introspection exposes the generated schema.
-- Entries expose `sys.id`, Symbol and Text as `String`, Integer as 32-bit
-  `Int`, Number as `Float`, Boolean, Date as `DateTime`, and single Entry and
-  Asset links. Add `"validations": [{"linkContentType": ["author"]}]` to
-  a Link field to expose one declared target type directly. Other Entry links
-  use the `Entry` interface with `sys` and inline fragments for model fields.
-  Missing, unpublished, and wrong-type targets return `null`. Assets expose
-  `sys.id`, `title`, `description`, and `url`, plus `asset` and `assetCollection`
-  root fields. Asset URLs expand local paths and use HTTPS for protocol-relative
-  URLs. Arrays, location, object, rich text, and cross-space references are
-  omitted from the schema.
-- Collections accept equality filters for Symbol, Integer, Number, Boolean,
-  Date, and `sys` as in `where: {sys: {id: "intro"}}`. Order by these same
-  properties with enum values such as `title_ASC`, `rank_DESC`, and
-  `sys_id_ASC`. The default follows Delivery's publication order. `skip`
-  defaults to 0, `limit` defaults to 100 and caps at 1000, and `total` counts
-  matches before pagination.
-- `locale` cascades from the root through linked resources and can be set on
-  individual fields. Delivery's default locale and fallback rules apply,
-  including for filters and sort keys. Only published snapshots are visible.
-  `preview: true`, mutations, and subscriptions return GraphQL errors.
+Preview only reads. Its requests do not publish anything, change versions, or
+send Webhooks. The Management API, the [test controls](#local-test-controls),
+and the [health checks](#health-checks) are not available on its address.
+[Local asset files](#local-asset-files) are, and their URLs use the preview
+address unless `--public-url` is set. Content source maps and Timeline Preview
+are not supported.
 
 ## Native seed format
 
@@ -444,9 +450,11 @@ values. A link may refer to an absent or draft resource.
 Define content types in `contentTypes` with an `id`, optional `name`,
 `description` and `displayField`, and optional `fields`. Each field definition can
 give its `id`, `name`, `type`, `required`, `localized`, `linkType`, and for
-arrays, `items` with a `type` and optional `linkType`. A field without
-`"localized": true` is not localized, and Delivery reads it from the default
-locale. Entries reference a declared content type with `contentType`.
+arrays, `items` with a `type` and optional `linkType`. Fields and `items` can
+also have a list of `validations`, which [limit the values](#custom-validations)
+that can be published. A field without `"localized": true` is not localized, and
+Delivery reads it from the default locale. Entries reference a declared content
+type with `contentType`.
 
 Store resources inline in the manifest's `entries` and `assets` arrays or as
 individual JSON objects in `entries/*.json` and `assets/*.json`. The `id` inside
@@ -544,12 +552,12 @@ Remove personal data and secrets from an export before sharing it.
 | Export section | Handling |
 | --- | --- |
 | `locales` | Code, default, fallback, and optional settings |
-| `contentTypes` | ID, name, description, display field, and field definitions, including unpublished model changes |
+| `contentTypes` | ID, name, description, display field, and field definitions with their [validations](#custom-validations), including unpublished model changes |
 | `entries`, `assets` | Localized fields, links, versions, timestamps, and publication counters |
 | All others | Ignored, including `webhooks`, `roles`, `tags`, `editorInterfaces`, and `releases` |
 
-Field validations, resource tags, and users are also ignored. Exported webhooks
-and their credentials stay inactive. Use `--webhooks` to configure local ones.
+Resource tags and users are also ignored. Exported webhooks and their
+credentials stay inactive. Use `--webhooks` to configure local ones.
 
 ### Publication state
 
@@ -566,7 +574,8 @@ hold the previously published values of a resource with newer changes.
 | `revision` without `version`, from an export with `deliveryToken` | Published |
 | `archivedVersion` | Skipped with a warning |
 
-Delivery does not serve a resource imported as a draft. Warnings go to stderr
+Delivery does not serve a resource imported as a draft, but
+[Preview](#preview-api) does. Warnings go to stderr
 and name the resource. To serve the published values of resources with newer
 changes, export with `deliveryToken` and without `includeDrafts`.
 
@@ -652,7 +661,7 @@ their index to the path.
 | --- | --- | --- |
 | Create or update | Undeclared field IDs | `422 UnknownField` |
 | Create or update | Type and limits of every supplied value | `422 InvalidEntry` |
-| Publish | Both of the above and required fields | `422 ValidationFailed` |
+| Publish | Both of the above, required fields, and [custom validations](#custom-validations) | `422 ValidationFailed` |
 
 Drafts can leave out required fields. A null translation counts as missing.
 
@@ -678,7 +687,46 @@ not in the table accepts every value. An `Array` without `items` accepts every
 list, and a `Link` without a `linkType` accepts entries and assets.
 Startup does not apply these checks to seeds and imported exports, so an entry
 that does not match its content type can be read but not published again.
-Custom field validations such as `in` or `unique` are not supported.
+
+### Custom validations
+
+A content type can restrict its fields further with `validations`, in the
+[format of Contentful](https://www.contentful.com/developers/docs/references/content-management-api/content-types/).
+The rules are the same for native seeds and imported exports.
+
+```json
+{
+  "id": "tags",
+  "type": "Array",
+  "validations": [{"size": {"max": 3}}],
+  "items": {"type": "Symbol", "validations": [{"in": ["go", "web"]}]}
+}
+```
+
+| Rule | Types | Accepted value |
+| --- | --- | --- |
+| `size` | `Symbol`, `Text`, `Array` | From `min` to `max` characters or array elements |
+| `range` | `Integer`, `Number` | From `min` to `max` |
+| `in` | `Symbol`, `Text`, `Integer`, `Number` | One of the listed values |
+
+Both limits are inclusive, and either can be omitted or null. The types apply to
+the field or, for rules in `items`, to each array element.
+
+Publishing checks every supplied value in every locale. Drafts can be saved with
+values that break a rule. Missing and null values pass, so add
+`"required": true` if a field needs a value. An empty string is a value of size 0.
+A rejected publication keeps the version and the published snapshot. The items of
+`details.errors` have the rule as their `name` and contain the `min` and `max` or
+the `expected` values.
+
+Foliolet does not enforce other rules, such as `unique`, `regexp`, `dateRange`, and
+`linkContentType`, or a supported rule on another type. For each of them, a
+warning at startup names the content type and the field. A malformed `size`,
+`range`, or `in` rule on a supported type stops the startup.
+
+Management reads of a content type return all rules as supplied, including those
+that are not enforced and the optional `message`. Error details do not contain the
+`message`.
 
 ### Lists
 

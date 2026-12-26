@@ -46,14 +46,15 @@ type FieldDefinition struct {
 	Localized bool       `json:"localized,omitempty"`
 	LinkType  string     `json:"linkType,omitempty"`
 	Items     *FieldType `json:"items,omitempty"`
-	// LinkTarget is a single allowed entry type from the startup model. It
-	// describes GraphQL links without changing the stored REST catalog.
-	LinkTarget string `json:"-"`
+	// Validations keep their source JSON, including rules that are not
+	// enforced. Constraints reads the others.
+	Validations []json.RawMessage `json:"validations,omitempty"`
 }
 
 type FieldType struct {
-	Type     string `json:"type"`
-	LinkType string `json:"linkType,omitempty"`
+	Type        string            `json:"type"`
+	LinkType    string            `json:"linkType,omitempty"`
+	Validations []json.RawMessage `json:"validations,omitempty"`
 }
 
 // Fields maps field IDs to locale codes and preserves the JSON values of each translation.
@@ -116,23 +117,13 @@ type Webhook struct {
 }
 
 type manifest struct {
-	Version      int                   `json:"version"`
-	Space        string                `json:"space"`
-	Environment  string                `json:"environment"`
-	Locales      []Locale              `json:"locales"`
-	ContentTypes []contentTypeDocument `json:"contentTypes"`
-	Entries      []resourceDocument    `json:"entries,omitempty"`
-	Assets       []resourceDocument    `json:"assets,omitempty"`
-}
-
-type contentTypeDocument struct {
-	ContentType
-	Fields []fieldDocument `json:"fields,omitempty"`
-}
-
-type fieldDocument struct {
-	FieldDefinition
-	Validations []json.RawMessage `json:"validations,omitempty"`
+	Version      int                `json:"version"`
+	Space        string             `json:"space"`
+	Environment  string             `json:"environment"`
+	Locales      []Locale           `json:"locales"`
+	ContentTypes []ContentType      `json:"contentTypes"`
+	Entries      []resourceDocument `json:"entries,omitempty"`
+	Assets       []resourceDocument `json:"assets,omitempty"`
 }
 
 type resourceDocument struct {
