@@ -201,11 +201,11 @@ func (field typedField) read(data seed.Resource, locale localeSelection) (scalar
 	case "sys.id":
 		return scalar{text: data.ID}, true
 	case "sys.createdAt":
-		return scalar{date: data.Published.FirstPublishedAt}, true
+		return scalar{date: data.History.FirstPublishedAt}, true
 	case "sys.updatedAt":
 		return scalar{date: data.Published.PublishedAt}, true
 	case "sys.revision":
-		return scalar{integer: int64(data.Published.Revision)}, true
+		return scalar{integer: int64(data.History.Revision)}, true
 	}
 	raw, found := locale.value(data.Published.Fields[strings.TrimPrefix(field.name, "fields.")])
 	if !found || string(raw) == "null" {

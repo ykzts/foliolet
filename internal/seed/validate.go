@@ -173,7 +173,7 @@ func (scope validationScope) setPublication(document resourceDocument, resource 
 		if document.PublishedFields != nil {
 			return fmt.Errorf("publishedFields: only valid with status changed")
 		}
-		if sys.PublishedVersion != nil || sys.Revision != nil || sys.FirstPublishedAt != nil || sys.PublishedAt != nil {
+		if sys.PublishedVersion != nil || sys.PublishedCounter != nil || sys.Revision != nil || sys.FirstPublishedAt != nil || sys.PublishedAt != nil {
 			return fmt.Errorf("sys: publication metadata requires a published snapshot")
 		}
 		return nil
@@ -208,22 +208,30 @@ func (scope validationScope) setPublication(document resourceDocument, resource 
 		return fmt.Errorf("sys.firstPublishedAt: must be between sys.createdAt and sys.publishedAt")
 	}
 	publication := &Publication{
-		Fields: fields.Clone(), PublishedVersion: 1, Revision: 1,
-		PublishedAt: publishedAt, FirstPublishedAt: firstPublishedAt,
+		Fields: fields.Clone(), PublishedVersion: 1, PublishedAt: publishedAt,
 	}
 
 	if sys.PublishedVersion != nil {
 		publication.PublishedVersion = *sys.PublishedVersion
 	}
+	history := PublicationHistory{Revision: 1, FirstPublishedAt: firstPublishedAt}
 	if sys.Revision != nil {
-		publication.Revision = *sys.Revision
+		history.Revision = *sys.Revision
+	}
+	history.Counter = history.Revision
+	if sys.PublishedCounter != nil {
+		history.Counter = *sys.PublishedCounter
 	}
 	if publication.PublishedVersion < 1 || publication.PublishedVersion > int(^uint(0)>>1)-2 {
 		return fmt.Errorf("sys.publishedVersion: outside supported positive version range")
 	}
-	if publication.Revision < 1 {
+	if history.Revision < 1 {
 		return fmt.Errorf("sys.revision: must be positive")
 	}
+	if history.Counter < 1 {
+		return fmt.Errorf("sys.publishedCounter: must be positive")
+	}
+	resource.History = history
 	resource.Published = publication
 	resource.Version = publication.PublishedVersion + 1
 	if document.Status == "changed" {

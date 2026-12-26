@@ -20,6 +20,7 @@ type Locale struct {
 	Code     string `json:"code"`
 	Default  bool   `json:"default,omitempty"`
 	Fallback string `json:"fallback,omitempty"`
+	Optional bool   `json:"optional,omitempty"`
 }
 
 type ContentType struct {
@@ -64,6 +65,7 @@ type Resource struct {
 	ContentType string
 	Draft       Fields
 	Published   *Publication
+	History     PublicationHistory
 	Version     int
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
@@ -72,9 +74,13 @@ type Resource struct {
 type Publication struct {
 	Fields           Fields
 	PublishedVersion int
+	PublishedAt      time.Time
+}
+
+type PublicationHistory struct {
+	Counter          int
 	Revision         int
 	FirstPublishedAt time.Time
-	PublishedAt      time.Time
 }
 
 type manifest struct {
@@ -101,6 +107,7 @@ type resourceMetadata struct {
 	CreatedAt        *string `json:"createdAt,omitempty"`
 	UpdatedAt        *string `json:"updatedAt,omitempty"`
 	PublishedVersion *int    `json:"publishedVersion,omitempty"`
+	PublishedCounter *int    `json:"publishedCounter,omitempty"`
 	Revision         *int    `json:"revision,omitempty"`
 	FirstPublishedAt *string `json:"firstPublishedAt,omitempty"`
 	PublishedAt      *string `json:"publishedAt,omitempty"`

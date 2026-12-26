@@ -30,7 +30,7 @@ with an explicit projection when the raw and SDK representations differ.
 | Locales | Explicit and default locales, per-field fallback, all locales, and unpublished translations | Implemented |
 | Links | Shared and cyclic links, resolution depth, locale selection, and SDK modifiers for unresolved links | Implemented |
 | Management entries | Space, environment, and content type lookups; create, read, update, and delete drafts; reject stale writes | Implemented |
-| Publishing | Publish, unpublish, and observe changes through both SDKs | Planned |
+| Publishing | Publish, edit, republish, unpublish, observe individual and linked entries, and reject invalid transitions | Implemented |
 | Webhooks | Topic selection, payload, delivery outcome, and reset | Planned |
 
 ## Opt-in comparison with Contentful
