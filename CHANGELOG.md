@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.1.3](https://github.com/ykzts/foliolet/compare/v0.1.2...v0.1.3) (2026-12-26)
+
+
+### Features
+
+* enforce content type validations when publishing entries ([#104](https://github.com/ykzts/foliolet/issues/104)) ([f5d83c9](https://github.com/ykzts/foliolet/commit/f5d83c93087cc994a54c1ad335a1b8e91d14b583)), refs [#85](https://github.com/ykzts/foliolet/issues/85)
+* filter delivery entries by linked entries ([#106](https://github.com/ykzts/foliolet/issues/106)) ([fbc4f6e](https://github.com/ykzts/foliolet/commit/fbc4f6ef378f7be6a5ca2279e4ca1f0aee69b979))
+* serve a read-only GraphQL Content API ([#108](https://github.com/ykzts/foliolet/issues/108)) ([e27223a](https://github.com/ykzts/foliolet/commit/e27223a6c1eea6f315d74d7a27eea324f518fed9))
+* serve drafts through the Preview API ([#105](https://github.com/ykzts/foliolet/issues/105)) ([e4f6ab2](https://github.com/ykzts/foliolet/commit/e4f6ab2b1cd1933aa93773c07498c4657cbf2778)), refs [#87](https://github.com/ykzts/foliolet/issues/87)
+* support ne, nin and all filters in delivery collections ([#95](https://github.com/ykzts/foliolet/issues/95)) ([8b42fe7](https://github.com/ykzts/foliolet/commit/8b42fe7583842ed80a238da07c39360f3f56d784)), refs [#88](https://github.com/ykzts/foliolet/issues/88)
+* support synchronization with the Delivery SDK ([#102](https://github.com/ykzts/foliolet/issues/102)) ([42a61f2](https://github.com/ykzts/foliolet/commit/42a61f283dab35d74d9766de443794b16b166b07)), refs [#90](https://github.com/ykzts/foliolet/issues/90)
+* validate entry fields against the declared content type ([#97](https://github.com/ykzts/foliolet/issues/97)) ([8beeab6](https://github.com/ykzts/foliolet/commit/8beeab6594c0da481cb328fa8c8cf7d8cf7b4975)), refs [#84](https://github.com/ykzts/foliolet/issues/84)
+
+
+### Bug Fixes
+
+* avoid startup race in smoke test ([#103](https://github.com/ykzts/foliolet/issues/103)) ([dbbf8fd](https://github.com/ykzts/foliolet/commit/dbbf8fd9a98ae6259f3c9b3927b2536da95b7409))
+* default delivery collections to publication order ([#94](https://github.com/ykzts/foliolet/issues/94)) ([4d7b900](https://github.com/ykzts/foliolet/commit/4d7b900515ffe59f36e268ffc75c7dccfe057e66))
+* reject value filters and ordering on delivery Text fields ([#101](https://github.com/ykzts/foliolet/issues/101)) ([1532b02](https://github.com/ykzts/foliolet/commit/1532b022bb7cbb8c9a9c8ae9307c42936c33d44d))
+
+
+### Performance Improvements
+
+* read only searched values in delivery collections ([#99](https://github.com/ykzts/foliolet/issues/99)) ([78046b8](https://github.com/ykzts/foliolet/commit/78046b86a5d42dd1d6196aef5016457b63333cbf)), refs [#91](https://github.com/ykzts/foliolet/issues/91)
+
 ## [0.1.2](https://github.com/ykzts/foliolet/compare/v0.1.1...v0.1.2) (2026-12-26)
 
 
