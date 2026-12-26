@@ -84,10 +84,16 @@ func newHTTPClient() *http.Client {
 				if err != nil {
 					return nil, err
 				}
-				if strings.EqualFold(host, "localhost") {
-					address = net.JoinHostPort("127.0.0.1", port)
+				if !strings.EqualFold(host, "localhost") {
+					return dialer.DialContext(ctx, network, address)
 				}
-				return dialer.DialContext(ctx, network, address)
+				// Resolve localhost only to loopback on either address family.
+				local := net.Dialer{Timeout: deliveryTimeout / 2}
+				conn, err := local.DialContext(ctx, network, net.JoinHostPort("127.0.0.1", port))
+				if err == nil {
+					return conn, nil
+				}
+				return local.DialContext(ctx, network, net.JoinHostPort("::1", port))
 			},
 			IdleConnTimeout: 10 * time.Second,
 		},
