@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "space": "editorial",
+  "environment": "main",
+  "locales": [{"code": "en-US", "default": true}],
+  "contentTypes": [
+    {
+      "id": "article",
+      "displayField": "title",
+      "fields": [
+        {"id": "title", "type": "Symbol", "required": true},
+        {"id": "author", "type": "Link", "linkType": "Entry"},
+        {"id": "image", "type": "Link", "linkType": "Asset"}
+      ]
+    },
+    {
+      "id": "author",
+      "displayField": "name",
+      "fields": [{"id": "name", "type": "Symbol", "required": true}]
+    }
+  ],
+  "entries": [
+    {
+      "id": "river-walk",
+      "contentType": "article",
+      "status": "published",
+      "fields": {
+        "title": {"en-US": "A walk by the river"},
+        "author": {"en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "writer"}}},
+        "image": {"en-US": {"sys": {"type": "Link", "linkType": "Asset", "id": "river"}}}
+      }
+    },
+    {
+      "id": "writer",
+      "contentType": "author",
+      "status": "published",
+      "fields": {"name": {"en-US": "Sora Ellis"}}
+    }
+  ],
+  "assets": [
+    {
+      "id": "river",
+      "status": "published",
+      "fields": {
+        "title": {"en-US": "River path"},
+        "file": {
+          "en-US": {
+            "url": "//example.invalid/river.png",
+            "fileName": "river.png",
+            "contentType": "image/png",
+            "details": {"image": {"width": 640, "height": 480}}
+          }
+        }
+      }
+    }
+  ]
+}

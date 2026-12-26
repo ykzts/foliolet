@@ -33,6 +33,7 @@ with an explicit projection when the raw and SDK representations differ.
 | Publishing | Publish, edit, republish, unpublish, observe individual and linked entries, and reject invalid transitions | Implemented |
 | Webhooks | Topic selection, event payloads, committed Delivery reads, redirect restrictions, and failed receivers | Implemented |
 | Local controls | Event-specific wait, timeout, reset during delivery, and independent processes | Implemented |
+| Editorial workflow | Two edit, publish, Webhook, unpublish, and reset cycles using both SDKs | Implemented |
 
 ## Opt-in comparison with Contentful
 

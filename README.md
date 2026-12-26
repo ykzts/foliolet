@@ -18,6 +18,40 @@ process reloads the seed. After initialization and binding, the process writes
 one line to stdout, for example `FOLIOLET_ADDR=127.0.0.1:49152`.
 `GET /healthz` returns HTTP 204. Send SIGINT or SIGTERM to shut down gracefully.
 
+## Run the editorial example
+
+Run these commands from the repository root with Go 1.25 or later and the Node.js
+version in [test/contract/.node-version](test/contract/.node-version).
+
+```sh
+CGO_ENABLED=0 go build -o foliolet ./cmd/foliolet
+npm --prefix test/contract ci --ignore-scripts --no-audit --no-fund
+FOLIOLET_BIN="$PWD/foliolet" npm --prefix test/contract test -- editorial.test.mjs
+```
+
+The example starts Foliolet and an HTTP Webhook receiver on ephemeral loopback
+ports. Its [seed manifest](testdata/seeds/editorial/seed.json) defines an
+article linked to an author and image metadata. The example edits a draft,
+publishes it, reads the new title through Delivery from inside the receiver,
+unpublishes it, and resets. It runs the sequence twice against one process.
+
+To inspect that seed separately, run
+`./foliolet serve --seed testdata/seeds/editorial --addr 127.0.0.1:8080`.
+For either official JavaScript SDK, use `host: "127.0.0.1:8080"`,
+`insecure: true`, and a dummy `accessToken`. Use space `editorial` and
+environment `main`.
+
+| Area | Local support |
+| --- | --- |
+| Delivery | Published entries and asset metadata, locale fallback, includes, filters and pagination |
+| Management | Seeded catalog lookups, entry drafts, version checks, publish and unpublish |
+| Webhooks | Static entry subscriptions, one delivery attempt per event, and outcome checks |
+| Test controls | Event-specific wait and reset to the startup seed |
+
+Foliolet uses dummy tokens, one seeded environment per process, and in-memory
+state. Asset URLs are fixture metadata. The example requires only local HTTP
+and does not fetch image bytes.
+
 ## Delivery API
 
 Read published entries and assets under `/spaces/<space>/environments/<environment>`.
