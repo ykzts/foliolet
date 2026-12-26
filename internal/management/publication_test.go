@@ -29,6 +29,7 @@ func TestPublicationEventsRecordOnlyCommittedTransitions(t *testing.T) {
 	call := func(method, path, version, body string, wantStatus int) {
 		t.Helper()
 		req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+		req.Host = "localhost"
 		req.Header.Set("Accept", mediaType)
 		if version != "" {
 			req.Header.Set(versionHeader, version)

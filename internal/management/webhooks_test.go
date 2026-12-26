@@ -57,6 +57,7 @@ func TestWebhookWritesAcceptOnlyTheSupportedSubset(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
 				"/spaces/fixtures/webhook_definitions", strings.NewReader(tc.body))
+			req.Host = "localhost"
 			req.Header.Set("Accept", mediaType)
 			result := httptest.NewRecorder()
 			Handler(http.NotFoundHandler(), db, "main", tc.external).ServeHTTP(result, req)
