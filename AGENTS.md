@@ -16,5 +16,5 @@
 ## CI
 
 - Pin remote actions to unabbreviated commit object IDs. Include the corresponding release tag in a comment when available.
-- Use an explicit runner OS release, such as `ubuntu-26.04`.
+- Pin the runner to a specific OS release.
 - Run the relevant formatting, test, build, and smoke checks for the change and verify CI against the current PR head.
