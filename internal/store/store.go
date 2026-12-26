@@ -187,6 +187,23 @@ func (store *Store) Transact(ctx context.Context, work func(*Tx) error) error {
 	return nil
 }
 
+// Ping reads the catalog of a scope. While another transaction holds the
+// connection, it waits until ctx ends. The read itself is not canceled, because
+// the driver can discard an interrupted connection and its database.
+func (store *Store) Ping(ctx context.Context, scope Scope) error {
+	conn, err := store.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("wait for the SQLite connection: %w", err)
+	}
+	defer conn.Close()
+	var found int
+	if err := conn.QueryRowContext(context.WithoutCancel(ctx), `
+		SELECT 1 FROM catalogs WHERE space = ? AND environment = ?`, scope.Space, scope.Environment).Scan(&found); err != nil {
+		return fmt.Errorf("read catalog %q/%q: %w", scope.Space, scope.Environment, err)
+	}
+	return nil
+}
+
 func (tx *Tx) importSeed(data *seed.Seed) error {
 	if data == nil {
 		return errors.New("import SQLite seed: missing fixture")

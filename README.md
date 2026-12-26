@@ -34,8 +34,9 @@ curl --fail http://127.0.0.1:8080/healthz
 
 The image runs as user and group `65532`. The mounted seed must be readable to
 that user. The default container command listens on `0.0.0.0:8080`. To use
-another port, pass `serve --seed /seed --addr 0.0.0.0:<port>` after the image
-and change the published container port to match.
+another port, pass `serve --seed /seed --addr 0.0.0.0:<port>` after the image,
+change the published container port to match, and
+[adjust the health check](#container-health-check).
 
 The [test controls](#local-test-controls) reject requests through a published
 port by default, because they do not reach the container from a loopback
@@ -76,7 +77,8 @@ its own in-memory SQLite database before reporting readiness. Restarting the
 process reloads the seed unless a [database file](#keep-state-across-restarts)
 is configured. After initialization and binding, the process writes
 one line to stdout, for example `FOLIOLET_ADDR=127.0.0.1:49152`.
-`GET /healthz` returns HTTP 204. Send SIGINT or SIGTERM to shut down gracefully.
+Send SIGINT or SIGTERM to shut down gracefully. [Health checks](#health-checks)
+report the state of a running process.
 
 ## Keep state across restarts
 
@@ -655,6 +657,66 @@ and delivery history in a single transaction. It returns HTTP 204 on success.
 Previous event IDs then return HTTP 404. A concurrent mutation or reset can
 return HTTP 409. New mutations during a reset receive HTTP 503. Start a separate
 Foliolet process per parallel test worker.
+
+## Health checks
+
+| Endpoint | HTTP 204 | HTTP 503 |
+| --- | --- | --- |
+| `GET /__foliolet/livez` | The process answers requests. It does not check the database | Never |
+| `GET /__foliolet/readyz` | The instance can serve API requests, and a read from its database succeeded | During a reset, or if the database fails or stays busy for one second |
+| `GET /healthz` | Same as `livez`. It stays available for existing setups | Never |
+
+The endpoints also support `HEAD`. Unlike the [test controls](#local-test-controls),
+they accept every client and any `Host` without `--allow-external-controls`, so
+a Kubernetes `httpGet` probe can use them. They reveal no content or
+configuration.
+
+`readyz` fails during a [reset](#local-test-controls) because new mutations are
+rejected until it ends. It succeeds again when the reset has returned, also if
+the reset failed and kept the previous state.
+
+`foliolet healthcheck` requests `readyz` and exits with status 0 if the instance
+is ready and 1 otherwise. It checks `127.0.0.1:8080` by default. Pass `--addr` or
+set `FOLIOLET_HEALTHCHECK_ADDR` to check another address, and `--timeout` to
+change the limit of three seconds.
+
+```sh
+foliolet healthcheck --addr 127.0.0.1:9090 --timeout 1s
+```
+
+### Container health check
+
+The image runs `foliolet healthcheck` as its `HEALTHCHECK`, so `docker ps` shows
+whether the instance is ready. In Compose, other services can wait for it with
+`service_healthy`. Set `FOLIOLET_VERSION` to the release tag.
+
+```yaml
+services:
+  foliolet:
+    image: ghcr.io/ykzts/foliolet:${FOLIOLET_VERSION}
+    read_only: true
+    volumes:
+      - ./testdata/seeds/populated:/seed:ro
+
+  app:
+    image: curlimages/curl
+    command: --fail http://foliolet:8080/spaces/fixtures/environments/main/entries/intro
+    depends_on:
+      foliolet:
+        condition: service_healthy
+```
+
+If `--addr` changes the port, set `FOLIOLET_HEALTHCHECK_ADDR` in the container
+to match. Otherwise the container becomes unhealthy. `docker run --health-cmd`
+does not work because it needs a shell, which the image does not contain.
+
+```sh
+docker run --rm --read-only -p 127.0.0.1:9090:9090 \
+  --mount "type=bind,source=$PWD/testdata/seeds/populated,target=/seed,readonly" \
+  --env FOLIOLET_HEALTHCHECK_ADDR=127.0.0.1:9090 \
+  "ghcr.io/ykzts/foliolet:$FOLIOLET_VERSION" \
+  serve --seed /seed --addr 0.0.0.0:9090
+```
 
 ## Release a new version
 

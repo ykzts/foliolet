@@ -35,9 +35,14 @@ if [[ -z "$addr" ]]; then
   exit 1
 fi
 curl --fail --silent --show-error --max-time 5 "http://$addr/healthz"
+"$binary" healthcheck --addr "$addr"
 kill -TERM "$pid"
 wait "$pid"
 pid=
+if "$binary" healthcheck --addr "$addr" 2>/dev/null; then
+  echo "Expected the health check to fail for a stopped process" >&2
+  exit 1
+fi
 
 expect_seed_failure() {
   local path=$1
