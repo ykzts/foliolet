@@ -2,7 +2,6 @@ package delivery
 
 import (
 	"cmp"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,9 +39,10 @@ type scalar struct {
 // typedField describes a searchable field. The kind of an array field is the
 // kind of its items.
 type typedField struct {
-	name  string
-	kind  valueKind
-	array bool
+	name     string
+	kind     valueKind
+	array    bool
+	property int // index in the properties of the search
 }
 
 type condition struct {
@@ -58,11 +58,17 @@ type orderKey struct {
 }
 
 type queryPlan struct {
+	search     store.Search
 	conditions []condition
 	order      []orderKey
 }
 
-func compileQuery(query deliveryQuery, catalog store.Catalog) (queryPlan, error) {
+var sysColumns = map[string]store.Column{
+	"sys.id": store.IDColumn, "sys.createdAt": store.FirstPublishedAtColumn,
+	"sys.updatedAt": store.PublishedAtColumn, "sys.revision": store.RevisionColumn,
+}
+
+func compileQuery(query deliveryQuery, catalog store.Catalog, locale localeSelection) (queryPlan, error) {
 	fields := map[string]typedField{
 		"sys.id": {kind: stringValue}, "sys.createdAt": {kind: dateValue},
 		"sys.updatedAt": {kind: dateValue}, "sys.revision": {kind: integerValue},
@@ -82,6 +88,8 @@ func compileQuery(query deliveryQuery, catalog store.Catalog) (queryPlan, error)
 			return queryPlan{}, fmt.Errorf("unknown content type %q", query.contentType)
 		}
 	}
+	plan := queryPlan{search: store.Search{ContentType: query.contentType}}
+	properties := make(map[string]int)
 	find := func(name string) (typedField, error) {
 		if strings.HasPrefix(name, "fields.") && query.contentType == "" {
 			return typedField{}, fmt.Errorf("%s requires content_type", name)
@@ -90,12 +98,25 @@ func compileQuery(query deliveryQuery, catalog store.Catalog) (queryPlan, error)
 		if !found {
 			return typedField{}, fmt.Errorf("unknown field %q for content type %q", name, query.contentType)
 		}
-		field.name = name
+		index, found := properties[name]
+		if !found {
+			property := store.Property{Column: sysColumns[name]}
+			if id, isField := strings.CutPrefix(name, "fields."); isField {
+				property.Field, property.Locales = id, locale.codes(query.contentType, id)
+			}
+			index = len(plan.search.Properties)
+			properties[name] = index
+			plan.search.Properties = append(plan.search.Properties, property)
+		}
+		field.name, field.property = name, index
 		return field, nil
 	}
 
-	var plan queryPlan
-	for _, filter := range query.filters {
+	filters := query.filters
+	if query.id != "" {
+		filters = append(slices.Clone(filters), filterSpec{field: "sys.id", operand: query.id})
+	}
+	for _, filter := range filters {
 		field, err := find(filter.field)
 		if err != nil {
 			return queryPlan{}, err
@@ -105,6 +126,9 @@ func compileQuery(query deliveryQuery, catalog store.Catalog) (queryPlan, error)
 			return queryPlan{}, err
 		}
 		plan.conditions = append(plan.conditions, condition)
+		if texts := condition.texts(); len(texts) > 0 {
+			plan.search.Equalities = append(plan.search.Equalities, store.Equality{Property: field.property, Texts: texts})
+		}
 	}
 	order := query.order
 	if len(order) == 0 {
@@ -238,32 +262,39 @@ func parseDate(value string) (time.Time, error) {
 	return time.Time{}, errors.New("expected an ISO 8601 date")
 }
 
-func (field typedField) read(data seed.Resource, locale localeSelection) (scalar, bool) {
-	switch field.name {
-	case "sys.id":
-		return scalar{text: data.ID}, true
-	case "sys.createdAt":
-		return scalar{date: data.History.FirstPublishedAt}, true
-	case "sys.updatedAt":
-		return scalar{date: data.Published.PublishedAt}, true
-	case "sys.revision":
-		return scalar{integer: int64(data.History.Revision)}, true
+// texts returns the operands if the condition only matches one of them.
+func (c condition) texts() []string {
+	if c.field.kind != stringValue || c.field.array || (c.operator != "" && c.operator != "in") {
+		return nil
 	}
-	raw, found := locale.value(data, strings.TrimPrefix(field.name, "fields."))
-	if !found {
+	texts := make([]string, 0, len(c.operands))
+	for _, operand := range c.operands {
+		texts = append(texts, operand.text)
+	}
+	return texts
+}
+
+// read parses the value of a candidate. Only fields have JSON values.
+func (field typedField) read(candidate store.Candidate) (scalar, bool) {
+	value := candidate.Values[field.property]
+	if !value.Valid {
 		return scalar{}, false
 	}
-	return readScalar(field.kind, raw)
+	if strings.HasPrefix(field.name, "fields.") {
+		return readScalar(field.kind, json.RawMessage(value.String))
+	}
+	result, err := parseScalar(field.kind, value.String)
+	return result, err == nil
 }
 
 // readArray skips items that do not have the declared type.
-func (field typedField) readArray(data seed.Resource, locale localeSelection) ([]scalar, bool) {
-	raw, found := locale.value(data, strings.TrimPrefix(field.name, "fields."))
-	if !found {
+func (field typedField) readArray(candidate store.Candidate) ([]scalar, bool) {
+	value := candidate.Values[field.property]
+	if !value.Valid {
 		return nil, false
 	}
 	var values []json.RawMessage
-	if err := json.Unmarshal(raw, &values); err != nil || values == nil {
+	if err := json.Unmarshal([]byte(value.String), &values); err != nil || values == nil {
 		return nil, false
 	}
 	items := make([]scalar, 0, len(values))
@@ -312,20 +343,15 @@ func compareScalars(kind valueKind, a, b scalar) int {
 	}
 }
 
-func (c condition) matches(data seed.Resource, locale localeSelection) bool {
+func (c condition) matches(candidate store.Candidate) bool {
 	if c.operator == "exists" {
-		name, isField := strings.CutPrefix(c.field.name, "fields.")
-		if !isField {
-			return c.exists
-		}
-		_, present := locale.value(data, name)
-		return present == c.exists
+		return candidate.Values[c.field.property].Valid == c.exists
 	}
 
 	if c.field.array {
-		return c.matchesArray(c.field.readArray(data, locale))
+		return c.matchesArray(c.field.readArray(candidate))
 	}
-	actual, ok := c.field.read(data, locale)
+	actual, ok := c.field.read(candidate)
 	if !ok {
 		return c.excludes()
 	}
@@ -389,38 +415,35 @@ type orderedValue struct {
 }
 
 type searchMatch struct {
-	data seed.Resource
+	id   string
 	keys []orderedValue
 }
 
 func selectPage(tx *store.Tx, scope store.Scope, kind store.Kind, query deliveryQuery, catalog store.Catalog, locale localeSelection) (collection, error) {
-	plan, err := compileQuery(query, catalog)
-	if err != nil {
-		return collection{}, fmt.Errorf("%w: %s", errInvalidSearch, err)
-	}
 	searchLocale := locale
 	if locale.all {
-		searchLocale, err = selectLocale(catalog, "")
-		if err != nil {
+		var err error
+		if searchLocale, err = selectLocale(catalog, ""); err != nil {
 			return collection{}, err
 		}
 	}
+	plan, err := compileQuery(query, catalog, searchLocale)
+	if err != nil {
+		return collection{}, fmt.Errorf("%w: %s", errInvalidSearch, err)
+	}
 
-	resources, err := readCandidates(tx, scope, kind, query.id)
+	candidates, err := tx.Search(scope, kind, plan.search)
 	if err != nil {
 		return collection{}, err
 	}
 	var matches []searchMatch
-	for _, data := range resources {
-		if data.Published == nil || (query.contentType != "" && data.ContentType != query.contentType) {
+	for _, candidate := range candidates {
+		if !plan.matches(candidate) {
 			continue
 		}
-		if !plan.matches(data, searchLocale) {
-			continue
-		}
-		match := searchMatch{data: data, keys: make([]orderedValue, 0, len(plan.order))}
+		match := searchMatch{id: candidate.ID, keys: make([]orderedValue, 0, len(plan.order))}
 		for _, key := range plan.order {
-			value, present := key.field.read(data, searchLocale)
+			value, present := key.field.read(candidate)
 			match.keys = append(match.keys, orderedValue{value: value, present: present})
 		}
 		matches = append(matches, match)
@@ -429,9 +452,17 @@ func selectPage(tx *store.Tx, scope store.Scope, kind store.Kind, query delivery
 
 	start := min(query.skip, len(matches))
 	size := min(query.limit, len(matches)-start)
-	items := make([]resource, 0, size)
+	ids := make([]string, 0, size)
 	for _, match := range matches[start : start+size] {
-		items = append(items, publishedResource(scope, kind, match.data, locale))
+		ids = append(ids, match.id)
+	}
+	resources, err := tx.ListPublished(scope, kind, ids)
+	if err != nil {
+		return collection{}, err
+	}
+	items := make([]resource, 0, size)
+	for _, data := range resources {
+		items = append(items, publishedResource(scope, kind, data, locale))
 	}
 	return collection{
 		Sys: responseSys{Type: "Array"}, Total: len(matches),
@@ -439,23 +470,9 @@ func selectPage(tx *store.Tx, scope store.Scope, kind store.Kind, query delivery
 	}, nil
 }
 
-func readCandidates(tx *store.Tx, scope store.Scope, kind store.Kind, id string) ([]seed.Resource, error) {
-	if id == "" {
-		return tx.List(scope, kind)
-	}
-	data, err := tx.Get(store.Key{Scope: scope, Kind: kind, ID: id})
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return []seed.Resource{data}, nil
-}
-
-func (plan queryPlan) matches(data seed.Resource, locale localeSelection) bool {
+func (plan queryPlan) matches(candidate store.Candidate) bool {
 	for _, condition := range plan.conditions {
-		if !condition.matches(data, locale) {
+		if !condition.matches(candidate) {
 			return false
 		}
 	}
@@ -482,5 +499,5 @@ func (plan queryPlan) compare(a, b searchMatch) int {
 			return difference
 		}
 	}
-	return strings.Compare(a.data.ID, b.data.ID)
+	return strings.Compare(a.id, b.id)
 }

@@ -127,6 +127,35 @@ and the seed are those of the first baseline.
 | Peak RSS at readiness | 598.8 MiB | 279.3 MiB | 2429.8 MiB | 1237.8 MiB |
 | Peak RSS after all operations | 721.7 MiB | 518.6 MiB | 2893.7 MiB | 1881.1 MiB |
 
+## Without decoding every entry
+
+Since #91, a collection query reads only the values that it filters or sorts by,
+and decodes the published snapshots of the returned page. This comparison ran
+the server code of commit `8b42fe7` and then the change on the same machine, on
+2026-12-26 with the build command above and
+`-sizes 1000,10000 -starts 2`. The platform, the Go version, and the seeds are
+those of the first baseline.
+
+| p50 / p95 in ms, 1 worker | 1000 before | 1000 after | 10000 before | 10000 after |
+| --- | --- | --- | --- | --- |
+| Filtered page | 35.68 / 40.21 | 9.65 / 12.68 | 309.84 / 373.73 | 76.48 / 88.41 |
+| Read by ID | 0.65 / 0.93 | 0.57 / 0.68 | 0.51 / 0.72 | 0.64 / 0.75 |
+| Linked entries | 2.35 / 3.04 | 2.25 / 3.36 | 2.47 / 3.08 | 1.89 / 2.84 |
+| Publish through event enqueue | 0.99 / 1.25 | 0.99 / 1.33 | 1.04 / 1.35 | 1.02 / 1.26 |
+| Peak RSS after all operations | 59.0 MiB | 55.0 MiB | 489.2 MiB | 373.1 MiB |
+
+| p50 / p95 in ms, 4 workers | 1000 before | 1000 after | 10000 before | 10000 after |
+| --- | --- | --- | --- | --- |
+| Filtered page | 40.78 / 60.25 | 9.06 / 15.77 | 363.94 / 465.52 | 56.93 / 86.62 |
+| Read by ID | 0.71 / 1.79 | 0.54 / 1.22 | 0.67 / 1.95 | 0.56 / 1.34 |
+| Linked entries | 2.47 / 6.25 | 2.98 / 7.37 | 3.10 / 7.26 | 2.68 / 5.91 |
+| Publish through event enqueue | 0.92 / 1.75 | 0.98 / 1.80 | 0.98 / 1.55 | 0.94 / 1.60 |
+| Peak RSS after all operations | 297.0 MiB | 225.4 MiB | 1777.9 MiB | 1497.1 MiB |
+
+In a Go benchmark of the filtered page with 10,000 entries, one request
+allocated 159 MB in 1,030,000 objects before and 0.8 MB in 15,000 objects after.
+Most of the remaining time is SQLite parsing the snapshots of the content type.
+
 ## Priorities
 
 Four processes with 1,000 entries each become ready in under 0.3 seconds and
@@ -141,10 +170,9 @@ order for changes.
 1. Seed loading. Computing the seed digest took about 0.75 of the 1.1 seconds
    needed to fill the database and caused almost 80% of its allocations. Only
    `--database` still computes it.
-2. Unindexed collection reads. A filtered page reads and decodes every entry,
-   including its draft, which takes about 0.2 of its 0.23 seconds. Filtering in
-   SQL and decoding only the published snapshot would help large seeds. At
-   1,000 entries the page takes less than 50 ms at p95, even with four workers.
+2. Unindexed collection reads. A filtered page read and decoded every entry,
+   including its draft, which took about 0.2 of its 0.23 seconds. It now decodes
+   only the returned page, but SQLite still visits every entry.
 3. Reads by ID, linked entries, and publication do not slow down as the seed
    grows and need no change.
 

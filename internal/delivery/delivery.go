@@ -117,12 +117,9 @@ func (api delivery) handler(kind store.Kind) http.HandlerFunc {
 }
 
 func readPublished(tx *store.Tx, scope store.Scope, kind store.Kind, id string, locale localeSelection) (resource, error) {
-	data, err := tx.Get(store.Key{Scope: scope, Kind: kind, ID: id})
+	data, err := tx.GetPublished(store.Key{Scope: scope, Kind: kind, ID: id})
 	if err != nil {
 		return resource{}, err
-	}
-	if data.Published == nil {
-		return resource{}, sql.ErrNoRows
 	}
 	return publishedResource(scope, kind, data, locale), nil
 }
