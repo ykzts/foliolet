@@ -1,0 +1,511 @@
+{
+  "contentTypes": [
+    {
+      "sys": {
+        "space": {
+          "sys": {
+            "type": "Link",
+            "linkType": "Space",
+            "id": "fixtures"
+          }
+        },
+        "environment": {
+          "sys": {
+            "type": "Link",
+            "linkType": "Environment",
+            "id": "main"
+          }
+        },
+        "id": "article",
+        "type": "ContentType",
+        "createdAt": "2024-01-01T00:00:00.000Z",
+        "updatedAt": "2024-01-01T00:00:00.000Z",
+        "publishedAt": "2024-01-01T00:00:00.000Z",
+        "firstPublishedAt": "2024-01-01T00:00:00.000Z",
+        "publishedCounter": 1,
+        "version": 2,
+        "publishedVersion": 1,
+        "publishedBy": {
+          "sys": {
+            "type": "Link",
+            "linkType": "User",
+            "id": "synthetic-user"
+          }
+        }
+      },
+      "displayField": "title",
+      "name": "Article",
+      "description": "A synthetic article",
+      "fields": [
+        {
+          "id": "title",
+          "name": "Title",
+          "type": "Symbol",
+          "localized": true,
+          "required": true,
+          "validations": [
+            {
+              "size": {
+                "max": 80
+              }
+            }
+          ],
+          "disabled": false,
+          "omitted": false
+        },
+        {
+          "id": "rank",
+          "name": "Rank",
+          "type": "Integer",
+          "localized": false,
+          "required": false,
+          "validations": [],
+          "disabled": false,
+          "omitted": false
+        },
+        {
+          "id": "hero",
+          "name": "Hero",
+          "type": "Link",
+          "linkType": "Asset",
+          "localized": false,
+          "required": false,
+          "validations": [],
+          "disabled": false,
+          "omitted": false
+        },
+        {
+          "id": "related",
+          "name": "Related",
+          "type": "Array",
+          "localized": false,
+          "required": false,
+          "validations": [],
+          "disabled": false,
+          "omitted": false,
+          "items": {
+            "type": "Link",
+            "linkType": "Entry",
+            "validations": [
+              {
+                "linkContentType": [
+                  "article"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "tags": [],
+  "editorInterfaces": [
+    {
+      "sys": {
+        "type": "EditorInterface",
+        "id": "default",
+        "version": 2,
+        "contentType": {
+          "sys": {
+            "type": "Link",
+            "linkType": "ContentType",
+            "id": "article"
+          }
+        }
+      },
+      "controls": [
+        {
+          "fieldId": "title",
+          "widgetId": "singleLine"
+        }
+      ]
+    }
+  ],
+  "entries": [
+    {
+      "metadata": {
+        "tags": [],
+        "concepts": []
+      },
+      "sys": {
+        "space": {
+          "sys": {
+            "type": "Link",
+            "linkType": "Space",
+            "id": "fixtures"
+          }
+        },
+        "environment": {
+          "sys": {
+            "type": "Link",
+            "linkType": "Environment",
+            "id": "main"
+          }
+        },
+        "id": "intro",
+        "type": "Entry",
+        "createdAt": "2024-01-02T00:00:00.250Z",
+        "updatedAt": "2024-01-04T00:00:00.250Z",
+        "publishedAt": "2024-01-04T00:00:00.250Z",
+        "firstPublishedAt": "2024-01-03T00:00:00.250Z",
+        "publishedVersion": 8,
+        "publishedBy": {
+          "sys": {
+            "type": "Link",
+            "linkType": "User",
+            "id": "synthetic-user"
+          }
+        },
+        "publishedCounter": 3,
+        "version": 9,
+        "createdBy": {
+          "sys": {
+            "type": "Link",
+            "linkType": "User",
+            "id": "synthetic-user"
+          }
+        },
+        "updatedBy": {
+          "sys": {
+            "type": "Link",
+            "linkType": "User",
+            "id": "synthetic-user"
+          }
+        },
+        "contentType": {
+          "sys": {
+            "type": "Link",
+            "linkType": "ContentType",
+            "id": "article"
+          }
+        }
+      },
+      "fields": {
+        "title": {
+          "en-US": "A tiny catalog",
+          "en-GB": "A tiny catalogue"
+        },
+        "rank": {
+          "en-US": 5
+        },
+        "hero": {
+          "en-US": {
+            "sys": {
+              "type": "Link",
+              "linkType": "Asset",
+              "id": "cover"
+            }
+          }
+        },
+        "related": {
+          "en-US": [
+            {
+              "sys": {
+                "type": "Link",
+                "linkType": "Entry",
+                "id": "edited"
+              }
+            },
+            {
+              "sys": {
+                "type": "Link",
+                "linkType": "Entry",
+                "id": "draft"
+              }
+            },
+            {
+              "sys": {
+                "type": "Link",
+                "linkType": "Entry",
+                "id": "missing"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "metadata": {
+        "tags": [],
+        "concepts": []
+      },
+      "sys": {
+        "space": {
+          "sys": {
+            "type": "Link",
+            "linkType": "Space",
+            "id": "fixtures"
+          }
+        },
+        "environment": {
+          "sys": {
+            "type": "Link",
+            "linkType": "Environment",
+            "id": "main"
+          }
+        },
+        "id": "edited",
+        "type": "Entry",
+        "createdAt": "2024-01-02T00:00:00.250Z",
+        "updatedAt": "2024-01-05T00:00:00.250Z",
+        "publishedAt": "2024-01-03T00:00:00.250Z",
+        "firstPublishedAt": "2024-01-03T00:00:00.250Z",
+        "publishedVersion": 4,
+        "publishedBy": {
+          "sys": {
+            "type": "Link",
+            "linkType": "User",
+            "id": "synthetic-user"
+          }
+        },
+        "publishedCounter": 1,
+        "version": 7,
+        "createdBy": {
+          "sys": {
+            "type": "Link",
+            "linkType": "User",
+            "id": "synthetic-user"
+          }
+        },
+        "updatedBy": {
+          "sys": {
+            "type": "Link",
+            "linkType": "User",
+            "id": "synthetic-user"
+          }
+        },
+        "contentType": {
+          "sys": {
+            "type": "Link",
+            "linkType": "ContentType",
+            "id": "article"
+          }
+        }
+      },
+      "fields": {
+        "title": {
+          "en-US": "Unpublished rewrite"
+        }
+      }
+    },
+    {
+      "metadata": {
+        "tags": [],
+        "concepts": []
+      },
+      "sys": {
+        "space": {
+          "sys": {
+            "type": "Link",
+            "linkType": "Space",
+            "id": "fixtures"
+          }
+        },
+        "environment": {
+          "sys": {
+            "type": "Link",
+            "linkType": "Environment",
+            "id": "main"
+          }
+        },
+        "id": "draft",
+        "type": "Entry",
+        "createdAt": "2024-01-02T00:00:00.250Z",
+        "updatedAt": "2024-01-02T00:00:00.250Z",
+        "publishedCounter": 0,
+        "version": 3,
+        "createdBy": {
+          "sys": {
+            "type": "Link",
+            "linkType": "User",
+            "id": "synthetic-user"
+          }
+        },
+        "updatedBy": {
+          "sys": {
+            "type": "Link",
+            "linkType": "User",
+            "id": "synthetic-user"
+          }
+        },
+        "contentType": {
+          "sys": {
+            "type": "Link",
+            "linkType": "ContentType",
+            "id": "article"
+          }
+        }
+      },
+      "fields": {
+        "title": {
+          "en-US": "Draft only"
+        }
+      }
+    }
+  ],
+  "assets": [
+    {
+      "metadata": {
+        "tags": [],
+        "concepts": []
+      },
+      "sys": {
+        "space": {
+          "sys": {
+            "type": "Link",
+            "linkType": "Space",
+            "id": "fixtures"
+          }
+        },
+        "environment": {
+          "sys": {
+            "type": "Link",
+            "linkType": "Environment",
+            "id": "main"
+          }
+        },
+        "id": "cover",
+        "type": "Asset",
+        "createdAt": "2024-01-02T00:00:00.250Z",
+        "updatedAt": "2024-01-03T00:00:00.250Z",
+        "publishedAt": "2024-01-03T00:00:00.250Z",
+        "firstPublishedAt": "2024-01-03T00:00:00.250Z",
+        "publishedVersion": 3,
+        "publishedBy": {
+          "sys": {
+            "type": "Link",
+            "linkType": "User",
+            "id": "synthetic-user"
+          }
+        },
+        "publishedCounter": 1,
+        "version": 4,
+        "createdBy": {
+          "sys": {
+            "type": "Link",
+            "linkType": "User",
+            "id": "synthetic-user"
+          }
+        },
+        "updatedBy": {
+          "sys": {
+            "type": "Link",
+            "linkType": "User",
+            "id": "synthetic-user"
+          }
+        }
+      },
+      "fields": {
+        "title": {
+          "en-US": "Cover"
+        },
+        "file": {
+          "en-US": {
+            "url": "//images.example.invalid/fixtures/cover.png",
+            "details": {
+              "size": 67,
+              "image": {
+                "width": 1,
+                "height": 1
+              }
+            },
+            "fileName": "cover.png",
+            "contentType": "image/png"
+          }
+        }
+      }
+    }
+  ],
+  "locales": [
+    {
+      "name": "en-US",
+      "code": "en-US",
+      "internal_code": "en-US",
+      "fallbackCode": null,
+      "default": true,
+      "contentManagementApi": true,
+      "contentDeliveryApi": true,
+      "optional": false,
+      "sys": {
+        "type": "Locale",
+        "id": "locale-en-us",
+        "version": 1,
+        "space": {
+          "sys": {
+            "type": "Link",
+            "linkType": "Space",
+            "id": "fixtures"
+          }
+        },
+        "environment": {
+          "sys": {
+            "type": "Link",
+            "linkType": "Environment",
+            "id": "main"
+          }
+        }
+      }
+    },
+    {
+      "name": "en-GB",
+      "code": "en-GB",
+      "internal_code": "en-GB",
+      "fallbackCode": "en-US",
+      "default": false,
+      "contentManagementApi": true,
+      "contentDeliveryApi": true,
+      "optional": true,
+      "sys": {
+        "type": "Locale",
+        "id": "locale-en-gb",
+        "version": 1,
+        "space": {
+          "sys": {
+            "type": "Link",
+            "linkType": "Space",
+            "id": "fixtures"
+          }
+        },
+        "environment": {
+          "sys": {
+            "type": "Link",
+            "linkType": "Environment",
+            "id": "main"
+          }
+        }
+      }
+    }
+  ],
+  "webhooks": [
+    {
+      "name": "production",
+      "url": "https://hooks.example.invalid/rebuild",
+      "topics": [
+        "Entry.publish"
+      ],
+      "httpBasicUsername": "synthetic-user",
+      "headers": [
+        {
+          "key": "X-Token",
+          "value": "synthetic-secret"
+        }
+      ],
+      "active": true,
+      "sys": {
+        "type": "WebhookDefinition",
+        "id": "production",
+        "version": 1
+      }
+    }
+  ],
+  "roles": [
+    {
+      "name": "Editor",
+      "sys": {
+        "type": "Role",
+        "id": "editor"
+      }
+    }
+  ],
+  "releases": []
+}

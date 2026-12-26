@@ -1,0 +1,159 @@
+{
+  "version": 1,
+  "space": "fixtures",
+  "environment": "main",
+  "locales": [
+    {
+      "code": "en-US",
+      "default": true
+    },
+    {
+      "code": "en-GB",
+      "fallback": "en-US",
+      "optional": true
+    }
+  ],
+  "contentTypes": [
+    {
+      "id": "article",
+      "name": "Article",
+      "description": "A synthetic article",
+      "displayField": "title",
+      "fields": [
+        {
+          "id": "title",
+          "name": "Title",
+          "type": "Symbol",
+          "localized": true,
+          "required": true
+        },
+        {
+          "id": "rank",
+          "name": "Rank",
+          "type": "Integer"
+        },
+        {
+          "id": "hero",
+          "name": "Hero",
+          "type": "Link",
+          "linkType": "Asset"
+        },
+        {
+          "id": "related",
+          "name": "Related",
+          "type": "Array",
+          "items": {
+            "type": "Link",
+            "linkType": "Entry"
+          }
+        }
+      ]
+    }
+  ],
+  "entries": [
+    {
+      "id": "intro",
+      "contentType": "article",
+      "status": "published",
+      "sys": {
+        "createdAt": "2024-01-03T00:00:00.250Z",
+        "updatedAt": "2024-01-04T00:00:00.250Z",
+        "publishedVersion": 8,
+        "revision": 3,
+        "firstPublishedAt": "2024-01-03T00:00:00.250Z"
+      },
+      "fields": {
+        "title": {
+          "en-US": "A tiny catalog",
+          "en-GB": "A tiny catalogue"
+        },
+        "rank": {
+          "en-US": 5
+        },
+        "hero": {
+          "en-US": {
+            "sys": {
+              "type": "Link",
+              "linkType": "Asset",
+              "id": "cover"
+            }
+          }
+        },
+        "related": {
+          "en-US": [
+            {
+              "sys": {
+                "type": "Link",
+                "linkType": "Entry",
+                "id": "edited"
+              }
+            },
+            {
+              "sys": {
+                "type": "Link",
+                "linkType": "Entry",
+                "id": "draft"
+              }
+            },
+            {
+              "sys": {
+                "type": "Link",
+                "linkType": "Entry",
+                "id": "missing"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "edited",
+      "contentType": "article",
+      "status": "published",
+      "sys": {
+        "createdAt": "2024-01-03T00:00:00.250Z",
+        "updatedAt": "2024-01-03T00:00:00.250Z",
+        "publishedVersion": 4,
+        "revision": 1,
+        "firstPublishedAt": "2024-01-03T00:00:00.250Z"
+      },
+      "fields": {
+        "title": {
+          "en-US": "Published original"
+        }
+      }
+    }
+  ],
+  "assets": [
+    {
+      "id": "cover",
+      "status": "published",
+      "sys": {
+        "createdAt": "2024-01-03T00:00:00.250Z",
+        "updatedAt": "2024-01-03T00:00:00.250Z",
+        "publishedVersion": 3,
+        "revision": 1,
+        "firstPublishedAt": "2024-01-03T00:00:00.250Z"
+      },
+      "fields": {
+        "title": {
+          "en-US": "Cover"
+        },
+        "file": {
+          "en-US": {
+            "url": "//images.example.invalid/fixtures/cover.png",
+            "details": {
+              "size": 67,
+              "image": {
+                "width": 1,
+                "height": 1
+              }
+            },
+            "fileName": "cover.png",
+            "contentType": "image/png"
+          }
+        }
+      }
+    }
+  ]
+}
