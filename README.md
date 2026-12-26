@@ -330,6 +330,28 @@ allow its required translations to be omitted. A validation failure returns
 snapshot. DELETE on the same path removes the snapshot while keeping the
 draft and publication history.
 
+### Lists
+
+Entry, asset, and webhook definition lists accept these query options.
+
+| Option | Lists | Value |
+| --- | --- | --- |
+| `skip` | All | Number of items to pass over. Defaults to 0 |
+| `limit` | All | Maximum number of items to return, from 0 to 1000. Defaults to 100 |
+| `content_type` | Entries | ID of a content type in the seed |
+
+The response repeats the applied `skip` and `limit`, and `total` counts the
+matches before paging. Entries and assets are ordered by ID and webhook
+definitions by creation, so increasing `skip` by the page size reads every item
+once while the list does not change. Other options, repeated options, and
+invalid values return `400 BadRequest`.
+
+```js
+const page = await client.entry.getMany({
+  query: { content_type: "article", skip: 100, limit: 100 },
+});
+```
+
 ### Assets
 
 The same operations are available under `/assets` for the metadata of files

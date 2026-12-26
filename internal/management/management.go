@@ -7,9 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 
@@ -86,18 +84,16 @@ type management struct {
 
 type action func(*store.Tx, store.Scope, store.Catalog) (int, any, error)
 
+// run handles a request that has no query options.
 func (api management) run(w http.ResponseWriter, r *http.Request, handle action) {
-	query, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		writeError(w, invalid("Malformed query parameters."))
+	if _, err := parseQuery(r.URL.RawQuery); err != nil {
+		writeError(w, err)
 		return
 	}
-	for _, name := range slices.Sorted(maps.Keys(query)) {
-		if name != "access_token" {
-			writeError(w, invalid(fmt.Sprintf("Unsupported query option %q.", name)))
-			return
-		}
-	}
+	api.transact(w, r, handle)
+}
+
+func (api management) transact(w http.ResponseWriter, r *http.Request, handle action) {
 	scope := store.Scope{Space: r.PathValue("space"), Environment: r.PathValue("environment")}
 	if scope.Environment == "" {
 		scope.Environment = api.defaultEnvironment
@@ -106,7 +102,7 @@ func (api management) run(w http.ResponseWriter, r *http.Request, handle action)
 	var status int
 	var sequence int64
 	var payload any
-	err = api.database.Transact(r.Context(), func(tx *store.Tx) error {
+	err := api.database.Transact(r.Context(), func(tx *store.Tx) error {
 		catalog, err := tx.Catalog(scope)
 		if err != nil {
 			return err
@@ -171,20 +167,34 @@ func (api management) getResource(kind store.Kind) http.HandlerFunc {
 }
 
 func (api management) listResources(kind store.Kind) http.HandlerFunc {
+	options := []string{"skip", "limit"}
+	if kind == store.Entry {
+		options = append(options, "content_type")
+	}
 	return func(w http.ResponseWriter, r *http.Request) {
-		api.run(w, r, func(tx *store.Tx, scope store.Scope, _ store.Catalog) (int, any, error) {
+		query, err := parseQuery(r.URL.RawQuery, options...)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		api.transact(w, r, func(tx *store.Tx, scope store.Scope, catalog store.Catalog) (int, any, error) {
+			if query.contentType != "" && !slices.ContainsFunc(catalog.ContentTypes, func(model seed.ContentType) bool {
+				return model.ID == query.contentType
+			}) {
+				return 0, nil, invalid(fmt.Sprintf("Unknown content type %q.", query.contentType))
+			}
 			resources, err := tx.List(scope, kind)
 			if err != nil {
 				return 0, nil, err
 			}
-			const limit = 100
-			items := make([]resourceResponse, 0, min(limit, len(resources)))
-			for _, resource := range resources[:min(limit, len(resources))] {
-				items = append(items, describeResource(scope, kind, resource))
+			if query.contentType != "" {
+				resources = slices.DeleteFunc(resources, func(resource seed.Resource) bool {
+					return resource.ContentType != query.contentType
+				})
 			}
-			return http.StatusOK, collection[resourceResponse]{
-				Sys: system{Type: "Array"}, Total: len(resources), Limit: limit, Items: items,
-			}, nil
+			return http.StatusOK, paginate(query, resources, func(resource seed.Resource) resourceResponse {
+				return describeResource(scope, kind, resource)
+			}), nil
 		})
 	}
 }
