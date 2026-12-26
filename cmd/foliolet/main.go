@@ -200,6 +200,7 @@ func initialize(ctx context.Context, database *store.Store, library *files.Libra
 	mux := http.NewServeMux()
 	library.Register(mux)
 	delivery.Register(mux, database, library, fixture.Environment)
+	delivery.RegisterGraphQL(mux, database, library, fixture)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
