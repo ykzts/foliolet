@@ -133,3 +133,26 @@ allow its required translations to be omitted. A validation failure returns
 `422 ValidationFailed`. After a successful publish, Delivery reads the new
 snapshot. DELETE on the same path removes the snapshot while keeping the
 draft and publication history.
+
+## Webhooks
+
+Pass `--webhooks <file>` to subscribe to committed entry changes. The file is
+a JSON array of named subscriptions.
+
+```json
+[
+  {
+    "name": "rebuild",
+    "url": "http://127.0.0.1:9000/rebuild",
+    "topics": ["ContentManagement.Entry.publish", "ContentManagement.Entry.unpublish"]
+  }
+]
+```
+
+Topics use the `ContentManagement.Entry.` prefix with `create`, `save`,
+`publish`, `unpublish`, or `delete`. Foliolet sends each matching event once
+by HTTP POST after committing the entry update. Seed imports emit no events.
+By default, receivers must use loopback addresses. Pass
+`--allow-external-webhooks` to allow other configured destinations. Redirects
+must preserve the origin and POST method. Each request has a two-second
+timeout. Failed deliveries are reported on stderr.

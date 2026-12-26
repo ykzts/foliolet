@@ -56,6 +56,15 @@ CREATE TABLE events (
 	payload TEXT NOT NULL CHECK (json_valid(payload)),
 	FOREIGN KEY (space, environment) REFERENCES catalogs (space, environment)
 ) STRICT;
+
+CREATE TABLE deliveries (
+	sequence INTEGER NOT NULL,
+	subscription TEXT NOT NULL,
+	outcome TEXT NOT NULL CHECK (outcome IN ('success', 'failed')),
+	http_status INTEGER NOT NULL,
+	PRIMARY KEY (sequence, subscription),
+	FOREIGN KEY (sequence) REFERENCES events (sequence)
+) STRICT, WITHOUT ROWID;
 `
 
 type Scope struct {
@@ -82,12 +91,14 @@ type Catalog struct {
 }
 
 type Store struct {
-	db *sql.DB
+	db         *sql.DB
+	eventReady chan struct{}
 }
 
 type Tx struct {
-	ctx context.Context
-	sql *sql.Tx
+	ctx      context.Context
+	sql      *sql.Tx
+	enqueued bool
 }
 
 // Open creates an isolated database with all supplied seed data imported in one
@@ -99,7 +110,7 @@ func Open(ctx context.Context, fixtures ...*seed.Seed) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	store := &Store{db: db}
+	store := &Store{db: db, eventReady: make(chan struct{}, 1)}
 
 	if _, err := db.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
 		return nil, errors.Join(fmt.Errorf("enable SQLite foreign keys: %w", err), store.Close())
@@ -132,11 +143,18 @@ func (store *Store) Transact(ctx context.Context, work func(*Tx) error) error {
 		return fmt.Errorf("begin SQLite transaction: %w", err)
 	}
 	defer tx.Rollback()
-	if err := work(&Tx{ctx: ctx, sql: tx}); err != nil {
+	wrapped := &Tx{ctx: ctx, sql: tx}
+	if err := work(wrapped); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit SQLite transaction: %w", err)
+	}
+	if wrapped.enqueued {
+		select {
+		case store.eventReady <- struct{}{}:
+		default:
+		}
 	}
 	return nil
 }
@@ -207,5 +225,6 @@ func (tx *Tx) Enqueue(key Key, topic string, payload json.RawMessage) (int64, er
 	if err != nil {
 		return 0, fmt.Errorf("read enqueued event ID: %w", err)
 	}
+	tx.enqueued = true
 	return id, nil
 }

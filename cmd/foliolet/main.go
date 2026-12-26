@@ -16,21 +16,22 @@ import (
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/server"
 	"github.com/ykzts/foliolet/internal/store"
+	"github.com/ykzts/foliolet/internal/webhook"
 )
 
-const usage = "Usage: foliolet serve --seed <path> [--addr <host:port>]"
+const usage = "Usage: foliolet serve --seed <path> [--addr <host:port>] [--webhooks <file>] [--allow-external-webhooks]"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, os.Args[1:], os.Stdout); err != nil {
+	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintf(os.Stderr, "foliolet: %v\n", err)
 		stop()
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, args []string, stdout io.Writer) error {
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		_, err := fmt.Fprintln(stdout, usage)
 		return err
@@ -43,6 +44,8 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	flags.SetOutput(io.Discard)
 	addr := flags.String("addr", "127.0.0.1:8080", "HTTP listen address")
 	seedPath := flags.String("seed", "", "path to the seed directory")
+	webhookFile := flags.String("webhooks", "", "JSON file of webhook subscriptions")
+	allowExternal := flags.Bool("allow-external-webhooks", false, "allow configured webhooks outside loopback")
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			_, err = fmt.Fprintln(stdout, usage)
@@ -57,16 +60,25 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return fmt.Errorf("--seed and --addr must have nonempty values\n%s", usage)
 	}
 
+	var webhooks webhook.Config
+	if *webhookFile != "" {
+		var err error
+		webhooks, err = webhook.Load(*webhookFile, *allowExternal)
+		if err != nil {
+			return err
+		}
+	}
+
 	return server.Run(ctx, server.Options{
 		Addr:  *addr,
 		Ready: stdout,
 		Initialize: func(ctx context.Context) (server.Application, error) {
-			return initialize(ctx, *seedPath)
+			return initialize(ctx, *seedPath, webhooks, stderr)
 		},
 	})
 }
 
-func initialize(ctx context.Context, seedPath string) (server.Application, error) {
+func initialize(ctx context.Context, seedPath string, webhooks webhook.Config, stderr io.Writer) (server.Application, error) {
 	fixture, err := seed.Load(seedPath)
 	if err != nil {
 		return server.Application{}, err
@@ -82,5 +94,12 @@ func initialize(ctx context.Context, seedPath string) (server.Application, error
 		w.WriteHeader(http.StatusNoContent)
 	})
 	handler := management.Handler(mux, database, fixture.Environment)
-	return server.Application{Handler: handler, Close: database.Close}, nil
+	stopWebhooks := webhook.Start(ctx, database, webhooks, stderr)
+	return server.Application{
+		Handler: handler,
+		Close: func() error {
+			stopWebhooks()
+			return database.Close()
+		},
+	}, nil
 }

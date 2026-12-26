@@ -31,7 +31,7 @@ with an explicit projection when the raw and SDK representations differ.
 | Links | Shared and cyclic links, resolution depth, locale selection, and SDK modifiers for unresolved links | Implemented |
 | Management entries | Space, environment, and content type lookups; create, read, update, and delete drafts; reject stale writes | Implemented |
 | Publishing | Publish, edit, republish, unpublish, observe individual and linked entries, and reject invalid transitions | Implemented |
-| Webhooks | Topic selection, payload, delivery outcome, and reset | Planned |
+| Webhooks | Topic selection, event payloads, committed Delivery reads, redirect restrictions, and failed receivers | Implemented |
 
 ## Opt-in comparison with Contentful
 

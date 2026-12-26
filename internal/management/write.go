@@ -91,7 +91,15 @@ func (api management) writeEntry(w http.ResponseWriter, r *http.Request) {
 		if err := tx.Save(scope, store.Entry, resource); err != nil {
 			return 0, nil, err
 		}
-		return status, describeEntry(scope, resource), nil
+		response := describeEntry(scope, resource)
+		event := "save"
+		if status == http.StatusCreated {
+			event = "create"
+		}
+		if err := enqueueEntryEvent(tx, key, event, response); err != nil {
+			return 0, nil, err
+		}
+		return status, response, nil
 	})
 }
 
@@ -116,6 +124,11 @@ func (api management) deleteEntry(w http.ResponseWriter, r *http.Request) {
 			return 0, nil, conflict("Unpublish the entry before deleting it.")
 		}
 		if err := tx.Delete(key); err != nil {
+			return 0, nil, err
+		}
+		tombstone := describeEntry(scope, resource).Sys
+		tombstone.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+		if err := enqueueEntryEvent(tx, key, "delete", entryTombstone(tombstone)); err != nil {
 			return 0, nil, err
 		}
 		return http.StatusNoContent, nil, nil
