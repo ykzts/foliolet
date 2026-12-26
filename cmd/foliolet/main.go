@@ -24,10 +24,13 @@ import (
 	"github.com/ykzts/foliolet/internal/webhook"
 )
 
+const defaultAddr = "127.0.0.1:8080"
+
 const usage = `Usage: foliolet serve (--seed <path> | --import <file>) [--addr <host:port>]
                       [--asset-files <directory>] [--public-url <url>]
                       [--database <path> [--reset-database]] [--webhooks <file>] [--allow-external-webhooks]
                       [--allow-external-controls] [--allow-host <name>]...
+       foliolet healthcheck [--addr <host:port>] [--timeout <duration>]
        foliolet licenses`
 
 func main() {
@@ -49,13 +52,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		_, err := io.WriteString(stdout, thirdPartyNotices)
 		return err
 	}
+	if len(args) > 0 && args[0] == "healthcheck" {
+		return healthcheck(ctx, args[1:], stdout)
+	}
 	if len(args) == 0 || args[0] != "serve" {
 		return errors.New(usage)
 	}
 
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	addr := flags.String("addr", "127.0.0.1:8080", "HTTP listen address")
+	addr := flags.String("addr", defaultAddr, "HTTP listen address")
 	seedPath := flags.String("seed", "", "path to the seed directory")
 	importFile := flags.String("import", "", "path to a Contentful export JSON file")
 	assetFiles := flags.String("asset-files", "", "directory of the local asset files (default: files in the seed directory)")
