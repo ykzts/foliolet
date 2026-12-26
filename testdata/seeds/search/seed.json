@@ -25,6 +25,7 @@
       "id": "gamma",
       "contentType": "article",
       "status": "published",
+      "sys": {"publishedAt": "2024-01-03T00:00:00Z", "updatedAt": "2024-01-03T00:00:00Z"},
       "fields": {
         "slug": {"en-US": "reference"},
         "rank": {"en-US": 20},
@@ -37,6 +38,7 @@
       "id": "delta",
       "contentType": "article",
       "status": "published",
+      "sys": {"publishedAt": "2024-01-02T00:00:00Z", "updatedAt": "2024-01-02T00:00:00Z"},
       "fields": {
         "slug": {"en-US": "guide"},
         "rank": {"en-US": 20},
@@ -49,6 +51,7 @@
       "id": "beta",
       "contentType": "article",
       "status": "published",
+      "sys": {"publishedAt": "2024-01-02T00:00:00Z", "updatedAt": "2024-01-02T00:00:00Z"},
       "fields": {
         "slug": {"en-US": "catalog", "en-GB": "catalogue"},
         "rank": {"en-US": 20},
@@ -62,6 +65,7 @@
       "id": "alpha",
       "contentType": "article",
       "status": "published",
+      "sys": {"publishedAt": "2024-01-01T00:00:00Z", "updatedAt": "2024-01-01T00:00:00Z"},
       "fields": {
         "slug": {"en-US": "intro"},
         "rank": {"en-US": 10},
@@ -75,5 +79,19 @@
       "fields": {"slug": {"en-GB": "catalogue"}, "rank": {"en-US": 20}}
     },
     {"id": "different-type", "contentType": "other", "status": "published"}
+  ],
+  "assets": [
+    {
+      "id": "alpha",
+      "status": "published",
+      "sys": {"publishedAt": "2024-01-01T00:00:00Z", "updatedAt": "2024-01-01T00:00:00Z"},
+      "fields": {"title": {"en-US": "Older image"}}
+    },
+    {
+      "id": "zeta",
+      "status": "published",
+      "sys": {"publishedAt": "2024-01-02T00:00:00Z", "updatedAt": "2024-01-02T00:00:00Z"},
+      "fields": {"title": {"en-US": "Newer image"}}
+    }
   ]
 }

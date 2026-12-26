@@ -202,6 +202,11 @@ a missing zone means UTC. A missing time means midnight, so `2024-01-01` equals
 `2024-01-01T00:00:00Z` and does not match the rest of that day. Responses return
 the stored string unchanged. Encode `+` as `%2B` in query strings.
 
+By default, entry and asset collections sort by `sys.updatedAt` descending and
+then by `sys.id` ascending before pagination. This timestamp comes from the
+published snapshot, so a draft edit affects the order only after publication.
+Set `order=sys.id` to sort by ID alone.
+
 Set `order` to a comma-separated list of supported fields and prefix a key
 with `-` for descending order. Missing sort values come last, and ID breaks
 ties. `skip` defaults to 0 and `limit` defaults to 100, with a maximum of 1000.

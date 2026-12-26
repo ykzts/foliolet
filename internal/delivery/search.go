@@ -102,7 +102,11 @@ func compileQuery(query deliveryQuery, catalog store.Catalog) (queryPlan, error)
 		}
 		plan.conditions = append(plan.conditions, condition)
 	}
-	for _, term := range query.order {
+	order := query.order
+	if len(order) == 0 {
+		order = []sortSpec{{field: "sys.updatedAt", descending: true}}
+	}
+	for _, term := range order {
 		field, err := find(term.field)
 		if err != nil {
 			return queryPlan{}, err
