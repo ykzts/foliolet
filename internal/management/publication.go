@@ -67,7 +67,7 @@ func (api management) changePublication(kind store.Kind) http.HandlerFunc {
 				resource.Published = nil
 			}
 			resource.Version++
-			if err := tx.Save(scope, kind, resource); err != nil {
+			if err := tx.SavePublication(scope, kind, resource); err != nil {
 				return 0, nil, err
 			}
 			response := api.describeResource(r, scope, kind, resource)
