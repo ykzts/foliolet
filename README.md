@@ -193,8 +193,9 @@ These operators are available:
 
 | Fields | Operators |
 | --- | --- |
-| Symbol, Text, Boolean | equality, `[ne]`, `[in]`, `[nin]`, `[exists]` |
+| Symbol, Boolean | equality, `[ne]`, `[in]`, `[nin]`, `[exists]` |
 | Integer, Number, Date | the above, `[lt]`, `[lte]`, `[gt]`, `[gte]` |
+| Text | `[exists]` |
 | Array of Symbol | equality, `[ne]`, `[in]`, `[nin]`, `[all]`, `[exists]` |
 | Other fields, including links and arrays of links | `[exists]` |
 | `sys.id` | equality, `[ne]`, `[in]`, `[nin]`, `[exists]` |
@@ -235,9 +236,14 @@ then by `sys.id` ascending before pagination. This timestamp comes from the
 published snapshot, so a draft edit affects the order only after publication.
 Set `order=sys.id` to sort by ID alone.
 
-Set `order` to a comma-separated list of supported fields and prefix a key
-with `-` for descending order. Missing sort values come last, and ID breaks
-ties. `skip` defaults to 0 and `limit` defaults to 100, with a maximum of 1000.
+Set `order` to a comma-separated list of system fields and declared Symbol,
+Boolean, Integer, Number, or Date fields. Prefix a key with `-` for descending
+order. Missing sort values come last, and ID breaks ties.
+Value filters and sort keys on Text fields return `400 InvalidQuery`, even on
+queries with no matching entries. Full-text options (`query` and `[match]`)
+also return `400 InvalidQuery`.
+
+`skip` defaults to 0 and `limit` defaults to 100, with a maximum of 1000.
 The collection's `total` counts matches before paging. Unsupported options
 and operators return an error.
 

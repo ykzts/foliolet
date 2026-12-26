@@ -415,6 +415,45 @@ async function findIDs(baseURL, delivery, query, type = "entries") {
   return ids;
 }
 
+test("delivery filters and orders Symbol fields and checks Text field presence", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("search") });
+  const { delivery } = createClients(baseURL);
+  const find = (query) => findIDs(baseURL, delivery, { content_type: "article", ...query });
+
+  assert.deepEqual(await find({ "fields.slug": "catalog" }), ["beta"]);
+  assert.deepEqual(await find({ order: "fields.slug" }), ["beta", "delta", "alpha", "gamma"]);
+  assert.deepEqual(await find({ "fields.body[exists]": true }), ["beta"]);
+  assert.deepEqual(await find({ "fields.body[exists]": false }), ["gamma", "delta", "alpha"]);
+});
+
+test("delivery rejects Text value filters and sort keys even without matches", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("search") });
+  const { delivery } = createClients(baseURL);
+  const article = { content_type: "article" };
+  assert.deepEqual(await findIDs(baseURL, delivery, { ...article, "sys.id": "missing" }), []);
+
+  for (const options of [
+    { "fields.body": "catalog" },
+    { "fields.body[ne]": "catalog" },
+    { "fields.body[in]": "catalog,guide" },
+    { "fields.body[nin]": "catalog,guide" },
+    { "fields.body[match]": "catalog" },
+    { order: "fields.body" },
+    { order: "-fields.body" },
+    { order: "fields.slug,fields.body" },
+    { order: "fields.slug,-fields.body" },
+    { "sys.id": "missing", "fields.body": "catalog" },
+    { "sys.id": "missing", order: "fields.slug,-fields.body" },
+  ]) {
+    const query = { ...article, ...options };
+    const response = await getJSON(baseURL, `${scope}/entries?${new URLSearchParams(query)}`, 400);
+    assert.deepEqual(response.sys, { type: "Error", id: "InvalidQuery" });
+    await assert.rejects(delivery.getEntries(query),
+      (error) => error.name === "InvalidQuery" && JSON.parse(error.message).status === 400,
+      JSON.stringify(query));
+  }
+});
+
 test("exclusion filters apply to system and scalar fields", async (t) => {
   const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("tags") });
   const { delivery } = createClients(baseURL);
