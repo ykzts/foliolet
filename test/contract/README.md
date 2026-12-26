@@ -41,7 +41,7 @@ with an explicit projection when the raw and SDK representations differ.
 | Webhook definitions | Registration, topic and environment matching, deactivation, stale updates, deletion, queued events, reset, and rejected features | Implemented |
 | Database file | First start, restart after edits, different seed, startup and runtime reset, concurrent use, discarded webhook jobs and definitions, and default in-memory state | Implemented |
 | Local controls | Event-specific wait, timeout, reset during delivery, and independent processes | Implemented |
-| Contentful export import | Native and imported Delivery and Management reads, reset, and inactive exported webhooks | Implemented |
+| Contentful export import | Native and imported Delivery and Management reads, reset, inactive exported webhooks, and downloaded asset files with their locales, escaped names, database restart, and warnings for unusable files | Implemented |
 | Editorial workflow | Two edit, publish, Webhook, unpublish, and reset cycles using both SDKs | Implemented |
 
 ## Opt-in comparison with Contentful

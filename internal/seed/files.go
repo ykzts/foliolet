@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"path"
 	"slices"
+	"strings"
 )
 
 // FilePrefix is the URL path below which local asset files are served.
@@ -58,20 +59,80 @@ func (files localFiles) resolveFields(id string, fields Fields, source string) e
 			return fmt.Errorf("%s%w", location, err)
 		}
 		file.Source = location + ".localFile"
-
-		urlPath := file.urlPath(id)
-		if _, found := files[urlPath]; !found {
-			files[urlPath] = file
-		}
 		delete(properties, "localFile")
-		if properties["url"], err = json.Marshal((&url.URL{Path: urlPath}).EscapedPath()); err != nil {
-			return fmt.Errorf("%s.localFile: %w", location, err)
-		}
-		if translations[code], err = json.Marshal(properties); err != nil {
+		if translations[code], err = files.refer(id, file, properties); err != nil {
 			return fmt.Errorf("%s: %w", location, err)
 		}
 	}
 	return nil
+}
+
+// refer records a file and returns the properties with a url that refers to it.
+func (files localFiles) refer(id string, file LocalFile, properties map[string]json.RawMessage) (json.RawMessage, error) {
+	urlPath := file.urlPath(id)
+	if _, found := files[urlPath]; !found {
+		files[urlPath] = file
+	}
+	location, err := json.Marshal((&url.URL{Path: urlPath}).EscapedPath())
+	if err != nil {
+		return nil, err
+	}
+	properties["url"] = location
+	return json.Marshal(properties)
+}
+
+// resolveDownloads replaces the url of each exported file that contentful-export
+// also saved. It returns a problem for every locale whose url it keeps, except
+// for values without a url, such as unprocessed uploads.
+func (files localFiles) resolveDownloads(id string, fields Fields, source string, check func(name string) error) []string {
+	var problems []string
+	translations := fields["file"]
+	for _, code := range slices.Sorted(maps.Keys(translations)) {
+		var properties map[string]json.RawMessage
+		var location string
+		if json.Unmarshal(translations[code], &properties) != nil ||
+			json.Unmarshal(properties["url"], &location) != nil || location == "" {
+			continue
+		}
+		file, err := download(location, properties["contentType"])
+		if err == nil {
+			err = check(file.Name)
+		}
+		if err == nil {
+			file.Source = source + ": fields.file." + code + ".url"
+			var value json.RawMessage
+			if value, err = files.refer(id, file, properties); err == nil {
+				translations[code] = value
+				continue
+			}
+		}
+		problems = append(problems, fmt.Sprintf("locale %q: no usable downloaded file: %v", code, err))
+	}
+	return problems
+}
+
+// download names the file in which contentful-export saves a URL: the host
+// followed by the decoded path. The query is not part of the name.
+func download(location string, contentType json.RawMessage) (LocalFile, error) {
+	parsed, err := url.Parse(location)
+	if err != nil {
+		return LocalFile{}, err
+	}
+	if parsed.Host == "" {
+		return LocalFile{}, fmt.Errorf("url %q has no host", location)
+	}
+	// The leading slash keeps parent directories in the path below the host.
+	file := LocalFile{Name: path.Join(strings.ToLower(parsed.Host), path.Clean("/"+parsed.Path))}
+	if !fs.ValidPath(file.Name) {
+		return LocalFile{}, fmt.Errorf("url %q does not name a file inside the directory of asset files", location)
+	}
+	if json.Unmarshal(contentType, &file.ContentType) != nil || file.ContentType == "" {
+		return LocalFile{}, errors.New("contentType is missing")
+	}
+	if _, _, err := mime.ParseMediaType(file.ContentType); err != nil {
+		return LocalFile{}, fmt.Errorf("invalid contentType %q", file.ContentType)
+	}
+	return file, nil
 }
 
 // localFile reads the properties that are needed to serve a file. Its errors

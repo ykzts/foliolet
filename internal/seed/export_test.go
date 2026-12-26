@@ -21,7 +21,7 @@ func TestLoadExportMatchesNativeSeed(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			imported, warnings, err := LoadExport(filepath.Join(root, "exports", tc.name+".json"))
+			imported, warnings, err := LoadExport(filepath.Join(root, "exports", tc.name+".json"), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -147,7 +147,7 @@ func loadExport(t *testing.T, content string) (*Seed, []string, error) {
 	t.Helper()
 	dir := t.TempDir()
 	writeFile(t, dir, "export.json", content)
-	return LoadExport(filepath.Join(dir, "export.json"))
+	return LoadExport(filepath.Join(dir, "export.json"), nil)
 }
 
 func encodeSeed(t *testing.T, data *Seed) string {

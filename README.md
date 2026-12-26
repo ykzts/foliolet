@@ -94,8 +94,9 @@ the seed files. The directory of the database must exist and be writable.
 Pass the same `--seed` or `--import` on every start. The file records a digest
 of the validated seed and a schema version. JSON formatting, object key order,
 and moving resources between seed files do not change the digest. Neither do the
-contents of [local asset files](#local-asset-files). Startup fails and leaves the file
-unchanged in these cases.
+contents of [local asset files](#local-asset-files). For an export, changes to
+`--asset-files` or to which [downloaded files](#downloaded-asset-files) are
+usable do change it. Startup fails and leaves the file unchanged in these cases.
 
 | File | With `--reset-database` |
 | --- | --- |
@@ -353,7 +354,8 @@ Pass `--import <file>` instead of `--seed` to start from a JSON file written by
 
 Foliolet reads the local file once, converts it in memory, and applies the
 native seed validation. It does not contact Contentful or download assets, and
-keeps exported asset URLs as metadata. Reset restores the imported state.
+keeps exported asset URLs as metadata unless you pass the directory of the
+[downloaded files](#downloaded-asset-files). Reset restores the imported state.
 Remove personal data and secrets from an export before sharing it.
 
 | Export section | Handling |
@@ -385,6 +387,27 @@ Delivery does not serve a resource imported as a draft. Warnings go to stderr
 and name the resource. To serve the published values of resources with newer
 changes, export with `deliveryToken` and without `includeDrafts`.
 
+### Downloaded asset files
+
+`contentful-export` with `downloadAssets` saves the files of assets below its
+`exportDir`. Pass that directory as `--asset-files` to serve them.
+
+```sh
+./foliolet serve --import testdata/exports/management.json --asset-files testdata/exports
+```
+
+For each locale, Foliolet looks for `<host>/<decoded path>` of the exported `url`,
+such as `images.ctfassets.net/<space>/<asset>/<token>/card.png`. Delivery and
+Management then return a URL that Foliolet serves in the same way as other
+[local asset files](#local-asset-files), including `--public-url`. URLs in entry
+fields, for example in Markdown text, do not change.
+
+The exporter does not record failed downloads and can leave an empty file for
+them. If a file is missing, empty, unreadable, or outside the directory,
+including through a symbolic link, the locale keeps its exported URL. The same
+applies if its `contentType` is missing or invalid. A warning names the asset and
+the locale. Startup fails if the directory itself cannot be opened.
+
 ### Export options
 
 | Option | Support |
@@ -392,7 +415,7 @@ changes, export with `deliveryToken` and without `includeDrafts`.
 | `environmentId`, `queryEntries`, `queryAssets`, `skipAssets`, `skipContent` | Supported. Links to resources outside the export are unresolved |
 | `includeDrafts`, `includeArchived`, `deliveryToken` | Supported as described above |
 | `skipEditorInterfaces`, `skipRoles`, `skipTags`, `skipWebhooks`, `skipReleases`, `stripTags`, `includeExperienceOrchestration` | No effect on the import |
-| `downloadAssets` | Downloaded files are not used |
+| `downloadAssets` | Files are served with `--asset-files`, as described in [Downloaded asset files](#downloaded-asset-files) |
 | `skipContentModel`, `contentOnly` | Not supported because locales and content types are required |
 
 ### Omitted metadata

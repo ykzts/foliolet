@@ -72,7 +72,11 @@ type exportResourceSys struct {
 // LoadExport converts a contentful-export JSON file to a fixture through the
 // native validation. The warnings describe exported state that the fixture
 // cannot represent.
-func LoadExport(path string) (*Seed, []string, error) {
+//
+// With checkDownload, asset URLs refer to the files that contentful-export
+// saved for them. It reports why the file with a slash-separated name, relative
+// to the export directory, cannot be served. Such an asset keeps its URL.
+func LoadExport(path string, checkDownload func(name string) error) (*Seed, []string, error) {
 	var input exportDocument
 	if err := readJSON(path, &input, false); err != nil {
 		return nil, nil, err
@@ -116,6 +120,7 @@ func LoadExport(path string) (*Seed, []string, error) {
 		return nil, nil, fmt.Errorf("%s: %w", path, err)
 	}
 
+	files := make(localFiles)
 	convert := func(collection string, resources []exportResource) ([]Resource, error) {
 		set := newResourceSet(scope, collection)
 		for i, resource := range resources {
@@ -127,6 +132,12 @@ func LoadExport(path string) (*Seed, []string, error) {
 			document, ambiguity := resource.document()
 			if ambiguity != "" {
 				warn("%s %q: %s; imported as a draft that Delivery does not serve", source, resource.Sys.ID, ambiguity)
+			}
+			if collection == "assets" && checkDownload != nil {
+				location := path + ": " + source
+				for _, problem := range files.resolveDownloads(document.ID, document.Fields, location, checkDownload) {
+					warn("%s %q: %s; the exported URL is kept", source, resource.Sys.ID, problem)
+				}
 			}
 			if err := set.add(document, path+": "+source); err != nil {
 				return nil, err
@@ -142,7 +153,9 @@ func LoadExport(path string) (*Seed, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return converted.seed(entries, assets), warnings, nil
+	fixture := converted.seed(entries, assets)
+	fixture.Files = files
+	return fixture, warnings, nil
 }
 
 // scope finds the one space and environment that the exported resources name.

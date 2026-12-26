@@ -32,13 +32,13 @@ func Open(directory string, files map[string]seed.LocalFile, publicURL string) (
 	if len(files) == 0 {
 		return library, nil
 	}
-	root, err := os.OpenRoot(directory)
+	root, err := OpenRoot(directory)
 	if err != nil {
-		return nil, fmt.Errorf("open the directory of asset files: %w", err)
+		return nil, err
 	}
 	library.root = root
 	for _, path := range slices.Sorted(maps.Keys(files)) {
-		file, _, err := library.open(files[path].Name)
+		file, _, err := open(root.FS(), files[path].Name)
 		if err != nil {
 			return nil, errors.Join(fmt.Errorf("%s: read from the directory of asset files %q: %w", files[path].Source, directory, err), library.Close())
 		}
@@ -54,16 +54,40 @@ func (library *Library) Close() error {
 	return library.root.Close()
 }
 
-func (library *Library) open(name string) (io.ReadSeekCloser, fs.FileInfo, error) {
+// OpenRoot opens the directory of asset files. Paths and symbolic links cannot
+// lead out of it.
+func OpenRoot(directory string) (*os.Root, error) {
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return nil, fmt.Errorf("open the directory of asset files: %w", err)
+	}
+	return root, nil
+}
+
+// CheckDownload reports why a file saved by contentful-export cannot be served.
+// The exporter leaves an empty file when a download fails.
+func CheckDownload(directory fs.FS, name string) error {
+	file, info, err := open(directory, name)
+	if err != nil {
+		return err
+	}
+	file.Close()
+	if info.Size() == 0 {
+		return fmt.Errorf("%s: the file is empty", name)
+	}
+	return nil
+}
+
+func open(directory fs.FS, name string) (io.ReadSeekCloser, fs.FileInfo, error) {
 	// Check the type first because opening a named pipe waits for a writer.
-	info, err := fs.Stat(library.root.FS(), name)
+	info, err := fs.Stat(directory, name)
 	if err != nil {
 		return nil, nil, err
 	}
 	if !info.Mode().IsRegular() {
 		return nil, nil, fmt.Errorf("%s: expected a regular file", name)
 	}
-	file, err := library.root.FS().Open(name)
+	file, err := directory.Open(name)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -85,7 +109,7 @@ func (library *Library) Register(mux *http.ServeMux) {
 			http.NotFound(w, r)
 			return
 		}
-		content, info, err := library.open(file.Name)
+		content, info, err := open(library.root.FS(), file.Name)
 		if err != nil {
 			http.NotFound(w, r)
 			return
