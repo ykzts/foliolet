@@ -1,0 +1,182 @@
+package store
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"path/filepath"
+	"strings"
+
+	"github.com/ykzts/foliolet/internal/seed"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
+)
+
+const (
+	// applicationID marks SQLite files created by Foliolet ("FOLI").
+	applicationID = 0x464f4c49
+
+	// schemaVersion identifies the stored format. Increase it when the schema,
+	// the encoding of stored values, or the JSON encoding of seed.Seed changes.
+	schemaVersion = 1
+)
+
+// OpenFile opens the database at path and holds it exclusively until Close.
+// An empty database is bootstrapped from the fixtures. An existing one keeps
+// its resources if it was created from the same fixtures and schema version,
+// and is left unchanged otherwise. With reset, the fixtures replace the
+// contents of any database created by Foliolet.
+//
+// Events and deliveries belong to one process. Reopening discards them so that
+// unfinished webhook jobs never resume.
+func OpenFile(ctx context.Context, path string, reset bool, fixtures ...*seed.Seed) (*Store, error) {
+	dsn, err := fileDSN(path)
+	if err != nil {
+		return nil, fmt.Errorf("open database %q: %w", path, err)
+	}
+	store, err := open(ctx, dsn, func(tx *Tx) error {
+		return tx.prepareFile(reset, fixtures)
+	})
+	var failure *sqlite.Error
+	if errors.As(err, &failure) && failure.Code()&0xff == sqlite3.SQLITE_BUSY {
+		err = errors.New("the file is in use by another process")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("open database %q: %w", path, err)
+	}
+	return store, nil
+}
+
+// fileDSN keeps the first transaction's lock for the life of the connection,
+// so a second process fails at startup instead of sharing the file.
+func fileDSN(path string) (string, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	absolute = filepath.ToSlash(absolute)
+	if !strings.HasPrefix(absolute, "/") {
+		absolute = "/" + absolute // A Windows drive letter follows the root in a file URI.
+	}
+	location := url.URL{Scheme: "file", Path: absolute, RawQuery: url.Values{
+		"_pragma": {"foreign_keys(1)", "locking_mode(exclusive)"},
+		"_txlock": {"exclusive"},
+	}.Encode()}
+	return location.String(), nil
+}
+
+func (tx *Tx) prepareFile(reset bool, fixtures []*seed.Seed) error {
+	var application, version, objects int
+	if err := tx.sql.QueryRowContext(tx.ctx, `
+		SELECT application_id, user_version, (SELECT count(*) FROM sqlite_schema)
+		FROM pragma_application_id, pragma_user_version`,
+	).Scan(&application, &version, &objects); err != nil {
+		return fmt.Errorf("inspect SQLite file: %w", err)
+	}
+	switch {
+	case application == 0 && version == 0 && objects == 0:
+		return tx.bootstrapFile(fixtures)
+	case application != applicationID:
+		return errors.New("the file is not a Foliolet database")
+	case reset:
+		if err := tx.dropTables(); err != nil {
+			return err
+		}
+		return tx.bootstrapFile(fixtures)
+	case version != schemaVersion:
+		return fmt.Errorf("the database uses schema version %d, but this build requires version %d; "+
+			"use a matching build or pass --reset-database to replace its contents", version, schemaVersion)
+	}
+	if err := tx.checkSeeds(fixtures); err != nil {
+		return err
+	}
+	return tx.clearEvents()
+}
+
+func (tx *Tx) bootstrapFile(fixtures []*seed.Seed) error {
+	if _, err := tx.sql.ExecContext(tx.ctx, fmt.Sprintf(
+		"PRAGMA application_id = %d; PRAGMA user_version = %d", applicationID, schemaVersion)); err != nil {
+		return fmt.Errorf("mark SQLite file: %w", err)
+	}
+	return tx.bootstrap(fixtures)
+}
+
+// dropTables also removes tables of other schema versions, whose names and
+// references this build does not know.
+func (tx *Tx) dropTables() error {
+	rows, err := tx.sql.QueryContext(tx.ctx, `
+		SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite\_%' ESCAPE '\'`)
+	if err != nil {
+		return fmt.Errorf("list stored tables: %w", err)
+	}
+	defer rows.Close()
+	// Tables can reference each other, so check the references on commit.
+	statements := []string{"PRAGMA defer_foreign_keys = ON"}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return fmt.Errorf("list stored tables: %w", err)
+		}
+		statements = append(statements, `DROP TABLE "`+strings.ReplaceAll(name, `"`, `""`)+`"`)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return fmt.Errorf("list stored tables: %w", err)
+	}
+	for _, statement := range statements {
+		if _, err := tx.sql.ExecContext(tx.ctx, statement); err != nil {
+			return fmt.Errorf("drop stored tables: %w", err)
+		}
+	}
+	return nil
+}
+
+func (tx *Tx) checkSeeds(fixtures []*seed.Seed) error {
+	want := make(map[Scope]string, len(fixtures))
+	for _, fixture := range fixtures {
+		digest, err := seedDigest(fixture)
+		if err != nil {
+			return err
+		}
+		want[Scope{Space: fixture.Space, Environment: fixture.Environment}] = digest
+	}
+	rows, err := tx.sql.QueryContext(tx.ctx, "SELECT space, environment, seed_digest FROM catalogs")
+	if err != nil {
+		return fmt.Errorf("read stored seed identity: %w", err)
+	}
+	defer rows.Close()
+	matched := 0
+	for rows.Next() {
+		var scope Scope
+		var digest string
+		if err := rows.Scan(&scope.Space, &scope.Environment, &digest); err != nil {
+			return fmt.Errorf("read stored seed identity: %w", err)
+		}
+		if want[scope] != digest {
+			return fmt.Errorf("the database was created from a different seed for space %q and environment %q; "+
+				"use the original seed or pass --reset-database to replace its contents", scope.Space, scope.Environment)
+		}
+		matched++
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read stored seed identity: %w", err)
+	}
+	if matched != len(want) {
+		return errors.New("the database does not contain every seed; pass --reset-database to replace its contents")
+	}
+	return nil
+}
+
+// seedDigest identifies a seed by its validated content. Formatting, file
+// layout, and resource order do not affect it.
+func seedDigest(fixture *seed.Seed) (string, error) {
+	data, err := json.Marshal(fixture)
+	if err != nil {
+		return "", fmt.Errorf("encode seed identity: %w", err)
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
+}
