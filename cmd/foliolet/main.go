@@ -20,7 +20,8 @@ import (
 	"github.com/ykzts/foliolet/internal/webhook"
 )
 
-const usage = `Usage: foliolet serve (--seed <path> | --import <file>) [--addr <host:port>] [--webhooks <file>] [--allow-external-webhooks]
+const usage = `Usage: foliolet serve (--seed <path> | --import <file>) [--addr <host:port>]
+                      [--database <path> [--reset-database]] [--webhooks <file>] [--allow-external-webhooks]
        foliolet licenses`
 
 func main() {
@@ -51,6 +52,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	addr := flags.String("addr", "127.0.0.1:8080", "HTTP listen address")
 	seedPath := flags.String("seed", "", "path to the seed directory")
 	importFile := flags.String("import", "", "path to a Contentful export JSON file")
+	databasePath := flags.String("database", "", "path to a SQLite file that keeps state across restarts")
+	resetDatabase := flags.Bool("reset-database", false, "replace the contents of the database file with the seed")
 	webhookFile := flags.String("webhooks", "", "JSON file of webhook subscriptions")
 	allowExternal := flags.Bool("allow-external-webhooks", false, "allow webhooks outside loopback")
 	if err := flags.Parse(args[1:]); err != nil {
@@ -74,6 +77,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if *addr == "" {
 		return fmt.Errorf("--addr must have a nonempty value\n%s", usage)
 	}
+	if set["database"] && *databasePath == "" {
+		return fmt.Errorf("--database must have a nonempty value\n%s", usage)
+	}
+	if *resetDatabase && *databasePath == "" {
+		return fmt.Errorf("--reset-database requires --database\n%s", usage)
+	}
 
 	var webhooks []seed.Webhook
 	if *webhookFile != "" {
@@ -93,7 +102,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 				return server.Application{}, err
 			}
 			fixture.Webhooks = webhooks
-			return initialize(ctx, fixture, *allowExternal, stderr)
+			database, err := openStore(ctx, *databasePath, *resetDatabase, fixture)
+			if err != nil {
+				return server.Application{}, err
+			}
+			return initialize(ctx, database, fixture, *allowExternal, stderr), nil
 		},
 	})
 }
@@ -109,12 +122,14 @@ func loadFixture(seedPath, importFile string, stderr io.Writer) (*seed.Seed, err
 	return fixture, err
 }
 
-func initialize(ctx context.Context, fixture *seed.Seed, allowExternalWebhooks bool, stderr io.Writer) (server.Application, error) {
-	database, err := store.Open(ctx, fixture)
-	if err != nil {
-		return server.Application{}, err
+func openStore(ctx context.Context, path string, reset bool, fixture *seed.Seed) (*store.Store, error) {
+	if path == "" {
+		return store.Open(ctx, fixture)
 	}
+	return store.OpenFile(ctx, path, reset, fixture)
+}
 
+func initialize(ctx context.Context, database *store.Store, fixture *seed.Seed, allowExternalWebhooks bool, stderr io.Writer) server.Application {
 	mux := http.NewServeMux()
 	delivery.Register(mux, database, fixture.Environment)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -128,5 +143,5 @@ func initialize(ctx context.Context, fixture *seed.Seed, allowExternalWebhooks b
 			dispatcher.Close()
 			return database.Close()
 		},
-	}, nil
+	}
 }

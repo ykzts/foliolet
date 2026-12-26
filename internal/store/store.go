@@ -19,6 +19,7 @@ CREATE TABLE catalogs (
 	environment TEXT NOT NULL,
 	locales TEXT NOT NULL,
 	content_types TEXT NOT NULL,
+	seed_digest TEXT NOT NULL,
 	PRIMARY KEY (space, environment)
 ) STRICT, WITHOUT ROWID;
 
@@ -118,31 +119,35 @@ type Tx struct {
 // Open creates an isolated database with all supplied seed data imported in one
 // transaction. SQLite's private in-memory database belongs to one connection.
 func Open(ctx context.Context, fixtures ...*seed.Seed) (*Store, error) {
-	db, err := sql.Open("sqlite", ":memory:")
+	return open(ctx, ":memory:?_pragma=foreign_keys(1)", func(tx *Tx) error {
+		return tx.bootstrap(fixtures)
+	})
+}
+
+func open(ctx context.Context, dsn string, prepare func(*Tx) error) (*Store, error) {
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open SQLite: %w", err)
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	store := &Store{db: db, eventReady: make(chan struct{}, 1), eventPrefix: rand.Text()}
-
-	if _, err := db.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
-		return nil, errors.Join(fmt.Errorf("enable SQLite foreign keys: %w", err), store.Close())
-	}
-	if err := store.Transact(ctx, func(tx *Tx) error {
-		if _, err := tx.sql.ExecContext(tx.ctx, schema); err != nil {
-			return fmt.Errorf("create SQLite schema: %w", err)
-		}
-		for _, fixture := range fixtures {
-			if err := tx.importSeed(fixture); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
+	if err := store.Transact(ctx, prepare); err != nil {
 		return nil, errors.Join(err, store.Close())
 	}
 	return store, nil
+}
+
+func (tx *Tx) bootstrap(fixtures []*seed.Seed) error {
+	if _, err := tx.sql.ExecContext(tx.ctx, schema); err != nil {
+		return fmt.Errorf("create SQLite schema: %w", err)
+	}
+	for _, fixture := range fixtures {
+		if err := tx.importSeed(fixture); err != nil {
+			return err
+		}
+	}
+	return tx.restoreWebhooks(fixtures)
 }
 
 func (store *Store) Close() error {
@@ -151,7 +156,14 @@ func (store *Store) Close() error {
 
 // Transact gives reads, resource writes, and queued events a single transaction.
 // Returning an error from work rolls back every write made by that callback.
+//
+// Cancellation is only observed before the transaction starts. The driver can
+// discard an interrupted connection, which would release the lock on a file.
 func (store *Store) Transact(ctx context.Context, work func(*Tx) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ctx = context.WithoutCancel(ctx)
 	tx, err := store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin SQLite transaction: %w", err)
@@ -186,9 +198,13 @@ func (tx *Tx) importSeed(data *seed.Seed) error {
 	if err != nil {
 		return fmt.Errorf("encode seed content types: %w", err)
 	}
+	digest, err := seedDigest(data)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.sql.ExecContext(tx.ctx, `
-		INSERT INTO catalogs (space, environment, locales, content_types)
-		VALUES (?, ?, ?, ?)`, scope.Space, scope.Environment, string(locales), string(contentTypes)); err != nil {
+		INSERT INTO catalogs (space, environment, locales, content_types, seed_digest)
+		VALUES (?, ?, ?, ?, ?)`, scope.Space, scope.Environment, string(locales), string(contentTypes), digest); err != nil {
 		return fmt.Errorf("import catalog %q/%q: %w", scope.Space, scope.Environment, err)
 	}
 	for _, group := range []struct {
@@ -202,11 +218,6 @@ func (tx *Tx) importSeed(data *seed.Seed) error {
 			if err := tx.save(insertResource, scope, group.kind, resource); err != nil {
 				return fmt.Errorf("import SQLite seed: %w", err)
 			}
-		}
-	}
-	for _, webhook := range data.Webhooks {
-		if err := tx.SaveWebhook(scope.Space, webhook); err != nil {
-			return fmt.Errorf("import SQLite seed: %w", err)
 		}
 	}
 	return nil

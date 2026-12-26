@@ -25,7 +25,7 @@ type Event struct {
 func (s *Store) NextEvent(ctx context.Context, after int64) (Event, error) {
 	var event Event
 	var payload, targets string
-	err := s.db.QueryRowContext(ctx, `
+	err := s.db.QueryRowContext(context.WithoutCancel(ctx), `
 		SELECT sequence, space, environment, kind, resource_id, topic, payload, targets
 		FROM events WHERE sequence > ? ORDER BY sequence LIMIT 1`, after,
 	).Scan(&event.Sequence, &event.Key.Space, &event.Key.Environment, &event.Key.Kind,
@@ -61,7 +61,7 @@ type Delivery struct {
 }
 
 func (s *Store) RecordDelivery(ctx context.Context, delivery Delivery) error {
-	_, err := s.db.ExecContext(ctx, `
+	_, err := s.db.ExecContext(context.WithoutCancel(ctx), `
 		INSERT INTO deliveries (sequence, webhook_id, attempt, duplicate, outcome, http_status, scheduled)
 		VALUES (?, ?, ?, ?, ?, ?, ?)`, delivery.Sequence, delivery.WebhookID, delivery.Attempt,
 		delivery.Duplicate, delivery.Outcome, delivery.HTTPStatus, delivery.Scheduled)
@@ -93,7 +93,7 @@ func (s *Store) ParseEventID(id string) (int64, bool) {
 // Deliveries reads the topic, targets, and completed attempts for an event in
 // one snapshot, ordered by attempt for each webhook. It omits the payload.
 func (s *Store) Deliveries(ctx context.Context, sequence int64) (Event, []Delivery, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.db.QueryContext(context.WithoutCancel(ctx), `
 		SELECT events.topic, events.targets, deliveries.webhook_id, deliveries.attempt, deliveries.duplicate,
 			deliveries.outcome, deliveries.http_status, deliveries.scheduled
 		FROM events LEFT JOIN deliveries USING (sequence)

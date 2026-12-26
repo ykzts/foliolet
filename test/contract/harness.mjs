@@ -8,7 +8,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createClient as createDeliveryClient } from "contentful";
 import { createClient as createManagementClient } from "contentful-management";
 
-export async function startFoliolet(t, { seedDirectory, importFile, webhooks } = {}) {
+export async function startFoliolet(t, {
+  seedDirectory, importFile, webhooks, databaseFile, resetDatabase,
+} = {}) {
   const binary = process.env.FOLIOLET_BIN;
   if (!binary) {
     throw new Error("Set FOLIOLET_BIN to a built Foliolet executable");
@@ -43,6 +45,12 @@ export async function startFoliolet(t, { seedDirectory, importFile, webhooks } =
     args.push("--import", importFile);
   } else {
     args.push("--seed", seedDirectory ?? temporaryDirectory);
+  }
+  if (databaseFile) {
+    args.push("--database", databaseFile);
+  }
+  if (resetDatabase) {
+    args.push("--reset-database");
   }
   if (webhooks) {
     const config = join(temporaryDirectory, "webhooks.json");

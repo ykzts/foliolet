@@ -56,6 +56,21 @@ func (tx *Tx) SaveWebhook(space string, webhook seed.Webhook) error {
 	return nil
 }
 
+// restoreWebhooks replaces every definition with those of the fixtures.
+func (tx *Tx) restoreWebhooks(fixtures []*seed.Seed) error {
+	if _, err := tx.sql.ExecContext(tx.ctx, "DELETE FROM webhooks"); err != nil {
+		return fmt.Errorf("clear webhooks: %w", err)
+	}
+	for _, fixture := range fixtures {
+		for _, webhook := range fixture.Webhooks {
+			if err := tx.SaveWebhook(fixture.Space, webhook); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (tx *Tx) DeleteWebhook(space, id string) error {
 	result, err := tx.sql.ExecContext(tx.ctx, "DELETE FROM webhooks WHERE space = ? AND id = ?", space, id)
 	if err != nil {
