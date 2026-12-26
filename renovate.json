@@ -8,5 +8,10 @@
     "gomod",
     "npm",
     "github-actions"
-  ]
+  ],
+  "npm": {
+    "ignorePaths": [
+      "**/node_modules/**"
+    ]
+  }
 }
