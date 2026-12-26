@@ -224,3 +224,71 @@ test("SDK link modifiers preserve, resolve, or drop the appropriate links", asyn
   assert.deepEqual(resolved.fields.related.map((item) => item.sys.id), ["child"]);
   assert.equal(resolved.fields.related[0].fields.related[0].fields.related[0], resolved);
 });
+
+test("field filters use the selected locale and typed published values", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("search") });
+  const { delivery } = createClients(baseURL);
+  const slugQuery = { content_type: "article", locale: "en-GB", "fields.slug": "catalogue" };
+  const slug = await getJSON(baseURL, `${scope}/entries?${new URLSearchParams(slugQuery)}`);
+  assert.deepEqual(slug.items.map((item) => item.sys.id), ["beta"]);
+  assertContractEqual(slug, await delivery.getEntries(slugQuery), toJSON);
+  assert.equal((await delivery.getEntries({ ...slugQuery, locale: "en-US" })).total, 0);
+  assert.deepEqual((await delivery.getEntries({
+    content_type: "article", locale: "en-GB", "fields.slug[in]": ["catalogue", "guide"],
+  })).items.map((item) => item.sys.id), ["beta", "delta"]);
+
+  const combined = await delivery.getEntries({
+    content_type: "article",
+    "fields.rank[gte]": 20,
+    "fields.score[lt]": 3.1,
+    "fields.released[gte]": "2025-01-31T19:00:00-05:00",
+    "fields.featured": false,
+    "fields.note[exists]": false,
+  });
+  assert.equal(combined.total, 1);
+  assert.deepEqual(combined.items.map((item) => item.sys.id), ["gamma"]);
+  const present = await delivery.getEntries({ content_type: "article", "fields.note[exists]": true });
+  assert.deepEqual(present.items.map((item) => item.sys.id), ["beta"]);
+});
+
+test("multi-key ordering is stable across pages and includes follow the returned page", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("search") });
+  const { delivery } = createClients(baseURL);
+  const query = { content_type: "article", order: ["-fields.rank", "fields.score"], limit: 2 };
+  const first = await delivery.getEntries(query);
+  const second = await delivery.getEntries({ ...query, skip: 2 });
+  const empty = await delivery.getEntries({ ...query, skip: 4 });
+  assert.deepEqual(first.items.map((item) => item.sys.id), ["beta", "delta"]);
+  assert.deepEqual(second.items.map((item) => item.sys.id), ["gamma", "alpha"]);
+  assert.deepEqual(empty.items, []);
+  assert.deepEqual([first.total, second.total, empty.total], [4, 4, 4]);
+  assert.deepEqual([first.skip, second.skip, empty.skip], [0, 2, 4]);
+
+  const linked = await startFoliolet(t, { seedDirectory: fixture("linked") });
+  const page = await getJSON(linked.baseURL, `${scope}/entries?order=sys.id&limit=1`);
+  assert.deepEqual(page.items.map((item) => item.sys.id), ["another"]);
+  assert.deepEqual(page.includes.Entry.map((item) => item.sys.id), ["child"]);
+  assert.deepEqual(page.includes.Asset.map((item) => item.sys.id), ["other-image"]);
+});
+
+test("invalid filters, orders, and pagination fail explicitly", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("search") });
+  const { delivery } = createClients(baseURL);
+  for (const query of [
+    { "fields.slug": "catalog" },
+    { content_type: "missing", "fields.slug": "catalog" },
+    { content_type: "article", "fields.unknown[exists]": true },
+    { content_type: "article", "fields.slug[match]": "catalog" },
+    { content_type: "article", "fields.rank[gte]": "not a number" },
+    { content_type: "article", "fields.released[lt]": "not a date" },
+    { order: "fields.slug" },
+    { order: "sys.unknown" },
+    { skip: -1 },
+    { limit: 1001 },
+  ]) {
+    const response = await getJSON(baseURL, `${scope}/entries?${new URLSearchParams(query)}`, 400);
+    assert.equal(response.sys.id, "InvalidQuery");
+  }
+  await assert.rejects(delivery.getEntries({ content_type: "article", "fields.rank[gte]": "bad" }),
+    (error) => error.name === "InvalidQuery" && JSON.parse(error.message).status === 400);
+});

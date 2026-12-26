@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "space": "fixtures",
+  "environment": "main",
+  "locales": [
+    {"code": "en-US", "default": true},
+    {"code": "en-GB", "fallback": "en-US"}
+  ],
+  "contentTypes": [
+    {
+      "id": "article",
+      "fields": [
+        {"id": "slug", "type": "Symbol", "localized": true},
+        {"id": "rank", "type": "Integer", "localized": true},
+        {"id": "score", "type": "Number"},
+        {"id": "released", "type": "Date"},
+        {"id": "featured", "type": "Boolean"},
+        {"id": "note", "type": "Symbol"}
+      ]
+    },
+    {"id": "other"}
+  ],
+  "entries": [
+    {
+      "id": "gamma",
+      "contentType": "article",
+      "status": "published",
+      "fields": {
+        "slug": {"en-US": "reference"},
+        "rank": {"en-US": 20},
+        "score": {"en-US": 2.5},
+        "released": {"en-US": "2025-04-01T00:00:00Z"},
+        "featured": {"en-US": false}
+      }
+    },
+    {
+      "id": "delta",
+      "contentType": "article",
+      "status": "published",
+      "fields": {
+        "slug": {"en-US": "guide"},
+        "rank": {"en-US": 20},
+        "score": {"en-US": 2.5},
+        "released": {"en-US": "2025-03-01T00:00:00Z"},
+        "featured": {"en-US": true}
+      }
+    },
+    {
+      "id": "beta",
+      "contentType": "article",
+      "status": "published",
+      "fields": {
+        "slug": {"en-US": "catalog", "en-GB": "catalogue"},
+        "rank": {"en-US": 20},
+        "score": {"en-US": 2.5},
+        "released": {"en-US": "2025-02-01T00:00:00Z"},
+        "featured": {"en-US": false},
+        "note": {"en-US": null}
+      }
+    },
+    {
+      "id": "alpha",
+      "contentType": "article",
+      "status": "published",
+      "fields": {
+        "slug": {"en-US": "intro"},
+        "rank": {"en-US": 10},
+        "score": {"en-US": 1.5},
+        "released": {"en-US": "2025-01-01T00:00:00Z"}
+      }
+    },
+    {
+      "id": "draft",
+      "contentType": "article",
+      "fields": {"slug": {"en-GB": "catalogue"}, "rank": {"en-US": 20}}
+    },
+    {"id": "different-type", "contentType": "other", "status": "published"}
+  ]
+}

@@ -33,7 +33,23 @@ uses for `getEntry`. They include linked published resources one level deep by
 default. Use `include` with an integer from 0 to 10 to set the depth.
 The response keeps links in the fields and reports missing or unpublished
 targets as `notResolvable` errors. Local clients can send dummy credentials in
-the header or in `access_token`. Other query options return an error.
+the header or in `access_token`.
+
+Entry collections can be narrowed with `content_type`. To filter or order by
+a declared entry field, specify its content type and use `fields.<id>`.
+Symbol, Text, Integer, Number, Date, and Boolean fields support equality and
+`[in]`. Use `[exists]` with `true` or `false` for field presence. Numeric and
+RFC 3339 date fields also support `[lt]`, `[lte]`, `[gt]`, and `[gte]`.
+Entry and asset collections support the same operators for applicable system
+fields `sys.id`, `sys.createdAt`, `sys.updatedAt`, and `sys.revision`.
+Field comparisons use the selected locale's fallback rules. When requesting
+`locale=*`, comparisons use the default locale.
+
+Set `order` to a comma-separated list of supported fields and prefix a key
+with `-` for descending order. Missing sort values come last, and ID breaks
+ties. `skip` defaults to 0 and `limit` defaults to 100, with a maximum of 1000.
+The collection's `total` counts matches before paging. Unsupported options
+and operators return an error.
 
 ## Native seed format
 
