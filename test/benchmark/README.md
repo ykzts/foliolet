@@ -112,19 +112,35 @@ only between runs on the same machine with the same seed digests.
 | Peak at readiness | 83.1 MiB | 300.6 MiB | 2273.3 MiB |
 | Peak after all operations | 118.4 MiB | 428.2 MiB | 2912.2 MiB |
 
+## Without the seed digest
+
+Since #54, only `--database` computes the seed digest. This comparison ran the
+server code of commit `5151e0b` and then the change on the same machine, on
+2026-12-26 with the build command above and
+`-sizes 10000 -samples 10 -warmup 2 -starts 5`. The platform, the Go version,
+and the seed are those of the first baseline.
+
+| 10,000 entries | 1 worker before | 1 worker after | 4 workers before | 4 workers after |
+| --- | --- | --- | --- | --- |
+| Start to readiness, p50 / p95 in ms | 1745.79 / 1820.44 | 749.03 / 821.57 | 2077.61 / 2218.60 | 848.56 / 912.23 |
+| Reset, p50 / p95 in ms | 1481.02 / 1536.47 | 578.43 / 606.56 | 1701.70 / 1953.03 | 620.20 / 715.45 |
+| Peak RSS at readiness | 598.8 MiB | 279.3 MiB | 2429.8 MiB | 1237.8 MiB |
+| Peak RSS after all operations | 721.7 MiB | 518.6 MiB | 2893.7 MiB | 1881.1 MiB |
+
 ## Priorities
 
 Four processes with 1,000 entries each become ready in under 0.3 seconds and
 together peak below 430 MiB. That is practical on a small CI runner. With
-10,000 entries each, startup takes about 2 seconds and the processes need
-almost 3 GiB, so shared runners need fewer workers or smaller seeds.
+10,000 entries each, startup took about 2 seconds and the processes needed
+almost 3 GiB. Without the seed digest they take under 1 second and 2 GiB, so
+shared runners need fewer workers or smaller seeds.
 
 Go benchmarks of the individual steps with the 10,000-entry seed suggest this
 order for changes.
 
-1. Seed loading. Computing the seed digest takes about 0.75 of the 1.1 seconds
-   needed to fill the database and causes almost 80% of its allocations. Every
-   start and reset computes it, although only `--database` uses it.
+1. Seed loading. Computing the seed digest took about 0.75 of the 1.1 seconds
+   needed to fill the database and caused almost 80% of its allocations. Only
+   `--database` still computes it.
 2. Unindexed collection reads. A filtered page reads and decodes every entry,
    including its draft, which takes about 0.2 of its 0.23 seconds. Filtering in
    SQL and decoding only the published snapshot would help large seeds. At

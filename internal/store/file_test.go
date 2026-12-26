@@ -102,6 +102,25 @@ func TestOpenFileReportsMismatchesWithoutChangingTheFile(t *testing.T) {
 	})
 }
 
+func TestResetKeepsTheSeedIdentityOfTheFile(t *testing.T) {
+	fixture := loadFixture(t, "unpublished-edits")
+	changed := loadFixture(t, "unpublished-edits")
+	changed.Entries[0].Draft["title"]["en-US"] = json.RawMessage(`"Another seed"`)
+	path := filepath.Join(t.TempDir(), "state.db")
+
+	db := openFile(t, path, false, fixture)
+	editEntry(t, db, fixture)
+	if err := db.Reset(t.Context(), fixture); err != nil {
+		t.Fatal(err)
+	}
+	closeStore(t, db)
+
+	checkRejected(t, path, false, "different seed", changed)
+	db = openFile(t, path, false, fixture)
+	checkResourceAndEvents(t, db, entryKey(fixture), fixture.Entries[0], 0)
+	closeStore(t, db)
+}
+
 func TestFailedBootstrapIsRetried(t *testing.T) {
 	fixture := loadFixture(t, "unpublished-edits")
 	path := filepath.Join(t.TempDir(), "state.db")

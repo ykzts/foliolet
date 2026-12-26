@@ -40,7 +40,7 @@ func OpenFile(ctx context.Context, path string, reset bool, fixtures ...*seed.Se
 	if err != nil {
 		return nil, fmt.Errorf("open database %q: %w", path, err)
 	}
-	store, err := open(ctx, dsn, func(tx *Tx) error {
+	store, err := open(ctx, dsn, true, func(tx *Tx) error {
 		return tx.prepareFile(reset, fixtures)
 	})
 	var failure *sqlite.Error

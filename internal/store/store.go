@@ -106,6 +106,7 @@ type Catalog struct {
 
 type Store struct {
 	db          *sql.DB
+	file        bool
 	eventReady  chan struct{}
 	eventPrefix string
 }
@@ -113,25 +114,26 @@ type Store struct {
 type Tx struct {
 	ctx           context.Context
 	sql           *sql.Tx
+	file          bool
 	eventSequence int64
 }
 
 // Open creates an isolated database with all supplied seed data imported in one
 // transaction. SQLite's private in-memory database belongs to one connection.
 func Open(ctx context.Context, fixtures ...*seed.Seed) (*Store, error) {
-	return open(ctx, ":memory:?_pragma=foreign_keys(1)", func(tx *Tx) error {
+	return open(ctx, ":memory:?_pragma=foreign_keys(1)", false, func(tx *Tx) error {
 		return tx.bootstrap(fixtures)
 	})
 }
 
-func open(ctx context.Context, dsn string, prepare func(*Tx) error) (*Store, error) {
+func open(ctx context.Context, dsn string, file bool, prepare func(*Tx) error) (*Store, error) {
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open SQLite: %w", err)
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	store := &Store{db: db, eventReady: make(chan struct{}, 1), eventPrefix: rand.Text()}
+	store := &Store{db: db, file: file, eventReady: make(chan struct{}, 1), eventPrefix: rand.Text()}
 	if err := store.Transact(ctx, prepare); err != nil {
 		return nil, errors.Join(err, store.Close())
 	}
@@ -169,7 +171,7 @@ func (store *Store) Transact(ctx context.Context, work func(*Tx) error) error {
 		return fmt.Errorf("begin SQLite transaction: %w", err)
 	}
 	defer tx.Rollback()
-	wrapped := &Tx{ctx: ctx, sql: tx}
+	wrapped := &Tx{ctx: ctx, sql: tx, file: store.file}
 	if err := work(wrapped); err != nil {
 		return err
 	}
@@ -198,9 +200,13 @@ func (tx *Tx) importSeed(data *seed.Seed) error {
 	if err != nil {
 		return fmt.Errorf("encode seed content types: %w", err)
 	}
-	digest, err := seedDigest(data)
-	if err != nil {
-		return err
+	// Only OpenFile compares the digest. It is expensive for large seeds, so
+	// in-memory databases store an empty one.
+	var digest string
+	if tx.file {
+		if digest, err = seedDigest(data); err != nil {
+			return err
+		}
 	}
 	if _, err := tx.sql.ExecContext(tx.ctx, `
 		INSERT INTO catalogs (space, environment, locales, content_types, seed_digest)
