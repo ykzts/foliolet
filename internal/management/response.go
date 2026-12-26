@@ -1,0 +1,92 @@
+package management
+
+import (
+	"time"
+
+	"github.com/ykzts/foliolet/internal/seed"
+	"github.com/ykzts/foliolet/internal/store"
+)
+
+type system struct {
+	Type             string `json:"type"`
+	ID               string `json:"id,omitempty"`
+	Version          int    `json:"version,omitempty"`
+	Space            *link  `json:"space,omitempty"`
+	Environment      *link  `json:"environment,omitempty"`
+	ContentType      *link  `json:"contentType,omitempty"`
+	CreatedAt        string `json:"createdAt,omitempty"`
+	UpdatedAt        string `json:"updatedAt,omitempty"`
+	PublishedVersion int    `json:"publishedVersion,omitempty"`
+	PublishedAt      string `json:"publishedAt,omitempty"`
+	FirstPublishedAt string `json:"firstPublishedAt,omitempty"`
+	PublishedCounter int    `json:"publishedCounter,omitempty"`
+}
+
+type link struct {
+	Sys struct {
+		Type     string `json:"type"`
+		LinkType string `json:"linkType"`
+		ID       string `json:"id"`
+	} `json:"sys"`
+}
+
+func resourceLink(kind, id string) *link {
+	var result link
+	result.Sys.Type = "Link"
+	result.Sys.LinkType = kind
+	result.Sys.ID = id
+	return &result
+}
+
+func scopedSystem(scope store.Scope, kind, id string, version int) system {
+	return system{
+		Type: kind, ID: id, Version: version,
+		Space: resourceLink("Space", scope.Space), Environment: resourceLink("Environment", scope.Environment),
+	}
+}
+
+type namedResource struct {
+	Sys  system `json:"sys"`
+	Name string `json:"name"`
+}
+
+type contentTypeResponse struct {
+	Sys          system                 `json:"sys"`
+	Name         string                 `json:"name"`
+	Description  string                 `json:"description"`
+	DisplayField string                 `json:"displayField"`
+	Fields       []seed.FieldDefinition `json:"fields"`
+}
+
+type entryResponse struct {
+	Sys    system      `json:"sys"`
+	Fields seed.Fields `json:"fields"`
+}
+
+func describeEntry(scope store.Scope, resource seed.Resource) entryResponse {
+	sys := scopedSystem(scope, "Entry", resource.ID, resource.Version)
+	sys.ContentType = resourceLink("ContentType", resource.ContentType)
+	sys.CreatedAt = resource.CreatedAt.Format(time.RFC3339Nano)
+	sys.UpdatedAt = resource.UpdatedAt.Format(time.RFC3339Nano)
+	if published := resource.Published; published != nil {
+		sys.PublishedVersion = published.PublishedVersion
+		sys.PublishedAt = published.PublishedAt.Format(time.RFC3339Nano)
+		sys.FirstPublishedAt = published.FirstPublishedAt.Format(time.RFC3339Nano)
+		sys.PublishedCounter = published.Revision
+	}
+	return entryResponse{Sys: sys, Fields: resource.Draft}
+}
+
+type entryCollection struct {
+	Sys   system          `json:"sys"`
+	Total int             `json:"total"`
+	Skip  int             `json:"skip"`
+	Limit int             `json:"limit"`
+	Items []entryResponse `json:"items"`
+}
+
+type errorResponse struct {
+	Sys     system `json:"sys"`
+	Message string `json:"message"`
+	Details any    `json:"details,omitempty"`
+}
