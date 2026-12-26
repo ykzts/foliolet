@@ -136,6 +136,13 @@ Foliolet uses dummy tokens, one seeded environment per process, and in-memory
 state by default. Asset URLs are fixture metadata. The example requires only local HTTP
 and does not fetch image bytes.
 
+## Measure performance
+
+The opt-in [benchmark](test/benchmark/README.md) generates seeds of up to 10,000
+entries and measures startup, reset, memory, reads, and publication with one
+and several processes. Its first baseline can help to choose a seed size and
+a worker count.
+
 ## Delivery API
 
 Read published entries and assets under `/spaces/<space>/environments/<environment>`.
