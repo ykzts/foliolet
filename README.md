@@ -49,6 +49,10 @@ docker run --rm --read-only -p 127.0.0.1:8080:8080 \
 curl -X POST -H 'X-Foliolet-Control: reset' http://127.0.0.1:8080/__foliolet/reset
 ```
 
+[Local asset files](#local-asset-files) in the `files` directory of the mounted
+seed need no further options. Their URLs use the published port because they
+follow the address that the client requested.
+
 For a Webhook receiver on the Docker host, configure a subscription to
 `http://host.docker.internal:9000`. On Linux, pass
 `--add-host=host.docker.internal:host-gateway` to Docker. Bind the receiver to
@@ -89,7 +93,8 @@ the seed files. The directory of the database must exist and be writable.
 
 Pass the same `--seed` or `--import` on every start. The file records a digest
 of the validated seed and a schema version. JSON formatting, object key order,
-and moving resources between seed files do not change the digest. Startup fails and leaves the file
+and moving resources between seed files do not change the digest. Neither do the
+contents of [local asset files](#local-asset-files). Startup fails and leaves the file
 unchanged in these cases.
 
 | File | With `--reset-database` |
@@ -139,14 +144,14 @@ environment `main`.
 
 | Area | Local support |
 | --- | --- |
-| Delivery | Published entries and asset metadata, locale fallback, includes, filters, field selection and pagination |
+| Delivery | Published entries, asset metadata and local asset files, locale fallback, includes, filters, field selection and pagination |
 | Management | Seeded catalog lookups, entry and asset metadata drafts, version checks, publish and unpublish |
 | Webhooks | Entry and asset subscriptions from a file or the Management API, optional retries and duplicates, and outcome checks |
 | Test controls | Event-specific wait and reset to the startup seed |
 
 Foliolet uses dummy tokens, one seeded environment per process, and in-memory
-state by default. Asset URLs are fixture metadata. The example requires only local HTTP
-and does not fetch image bytes.
+state by default. The asset URLs of the example are fixture metadata. The example
+requires only local HTTP and does not fetch image bytes.
 
 ## Measure performance
 
@@ -288,6 +293,55 @@ See the [empty](testdata/seeds/empty/seed.json),
 [unpublished edits](testdata/seeds/unpublished-edits/entries/intro.json)
 fixtures.
 
+### Local asset files
+
+Foliolet can serve the files of assets from the local disk. In the `file` value of
+a locale, replace `url` with `localFile`. `fileName` and `contentType` are
+required.
+
+```json
+{
+  "id": "card",
+  "status": "published",
+  "fields": {
+    "title": {"en-US": "Card"},
+    "file": {
+      "en-US": {
+        "localFile": "cards/card.png",
+        "fileName": "card.png",
+        "contentType": "image/png"
+      }
+    }
+  }
+}
+```
+
+`localFile` is a path with `/` separators inside the `files` directory of the
+seed. Pass `--asset-files <directory>` to use another directory, such as the
+public directory of an application. Startup fails if a file is missing or
+outside the directory, including through a symbolic link. The
+[local files](testdata/seeds/local-files/seed.json) fixture is a complete example.
+
+Delivery and Management return a `url` below `/files/` in place of `localFile`.
+It starts with `http://` and the `Host` of the API request, so it fits an
+ephemeral port and a published container port. If other clients need a different
+address, for example a browser that shows pages rendered in another container,
+or if a proxy adds TLS, set it with `--public-url`.
+
+```sh
+./foliolet serve --seed testdata/seeds/local-files --public-url http://localhost:8080
+```
+
+`GET` and `HEAD` return the file with its seeded `contentType` and support range
+requests. Pages of every origin can read the files, for example on a canvas.
+Query parameters are ignored, including Images API transformations such as `w`
+and `fm`, so the original file is returned. Only files that the seed refers to
+are served, and the directory cannot be listed. This includes the files of
+drafts and unpublished assets for clients that know the URL. Files are read from
+the disk on every request.
+
+Assets with a `url` keep it unchanged. Foliolet makes no requests to it.
+
 ## Import a Contentful export
 
 Pass `--import <file>` instead of `--seed` to start from a JSON file written by
@@ -421,9 +475,18 @@ An asset and an entry with the same ID have separate versions and revisions.
 and file properties return `400 BadRequest`. Publishing requires a file in the
 default locale and a `url` in every supplied file.
 
-Foliolet stores the `url` without requesting it. Binary uploads, the `upload`
+Foliolet stores the `url` without requesting it. For a
+[local asset file](#local-asset-files), reads, write responses, and Webhook
+payloads contain the served URL with the address of the Management request or
+`--public-url`. Sending this URL back keeps the reference to the local file, also
+when its scheme, host, or port differ. Any other `url` replaces the reference.
+Edits to `fileName` and `contentType` change the metadata but not the served
+file. Updating, unpublishing, or deleting the asset does not remove the file.
+Reset restores the seeded reference.
+
+Binary uploads, the `upload`
 and `uploadFrom` file properties, and asset processing return
-`400 BadRequest`. An Images API is not available.
+`400 BadRequest`. An Images API is not available. Writes also reject `localFile`.
 
 ## Webhooks
 

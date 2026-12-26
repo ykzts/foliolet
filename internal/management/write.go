@@ -47,9 +47,12 @@ func (api management) writeResource(kind store.Kind) http.HandlerFunc {
 		var contentType string
 		if kind == store.Entry {
 			contentType = r.Header.Get(contentTypeHeader)
-		} else if err := validateAssetFields(fields); err != nil {
-			writeError(w, err)
-			return
+		} else {
+			if err := validateAssetFields(fields); err != nil {
+				writeError(w, err)
+				return
+			}
+			fields = api.library.CollapseFields(fields)
 		}
 
 		api.run(w, r, func(tx *store.Tx, scope store.Scope, catalog store.Catalog) (int, any, error) {
@@ -98,7 +101,7 @@ func (api management) writeResource(kind store.Kind) http.HandlerFunc {
 			if err := tx.Save(scope, kind, resource); err != nil {
 				return 0, nil, err
 			}
-			response := describeResource(scope, kind, resource)
+			response := api.describeResource(r, scope, kind, resource)
 			event := "save"
 			if status == http.StatusCreated {
 				event = "create"
@@ -135,7 +138,7 @@ func (api management) deleteResource(kind store.Kind) http.HandlerFunc {
 			if err := tx.Delete(key); err != nil {
 				return 0, nil, err
 			}
-			deleted := describeResource(scope, kind, resource).Sys
+			deleted := api.describeResource(r, scope, kind, resource).Sys
 			deleted.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 			if err := enqueueEvent(tx, key, "delete", tombstone(deleted)); err != nil {
 				return 0, nil, err

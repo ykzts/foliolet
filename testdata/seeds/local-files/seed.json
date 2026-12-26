@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "space": "fixtures",
+  "environment": "main",
+  "locales": [
+    {"code": "en-US", "default": true},
+    {"code": "en-GB", "fallback": "en-US"}
+  ],
+  "contentTypes": [
+    {
+      "id": "article",
+      "name": "Article",
+      "displayField": "title",
+      "fields": [
+        {"id": "title", "name": "Title", "type": "Symbol", "required": true},
+        {"id": "image", "name": "Image", "type": "Link", "linkType": "Asset"}
+      ]
+    }
+  ],
+  "entries": [
+    {
+      "id": "cards",
+      "contentType": "article",
+      "status": "published",
+      "fields": {
+        "title": {"en-US": "Cards"},
+        "image": {"en-US": {"sys": {"type": "Link", "linkType": "Asset", "id": "card"}}}
+      }
+    }
+  ],
+  "assets": [
+    {
+      "id": "card",
+      "status": "published",
+      "fields": {
+        "title": {"en-US": "Card"},
+        "file": {
+          "en-US": {
+            "localFile": "cards/card.png",
+            "fileName": "card.png",
+            "contentType": "image/png",
+            "details": {"size": 70, "image": {"width": 1, "height": 1}}
+          },
+          "en-GB": {
+            "localFile": "cards/card-gb.svg",
+            "fileName": "card.svg",
+            "contentType": "image/svg+xml"
+          }
+        }
+      }
+    },
+    {
+      "id": "remote",
+      "status": "published",
+      "fields": {
+        "title": {"en-US": "Remote image"},
+        "file": {
+          "en-US": {
+            "url": "//example.invalid/remote.png",
+            "fileName": "remote.png",
+            "contentType": "image/png"
+          }
+        }
+      }
+    }
+  ]
+}

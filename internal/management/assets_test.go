@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ykzts/foliolet/internal/files"
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/store"
 )
@@ -21,7 +22,7 @@ func TestAssetWritesAcceptOnlyAvailableFileMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	handler := Handler(http.NotFoundHandler(), db, fixture.Environment, false)
+	handler := Handler(http.NotFoundHandler(), db, &files.Library{}, fixture.Environment, false)
 	file := func(properties string) string {
 		return `{"fields":{"file":{"en-US":{"url":"//example.invalid/a.png","fileName":"a.png","contentType":"image/png"` + properties + `}}}}`
 	}

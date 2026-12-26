@@ -22,15 +22,18 @@ func Load(path string) (*Seed, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", manifestPath, err)
 	}
-	entries, err := loadResources(path, "entries", input.Entries, scope)
+	entries, err := loadResources(path, "entries", input.Entries, scope, nil)
 	if err != nil {
 		return nil, err
 	}
-	assets, err := loadResources(path, "assets", input.Assets, scope)
+	files := make(localFiles)
+	assets, err := loadResources(path, "assets", input.Assets, scope, files)
 	if err != nil {
 		return nil, err
 	}
-	return input.seed(entries, assets), nil
+	fixture := input.seed(entries, assets)
+	fixture.Files = files
+	return fixture, nil
 }
 
 func (input manifest) seed(entries, assets []Resource) *Seed {
@@ -81,11 +84,13 @@ func jsonFileError(path string, err error) error {
 }
 
 // resourceSet validates the resources of one kind and rejects repeated IDs.
+// References to local files are only resolved if it has a collection for them.
 type resourceSet struct {
 	scope     validationScope
 	entries   bool
 	resources []Resource
 	sources   map[string]string
+	files     localFiles
 }
 
 func newResourceSet(scope validationScope, collection string) *resourceSet {
@@ -103,6 +108,11 @@ func (set *resourceSet) add(document resourceDocument, source string) error {
 	if original, duplicate := set.sources[resource.ID]; duplicate {
 		return fmt.Errorf("%s: id %q duplicates %s", source, resource.ID, original)
 	}
+	if set.files != nil {
+		if err := set.files.resolve(&resource, source); err != nil {
+			return err
+		}
+	}
 	set.sources[resource.ID] = source
 	set.resources = append(set.resources, resource)
 	return nil
@@ -115,8 +125,9 @@ func (set *resourceSet) sorted() []Resource {
 	return set.resources
 }
 
-func loadResources(root, collection string, inline []resourceDocument, scope validationScope) ([]Resource, error) {
+func loadResources(root, collection string, inline []resourceDocument, scope validationScope, references localFiles) ([]Resource, error) {
 	set := newResourceSet(scope, collection)
+	set.files = references
 	for i, document := range inline {
 		source := fmt.Sprintf("%s: %s[%d]", filepath.Join(root, "seed.json"), collection, i)
 		if err := set.add(document, source); err != nil {

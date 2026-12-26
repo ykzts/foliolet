@@ -1,0 +1,203 @@
+// Package files serves the local asset files that a seed refers to.
+package files
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+
+	"github.com/ykzts/foliolet/internal/seed"
+)
+
+// Library holds the local files of one seed. The zero value has no files.
+type Library struct {
+	root      *os.Root
+	files     map[string]seed.LocalFile
+	publicURL string
+}
+
+// Open checks that every file can be read from the directory. Paths and
+// symbolic links that lead out of it are rejected, also when files change
+// later. The directory does not have to exist if the seed has no local files.
+func Open(directory string, files map[string]seed.LocalFile, publicURL string) (*Library, error) {
+	library := &Library{files: files, publicURL: publicURL}
+	if len(files) == 0 {
+		return library, nil
+	}
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return nil, fmt.Errorf("open the directory of asset files: %w", err)
+	}
+	library.root = root
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		file, _, err := library.open(files[path].Name)
+		if err != nil {
+			return nil, errors.Join(fmt.Errorf("%s: read from the directory of asset files %q: %w", files[path].Source, directory, err), library.Close())
+		}
+		file.Close()
+	}
+	return library, nil
+}
+
+func (library *Library) Close() error {
+	if library.root == nil {
+		return nil
+	}
+	return library.root.Close()
+}
+
+func (library *Library) open(name string) (io.ReadSeekCloser, fs.FileInfo, error) {
+	// Check the type first because opening a named pipe waits for a writer.
+	info, err := fs.Stat(library.root.FS(), name)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil, fmt.Errorf("%s: expected a regular file", name)
+	}
+	file, err := library.root.FS().Open(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	content, ok := file.(io.ReadSeekCloser)
+	if !ok {
+		file.Close()
+		return nil, nil, fmt.Errorf("%s: expected a seekable file", name)
+	}
+	return content, info, nil
+}
+
+// Register adds the route of the local files. It only serves files that the
+// seed refers to and ignores query parameters, including transformations.
+func (library *Library) Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET "+seed.FilePrefix, func(w http.ResponseWriter, r *http.Request) {
+		allowOrigins(w.Header())
+		file, found := library.files[r.URL.Path]
+		if !found {
+			http.NotFound(w, r)
+			return
+		}
+		content, info, err := library.open(file.Name)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer content.Close()
+		w.Header().Set("Content-Type", file.ContentType)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		// Files can change between runs that use the same address.
+		w.Header().Set("Cache-Control", "no-cache")
+		http.ServeContent(w, r, "", info.ModTime(), content)
+	})
+	mux.HandleFunc("OPTIONS "+seed.FilePrefix, func(w http.ResponseWriter, r *http.Request) {
+		allowOrigins(w.Header())
+		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD")
+		w.Header().Set("Access-Control-Allow-Headers", "*")
+		w.WriteHeader(http.StatusNoContent)
+	})
+}
+
+func allowOrigins(header http.Header) {
+	header.Set("Access-Control-Allow-Origin", "*")
+	header.Set("Access-Control-Expose-Headers", "Accept-Ranges, Content-Length, Content-Range")
+	header.Set("Cross-Origin-Resource-Policy", "cross-origin")
+}
+
+// Base returns the address that a client can use for local files. Without a
+// configured address, it is the one that the client used for this request.
+func (library *Library) Base(r *http.Request) string {
+	if library.publicURL != "" {
+		return library.publicURL
+	}
+	host := r.Host
+	if host == "" {
+		// HTTP/1.0 clients can omit the Host header.
+		if address, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+			host = address.String()
+		}
+	}
+	return "http://" + host
+}
+
+// Expand returns a file value whose url starts with base if it refers to a
+// local file. Other values are returned as they are.
+func (library *Library) Expand(base string, value json.RawMessage) json.RawMessage {
+	return library.replaceURL(value, func(location *url.URL) string {
+		if location.Host != "" {
+			return ""
+		}
+		return base + location.EscapedPath()
+	})
+}
+
+// Collapse reverses Expand for any address, because clients can read and write
+// an asset through different ones.
+func (library *Library) Collapse(value json.RawMessage) json.RawMessage {
+	return library.replaceURL(value, (*url.URL).EscapedPath)
+}
+
+// ExpandFields applies Expand to every translation without changing fields.
+func (library *Library) ExpandFields(base string, fields seed.Fields) seed.Fields {
+	return library.mapFiles(fields, func(value json.RawMessage) json.RawMessage {
+		return library.Expand(base, value)
+	})
+}
+
+// CollapseFields applies Collapse to every translation without changing fields.
+func (library *Library) CollapseFields(fields seed.Fields) seed.Fields {
+	return library.mapFiles(fields, library.Collapse)
+}
+
+func (library *Library) mapFiles(fields seed.Fields, convert func(json.RawMessage) json.RawMessage) seed.Fields {
+	translations, found := fields["file"]
+	if len(library.files) == 0 || !found {
+		return fields
+	}
+	converted := make(map[string]json.RawMessage, len(translations))
+	for code, value := range translations {
+		converted[code] = convert(value)
+	}
+	result := maps.Clone(fields)
+	result["file"] = converted
+	return result
+}
+
+// replaceURL changes the url of a value that refers to a local file. An empty
+// replacement keeps the value.
+func (library *Library) replaceURL(value json.RawMessage, replace func(*url.URL) string) json.RawMessage {
+	if len(library.files) == 0 {
+		return value
+	}
+	var file map[string]json.RawMessage
+	var current string
+	if json.Unmarshal(value, &file) != nil || json.Unmarshal(file["url"], &current) != nil {
+		return value
+	}
+	location, err := url.Parse(current)
+	if err != nil || location.RawQuery != "" || location.Fragment != "" {
+		return value
+	}
+	if _, found := library.files[location.Path]; !found {
+		return value
+	}
+	replacement := replace(location)
+	if replacement == "" {
+		return value
+	}
+	if file["url"], err = json.Marshal(replacement); err != nil {
+		return value
+	}
+	result, err := json.Marshal(file)
+	if err != nil {
+		return value
+	}
+	return result
+}

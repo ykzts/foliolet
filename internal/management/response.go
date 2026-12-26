@@ -1,6 +1,7 @@
 package management
 
 import (
+	"net/http"
 	"time"
 
 	"github.com/ykzts/foliolet/internal/seed"
@@ -63,7 +64,9 @@ type resourceResponse struct {
 	Fields seed.Fields `json:"fields"`
 }
 
-func describeResource(scope store.Scope, kind store.Kind, resource seed.Resource) resourceResponse {
+// describeResource gives local asset files a URL that this client can fetch.
+// Webhook payloads contain the same response.
+func (api management) describeResource(r *http.Request, scope store.Scope, kind store.Kind, resource seed.Resource) resourceResponse {
 	sys := scopedSystem(scope, string(kind), resource.ID, resource.Version)
 	if kind == store.Entry {
 		sys.ContentType = resourceLink("ContentType", resource.ContentType)
@@ -78,7 +81,11 @@ func describeResource(scope store.Scope, kind store.Kind, resource seed.Resource
 		sys.PublishedVersion = published.PublishedVersion
 		sys.PublishedAt = published.PublishedAt.Format(time.RFC3339Nano)
 	}
-	return resourceResponse{Sys: sys, Fields: resource.Draft}
+	fields := resource.Draft
+	if kind == store.Asset {
+		fields = api.library.ExpandFields(api.library.Base(r), fields)
+	}
+	return resourceResponse{Sys: sys, Fields: fields}
 }
 
 type collection[T any] struct {

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 image=${1:?Usage: scripts/smoke-image.sh <image>}
-fixture=$(cd "$(dirname "${BASH_SOURCE[0]}")/../testdata/seeds/populated" && pwd)
+fixtures=$(cd "$(dirname "${BASH_SOURCE[0]}")/../testdata/seeds" && pwd)
 seed=$(mktemp -d)
 container=
 cleanup() {
@@ -12,7 +12,9 @@ cleanup() {
   rm -rf "$seed"
 }
 trap cleanup EXIT
-cp -R "$fixture/." "$seed/"
+mkdir "$seed/local-files"
+cp -R "$fixtures/populated/." "$seed/"
+cp -R "$fixtures/local-files/." "$seed/local-files/"
 chmod -R a+rX "$seed"
 
 # Replaces the running container and sets addr to its published address.
@@ -77,3 +79,10 @@ expect_status 200 "http://$addr$event"
 expect_status 404 --header 'Host: attacker.example' "http://$addr$event"
 expect_status 204 "${reset[@]}" "http://$addr/__foliolet/reset"
 expect_status 404 "http://$addr$event"
+
+# The URLs of local asset files use the published port.
+start serve --seed /seed/local-files --addr 0.0.0.0:8080
+url=$(curl --fail --silent --show-error --max-time 5 \
+  "http://$addr/spaces/fixtures/environments/main/assets/card" | jq -r '.fields.file.url')
+[[ "$url" == "http://$addr/files/"* ]]
+curl --fail --silent --show-error --max-time 5 "$url" | cmp "$fixtures/local-files/files/cards/card.png" -

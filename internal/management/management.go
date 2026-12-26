@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ykzts/foliolet/internal/files"
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/store"
 )
@@ -20,9 +21,9 @@ const mediaType = "application/vnd.contentful.management.v1+json"
 // Handler selects CMA for Management SDK requests or an explicit CMA media
 // type. Delivery shares the entry and asset GET paths and handles other requests.
 // Hosts that could be public domains must be listed in allowedHosts.
-func Handler(next http.Handler, database *store.Store, defaultEnvironment string, allowExternalWebhooks bool, allowedHosts ...string) http.Handler {
+func Handler(next http.Handler, database *store.Store, library *files.Library, defaultEnvironment string, allowExternalWebhooks bool, allowedHosts ...string) http.Handler {
 	api := management{
-		database: database, defaultEnvironment: defaultEnvironment,
+		database: database, library: library, defaultEnvironment: defaultEnvironment,
 		allowExternalWebhooks: allowExternalWebhooks, allowedHosts: allowedHosts,
 	}
 	mux := http.NewServeMux()
@@ -77,6 +78,7 @@ func Handler(next http.Handler, database *store.Store, defaultEnvironment string
 
 type management struct {
 	database              *store.Store
+	library               *files.Library
 	defaultEnvironment    string
 	allowExternalWebhooks bool
 	allowedHosts          []string
@@ -161,7 +163,7 @@ func (api management) getResource(kind store.Kind) http.HandlerFunc {
 			if err != nil {
 				return 0, nil, err
 			}
-			return http.StatusOK, describeResource(scope, kind, resource), nil
+			return http.StatusOK, api.describeResource(r, scope, kind, resource), nil
 		})
 	}
 }
@@ -193,7 +195,7 @@ func (api management) listResources(kind store.Kind) http.HandlerFunc {
 				})
 			}
 			return http.StatusOK, paginate(query, resources, func(resource seed.Resource) resourceResponse {
-				return describeResource(scope, kind, resource)
+				return api.describeResource(r, scope, kind, resource)
 			}), nil
 		})
 	}

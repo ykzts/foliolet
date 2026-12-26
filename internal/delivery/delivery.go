@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/ykzts/foliolet/internal/files"
+	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/store"
 )
 
@@ -19,8 +21,8 @@ const (
 
 // Register adds entry and asset routes with the startup environment as the
 // shorthand for paths that omit an environment.
-func Register(mux *http.ServeMux, database *store.Store, defaultEnvironment string) {
-	api := delivery{database: database, defaultEnvironment: defaultEnvironment}
+func Register(mux *http.ServeMux, database *store.Store, library *files.Library, defaultEnvironment string) {
+	api := delivery{database: database, library: library, defaultEnvironment: defaultEnvironment}
 	for _, route := range []struct {
 		path string
 		kind store.Kind
@@ -40,6 +42,7 @@ func Register(mux *http.ServeMux, database *store.Store, defaultEnvironment stri
 
 type delivery struct {
 	database           *store.Store
+	library            *files.Library
 	defaultEnvironment string
 }
 
@@ -71,7 +74,9 @@ func (api delivery) handler(kind store.Kind) http.HandlerFunc {
 				if err != nil {
 					return err
 				}
-				result = item
+				items := []resource{item}
+				api.expandFiles(r, items)
+				result = items[0]
 				return nil
 			}
 			page, err := selectPage(tx, scope, kind, query, catalog, locale)
@@ -86,6 +91,10 @@ func (api delivery) handler(kind store.Kind) http.HandlerFunc {
 			page.Includes, page.Errors, err = collectIncludes(tx, scope, page.Items, query.include, locale)
 			if err != nil {
 				return err
+			}
+			api.expandFiles(r, page.Items)
+			if page.Includes != nil {
+				api.expandFiles(r, page.Includes.Assets)
 			}
 			result, err = selected.apply(page)
 			return err
@@ -116,6 +125,25 @@ func readPublished(tx *store.Tx, scope store.Scope, kind store.Kind, id string, 
 		return resource{}, sql.ErrNoRows
 	}
 	return publishedResource(scope, kind, data, locale), nil
+}
+
+// expandFiles gives local asset files a URL that the client can fetch.
+func (api delivery) expandFiles(r *http.Request, items []resource) {
+	base := api.library.Base(r)
+	for i := range items {
+		if items[i].Sys.Type != store.Asset {
+			continue
+		}
+		switch fields := items[i].Fields.(type) {
+		case seed.Fields:
+			items[i].Fields = api.library.ExpandFields(base, fields)
+		case map[string]json.RawMessage:
+			// The locale is resolved, so this map belongs to the response.
+			if file, found := fields["file"]; found {
+				fields["file"] = api.library.Expand(base, file)
+			}
+		}
+	}
 }
 
 func writeError(w http.ResponseWriter, status int, id, message string, details errorDetails) {

@@ -8,8 +8,10 @@ import (
 )
 
 // Seed is a validated startup fixture for one environment. Webhooks come from
-// the --webhooks file and are not part of the native fixture format or of its
-// JSON encoding, which identifies the fixture.
+// the --webhooks file and are not part of the native fixture format. Files maps
+// the unescaped URL paths of local asset files, which also appear in the url
+// properties of the assets. Neither is part of the JSON encoding, which
+// identifies the fixture.
 type Seed struct {
 	Space        string
 	Environment  string
@@ -17,7 +19,8 @@ type Seed struct {
 	ContentTypes []ContentType
 	Entries      []Resource
 	Assets       []Resource
-	Webhooks     []Webhook `json:"-"`
+	Webhooks     []Webhook            `json:"-"`
+	Files        map[string]LocalFile `json:"-"`
 }
 
 type Locale struct {
