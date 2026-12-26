@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/ykzts/foliolet/internal/delivery"
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/server"
 	"github.com/ykzts/foliolet/internal/store"
@@ -75,6 +76,7 @@ func initialize(ctx context.Context, seedPath string) (server.Application, error
 	}
 
 	mux := http.NewServeMux()
+	delivery.Register(mux, database, fixture.Environment)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
