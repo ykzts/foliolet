@@ -30,6 +30,7 @@ with an explicit projection when the raw and SDK representations differ.
 | Filtering and pagination | Localized field filters, exclusions, array fields, combined queries, ordering, totals, page boundaries, and invalid options | Implemented |
 | Locales | Explicit and default locales, per-field fallback, fields that are not localized, all locales, and unpublished translations | Implemented |
 | Links | Shared and cyclic links, resolution depth, locale selection, and SDK modifiers for unresolved links | Implemented |
+| Synchronization | Cache rebuilt over several pages, empty and paged deltas, deletions, type filters, changes between pages, and recovery from tokens that are invalid after a reset or restart | Implemented |
 | Browser access | Cross-origin reads, errors, preflights for the headers that the Delivery SDK sends, and no access to other APIs | Implemented |
 | Management entries | Space, environment, and content type lookups; create, read, update, and delete drafts; reject stale writes | Implemented |
 | Management assets | Metadata edits, stale writes, publication through a linked entry, tombstones, reset, separate ID namespaces, rejected uploads, and no image requests | Implemented |

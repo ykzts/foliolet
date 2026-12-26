@@ -25,7 +25,7 @@ const (
 	// the encoding of stored values, or the JSON encoding of seed.Seed changes.
 	// A new seed property that is omitted when empty does not require this. The
 	// seed digest rejects files whose seed has the property.
-	schemaVersion = 2
+	schemaVersion = 3
 )
 
 // OpenFile opens the database at path and holds it exclusively until Close.

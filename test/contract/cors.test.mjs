@@ -8,7 +8,7 @@ const scope = "/spaces/fixtures/environments/main";
 const seedDirectory = fileURLToPath(new URL("../../testdata/seeds/populated/", import.meta.url));
 const origin = "http://localhost:3000";
 const routes = ["/spaces/fixtures", scope].flatMap((prefix) => (
-  ["entries", "entries/intro", "assets", "assets/intro"].map((path) => `${prefix}/${path}`)
+  ["entries", "entries/intro", "assets", "assets/intro", "sync?initial=true"].map((path) => `${prefix}/${path}`)
 ));
 
 const preflight = (baseURL, path, method, headers) => request(baseURL, path, {
@@ -53,6 +53,7 @@ test("web pages on any origin can read delivery responses", async (t) => {
     ["/spaces/unknown/entries", 404],
     [`${scope}/assets?unsupported=1`, 400],
     [`${scope}/entries?locale=xx`, 400],
+    [`${scope}/sync?sync_token=invalid`, 400],
   ]) {
     const response = await request(baseURL, path, { headers: { origin } });
     assert.equal(response.status, status, path);

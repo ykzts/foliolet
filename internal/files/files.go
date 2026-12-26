@@ -141,6 +141,11 @@ func (library *Library) Base(r *http.Request) string {
 	if library.publicURL != "" {
 		return library.publicURL
 	}
+	return RequestBase(r)
+}
+
+// RequestBase returns the address that the client used for this request.
+func RequestBase(r *http.Request) string {
 	host := r.Host
 	if host == "" {
 		// HTTP/1.0 clients can omit the Host header.
