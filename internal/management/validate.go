@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/ykzts/foliolet/internal/seed"
@@ -195,18 +196,46 @@ func checkNumber(path []any, value json.RawMessage, fieldType string) []validati
 	if !isNumber(value) {
 		return []validationError{typeMismatch(path, "value", fieldType, value)}
 	}
-	// Parsing a JSON number fails only if it exceeds the range of the type.
-	number, err := strconv.ParseFloat(string(value), 64)
-	if fieldType == "Integer" && err == nil && number != math.Trunc(number) {
+	number := parseDecimal(string(value))
+	if fieldType == "Integer" && len(number.digits) > number.point {
 		return []validationError{typeMismatch(path, "value", fieldType, value)}
 	}
-	// Integer literals just above the limit round to it as a float64.
-	integer, inexact := strconv.ParseInt(string(value), 10, 64)
-	if err != nil || math.Abs(number) > maxNumber ||
-		(inexact == nil && (integer > maxNumber || integer < -maxNumber)) {
+	if number.exceeds(maxNumber) {
 		return []validationError{outOfRange(path, value, maxNumber)}
 	}
 	return nil
+}
+
+// decimal is the magnitude 0.<digits> * 10^point without leading or trailing
+// zeros in digits. Converting to a float64 would round values near a limit.
+type decimal struct {
+	digits string
+	point  int
+}
+
+// parseDecimal expects the literal of a JSON number and ignores its sign.
+func parseDecimal(literal string) decimal {
+	mantissa, exponent, _ := strings.Cut(strings.ToLower(strings.TrimPrefix(literal, "-")), "e")
+	whole, fraction, _ := strings.Cut(mantissa, ".")
+	// Atoi returns 0 without an exponent and the nearest int for a huge one.
+	// The clamp prevents an overflow below.
+	point, _ := strconv.Atoi(exponent)
+	point = min(max(point, math.MinInt32/2), math.MaxInt32/2) + len(whole)
+
+	digits := strings.TrimLeft(whole+fraction, "0")
+	if digits == "" {
+		return decimal{}
+	}
+	point -= len(whole+fraction) - len(digits)
+	return decimal{digits: strings.TrimRight(digits, "0"), point: point}
+}
+
+func (number decimal) exceeds(limit int) bool {
+	other := parseDecimal(strconv.Itoa(limit))
+	if number.point != other.point {
+		return number.point > other.point
+	}
+	return number.digits > other.digits
 }
 
 func checkLocation(path []any, value json.RawMessage) []validationError {
@@ -224,7 +253,7 @@ func checkLocation(path []any, value json.RawMessage) []validationError {
 			problems = append(problems, missingProperty(path, axis.name))
 		} else if !isNumber(coordinate) {
 			problems = append(problems, typeMismatch(within(path, axis.name), axis.name, "Number", coordinate))
-		} else if number, err := strconv.ParseFloat(string(coordinate), 64); err != nil || math.Abs(number) > float64(axis.limit) {
+		} else if parseDecimal(string(coordinate)).exceeds(axis.limit) {
 			problems = append(problems, outOfRange(within(path, axis.name), coordinate, axis.limit))
 		}
 	}
