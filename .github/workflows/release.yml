@@ -2,15 +2,23 @@ name: Packaging
 
 on:
   pull_request:
-  push:
-    tags:
-      - 'v*'
+  workflow_call:
+    inputs:
+      tag:
+        description: Tag of the draft release to publish
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the draft release to publish. Leave empty to only check packaging.
+        type: string
 
 permissions:
   contents: read
 
 env:
-  PACKAGE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0' }}
+  PACKAGE_VERSION: ${{ inputs.tag || 'v0.0.0' }}
 
 jobs:
   package:
@@ -30,6 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -60,7 +69,7 @@ jobs:
           docker buildx build --platform "linux/$TARGET_ARCH" --load --tag foliolet:packaging image-context
           bash scripts/smoke-image.sh foliolet:packaging
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.ref_type == 'tag'
+        if: inputs.tag
         with:
           name: release-archives-${{ matrix.arch }}
           path: dist/
@@ -68,7 +77,7 @@ jobs:
           compression-level: 0
 
   publish:
-    if: github.ref_type == 'tag'
+    if: inputs.tag
     needs: package
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -78,7 +87,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ inputs.tag }}
           persist-credentials: false
+      - name: Require a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$(gh release view "$PACKAGE_VERSION" --json isDraft --jq .isDraft)" != "true" ]]; then
+            echo "::error::$PACKAGE_VERSION has no draft release to publish"
+            exit 1
+          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-archives-*
@@ -100,4 +118,5 @@ jobs:
           printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker buildx build --platform linux/amd64,linux/arm64 \
             --tag "ghcr.io/${GITHUB_REPOSITORY,,}:$PACKAGE_VERSION" --push image-context
-          gh release create "$PACKAGE_VERSION" --verify-tag --generate-notes dist/*.tar.gz dist/*.zip dist/SHA256SUMS
+          gh release upload "$PACKAGE_VERSION" --clobber dist/*.tar.gz dist/*.zip dist/SHA256SUMS
+          gh release edit "$PACKAGE_VERSION" --draft=false
