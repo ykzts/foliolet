@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "space": "fixtures",
+  "environment": "main",
+  "locales": [{"code": "en-US", "default": true}],
+  "contentTypes": [{"id": "event", "fields": [{"id": "when", "type": "Date"}]}],
+  "entries": [
+    {"id": "zoneless", "contentType": "event", "status": "published", "fields": {"when": {"en-US": "2024-01-03T10:00"}}},
+    {"id": "full", "contentType": "event", "status": "published", "fields": {"when": {"en-US": "2024-01-04T10:00:00Z"}}},
+    {"id": "day", "contentType": "event", "status": "published", "fields": {"when": {"en-US": "2024-01-01"}}},
+    {"id": "offset", "contentType": "event", "status": "published", "fields": {"when": {"en-US": "2024-01-02T10:00+09:00"}}},
+    {"id": "midnight", "contentType": "event", "status": "published", "fields": {"when": {"en-US": "2024-01-01T09:00:00.000+09:00"}}},
+    {"id": "seconds", "contentType": "event", "status": "published", "fields": {"when": {"en-US": "2024-01-03T10:00:00.5"}}},
+    {"id": "invalid", "contentType": "event", "status": "published", "fields": {"when": {"en-US": "2024-02-30"}}}
+  ]
+}

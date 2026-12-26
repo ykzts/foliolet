@@ -341,6 +341,45 @@ test("invalid filters, orders, and pagination fail explicitly", async (t) => {
     (error) => error.name === "InvalidQuery" && JSON.parse(error.message).status === 400);
 });
 
+test("dates without a full timestamp are compared as instants", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("dates") });
+  const { delivery } = createClients(baseURL);
+  const find = async (query) => (await delivery.getEntries({
+    content_type: "event", order: ["fields.when"], ...query,
+  })).items.map((item) => item.sys.id);
+
+  const ordered = await delivery.getEntries({ content_type: "event", order: ["fields.when"] });
+  assert.deepEqual(ordered.items.map((item) => [item.sys.id, item.fields.when]), [
+    ["day", "2024-01-01"],
+    ["midnight", "2024-01-01T09:00:00.000+09:00"],
+    ["offset", "2024-01-02T10:00+09:00"],
+    ["zoneless", "2024-01-03T10:00"],
+    ["seconds", "2024-01-03T10:00:00.5"],
+    ["full", "2024-01-04T10:00:00Z"],
+    ["invalid", "2024-02-30"],
+  ]);
+  assert.deepEqual(await find({ order: ["-fields.when"] }),
+    ["full", "seconds", "zoneless", "offset", "day", "midnight", "invalid"]);
+
+  for (const value of ["2024-01-01", "2024-01-01T00:00", "2024-01-01T00:00:00", "2023-12-31T19:00-05:00"]) {
+    assert.deepEqual(await find({ "fields.when": value }), ["day", "midnight"], value);
+  }
+  assert.deepEqual(await find({ "fields.when[in]": ["2024-01-02T01:00", "2024-01-03T10:00Z", "2024-01-04"] }),
+    ["offset", "zoneless"]);
+  assert.deepEqual(await find({ "fields.when[gte]": "2000-01-01T00:00:00Z" }),
+    ["day", "midnight", "offset", "zoneless", "seconds", "full"]);
+  assert.deepEqual(await find({ "fields.when[gt]": "2024-01-01", "fields.when[lte]": "2024-01-03T19:00+09:00" }),
+    ["offset", "zoneless"]);
+  assert.deepEqual(await find({ "fields.when[lt]": "2024-01-02" }), ["day", "midnight"]);
+  assert.equal((await find({ "sys.updatedAt[gte]": "1970-01-01", "sys.createdAt[lt]": "1970-01-02" })).length, 7);
+
+  for (const value of ["", "2024", "2024-13-01", "2024-02-30", "2024-01-01T", "2024-01-01Z", "10:00"]) {
+    const response = await getJSON(baseURL,
+      `${scope}/entries?${new URLSearchParams({ content_type: "event", "fields.when": value })}`, 400);
+    assert.equal(response.sys.id, "InvalidQuery", value);
+  }
+});
+
 test("select returns only the chosen properties", async (t) => {
   const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("search") });
   const { delivery } = createClients(baseURL);

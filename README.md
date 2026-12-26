@@ -178,11 +178,18 @@ Entry collections can be narrowed with `content_type`. To filter or order by
 a declared entry field, specify its content type and use `fields.<id>`.
 Symbol, Text, Integer, Number, Date, and Boolean fields support equality and
 `[in]`. Use `[exists]` with `true` or `false` for field presence. Numeric and
-RFC 3339 date fields also support `[lt]`, `[lte]`, `[gt]`, and `[gte]`.
+Date fields also support `[lt]`, `[lte]`, `[gt]`, and `[gte]`.
 Entry and asset collections support the same operators for applicable system
 fields `sys.id`, `sys.createdAt`, `sys.updatedAt`, and `sys.revision`.
 Field comparisons use the values that the selected locale returns. When
 requesting `locale=*`, comparisons use the default locale.
+
+Dates in fields and queries are ISO 8601 and can omit the time, the seconds, or
+the zone, as in `2024-01-01`, `2024-01-01T10:00`, and `2024-01-01T10:00+09:00`.
+As in [Contentful](https://www.contentful.com/developers/docs/references/content-management-api/overview/),
+a missing zone means UTC. A missing time means midnight, so `2024-01-01` equals
+`2024-01-01T00:00:00Z` and does not match the rest of that day. Responses return
+the stored string unchanged. Encode `+` as `%2B` in query strings.
 
 Set `order` to a comma-separated list of supported fields and prefix a key
 with `-` for descending order. Missing sort values come last, and ID breaks
