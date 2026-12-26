@@ -38,19 +38,19 @@ func describeWebhook(space string, definition seed.Webhook) webhookResponse {
 }
 
 func (api management) listWebhooks(w http.ResponseWriter, r *http.Request) {
-	api.run(w, r, func(tx *store.Tx, scope store.Scope, _ store.Catalog) (int, any, error) {
+	query, err := parseQuery(r.URL.RawQuery, "skip", "limit")
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	api.transact(w, r, func(tx *store.Tx, scope store.Scope, _ store.Catalog) (int, any, error) {
 		definitions, err := tx.Webhooks(scope.Space)
 		if err != nil {
 			return 0, nil, err
 		}
-		const limit = 100
-		items := make([]webhookResponse, 0, min(limit, len(definitions)))
-		for _, definition := range definitions[:min(limit, len(definitions))] {
-			items = append(items, describeWebhook(scope.Space, definition))
-		}
-		return http.StatusOK, collection[webhookResponse]{
-			Sys: system{Type: "Array"}, Total: len(definitions), Limit: limit, Items: items,
-		}, nil
+		return http.StatusOK, paginate(query, definitions, func(definition seed.Webhook) webhookResponse {
+			return describeWebhook(scope.Space, definition)
+		}), nil
 	})
 }
 
