@@ -43,18 +43,68 @@ with an explicit projection when the raw and SDK representations differ.
 | Database file | First start, restart after edits, different seed, startup and runtime reset, concurrent use, discarded webhook jobs and definitions, and default in-memory state | Implemented |
 | Local controls | Event-specific wait, timeout, reset during delivery with failing readiness, and independent processes | Implemented |
 | Contentful export import | Native and imported Delivery and Management reads, reset, inactive exported webhooks, and downloaded asset files with their locales, escaped names, database restart, and warnings for unusable files | Implemented |
+| Contentful comparison | The comparator, permissions, cleanup, and full runs against a local stand-in for Contentful | Implemented |
 | Editorial workflow | Two edit, publish, Webhook, unpublish, and reset cycles using both SDKs | Implemented |
 
 ## Opt-in comparison with Contentful
 
-Use a disposable Contentful space and environment with the same synthetic
-content model, IDs, locales, and publication states as the local fixture.
-Run the comparison separately from this offline suite, using the same pinned
-SDKs from this directory and credentials supplied through environment variables
-to the local comparison script. Run the same operations against the disposable
-environment and Foliolet and compare raw responses and SDK objects separately.
+The offline tests confirm that Foliolet meets its own expectations. This command
+runs the same scenarios against a local Foliolet process and a real Contentful
+environment, and reports where they differ. It uses the pinned SDKs. CI and
+`npm test` never contact Contentful.
 
-Normalize only fields known to vary, such as timestamps generated during a
-publish operation. Preserve IDs, locale values, ordering, status codes, and
-version transitions when those are part of the scenario. Keep credentials and
-raw captures out of Git, and retain only sanitized synthetic examples.
+Create an environment that you can delete afterwards, a Management API token
+that can edit its content model and locales, and a Delivery API key that can
+read it. Provide both tokens as environment variables, for example from a
+password manager, and run this from the repository root after building Foliolet.
+
+```sh
+export FOLIOLET_COMPARE_MANAGEMENT_TOKEN FOLIOLET_COMPARE_DELIVERY_TOKEN
+FOLIOLET_BIN="$PWD/foliolet" npm --prefix test/contract run compare -- \
+  --allow-remote-writes=<space ID>/<environment ID>
+```
+
+The option selects the environment and permits writes to it. The command refuses
+`master` and environments with an alias, and checks both tokens before the
+first write.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Every outcome matched |
+| 1 | At least one mismatch, which the output describes |
+| 2 | The comparison or its cleanup could not be completed |
+
+### Remote resources
+
+Each run creates two content types and ten entries whose IDs start with
+`foliolet-compare-` and a random run ID. If no locale falls back directly to the
+default locale, it also creates one, and the space must allow another locale. The
+local process uses the same locales, content types, and IDs.
+
+All queries that return entries are limited to these content types, so other
+content does not affect the result. The command deletes only its own resources,
+also after an error, Ctrl+C, or SIGTERM. If it cannot delete one, it prints the
+name and exits with 2. A killed process leaves its resources behind.
+
+### Scenarios and normalization
+
+[scenarios.mjs](comparison/scenarios.mjs) covers default ordering and
+pagination, locale fallback, invalid queries, and an edit, publish, and
+unpublish cycle. It runs once with raw HTTP requests and once with the SDKs, and
+the results are compared separately. Contentful can take a moment to deliver a
+publication, so a Delivery read is repeated and only a lasting difference counts.
+
+The [comparator](comparison/comparator.mjs) changes nothing except the following.
+Order, status codes, error IDs, field values, and versions always count.
+
+| Value | Handling |
+| --- | --- |
+| `createdAt`, `updatedAt`, `publishedAt`, and `firstPublishedAt` in `sys` | Must be present and valid, but can differ |
+| `createdBy`, `updatedBy`, `publishedBy`, `fieldStatus`, `automationTags`, and `urn` in `sys` | Ignored, because Foliolet does not serve them |
+| `metadata` with only empty lists | Ignored for the same reason |
+| Error bodies | Only the error ID counts, not the message, details, or request ID |
+
+A report names the path and both values. Remote strings that are not part of the
+synthetic data appear as `<other string>`. The command never prints tokens,
+headers, or whole responses, and stores no captures. Keep it that way when you
+extend it, and add only sanitized synthetic examples to Git.
