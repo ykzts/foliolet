@@ -206,7 +206,7 @@ func parseScalar(kind valueKind, value string) (scalar, error) {
 		}
 		return scalar{number: number}, nil
 	case dateValue:
-		date, err := parseDate(value)
+		date, err := seed.ParseDate(value)
 		return scalar{date: date}, err
 	case booleanValue:
 		if value != "true" && value != "false" {
@@ -216,26 +216,6 @@ func parseScalar(kind valueKind, value string) (scalar, error) {
 	default:
 		return scalar{}, errors.New("unsupported field type")
 	}
-}
-
-// dateLayouts are the ISO 8601 forms that Contentful accepts in Date fields.
-// time.Parse also accepts fractional seconds wherever a layout has seconds.
-var dateLayouts = []string{
-	time.RFC3339,
-	"2006-01-02T15:04:05",
-	"2006-01-02T15:04Z07:00",
-	"2006-01-02T15:04",
-	time.DateOnly,
-}
-
-// parseDate reads a missing time as midnight and a missing zone as UTC.
-func parseDate(value string) (time.Time, error) {
-	for _, layout := range dateLayouts {
-		if date, err := time.Parse(layout, value); err == nil {
-			return date, nil
-		}
-	}
-	return time.Time{}, errors.New("expected an ISO 8601 date")
 }
 
 func (field typedField) read(data seed.Resource, locale localeSelection) (scalar, bool) {
