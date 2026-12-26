@@ -92,20 +92,19 @@ func (api *controls) deliveries(w http.ResponseWriter, r *http.Request) {
 }
 
 func (api *controls) report(ctx context.Context, id string, sequence int64) (deliveryReport, error) {
-	topic, attempts, err := api.db.Deliveries(ctx, sequence)
+	event, attempts, err := api.db.Deliveries(ctx, sequence)
 	if err != nil {
 		return deliveryReport{}, err
 	}
-	subscriptions := api.webhooks.Subscribers(topic)
 	report := deliveryReport{
-		EventID: id, Topic: topic, Outcome: "success", Targets: make([]targetReport, 0, len(subscriptions)),
+		EventID: id, Topic: event.Topic, Outcome: "success", Targets: make([]targetReport, 0, len(event.Targets)),
 	}
-	recorded := make(map[string][]store.Delivery, len(subscriptions))
+	recorded := make(map[string][]store.Delivery, len(event.Targets))
 	for _, attempt := range attempts {
-		recorded[attempt.Subscription] = append(recorded[attempt.Subscription], attempt)
+		recorded[attempt.WebhookID] = append(recorded[attempt.WebhookID], attempt)
 	}
-	for _, name := range subscriptions {
-		target := reportTarget(name, recorded[name])
+	for _, webhook := range event.Targets {
+		target := reportTarget(webhook.Name, recorded[webhook.ID])
 		if target.Outcome == "pending" || (target.Outcome == "failed" && report.Outcome != "pending") {
 			report.Outcome = target.Outcome
 		}

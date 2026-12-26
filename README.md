@@ -97,6 +97,11 @@ and are never sent after a restart. Reopening the file clears the event and
 delivery history, and earlier event IDs return HTTP 404. Publish again to send
 a new event for content that is already stored.
 
+Webhook definitions also last for one process. Every start uses the current
+`--webhooks` file, which can differ from the previous one, and discards the
+definitions and changes made through the Management API. Run setup scripts
+again after a restart.
+
 ## Run the editorial example
 
 Run these commands from the repository root with Go 1.25 or later and the Node.js
@@ -124,7 +129,7 @@ environment `main`.
 | --- | --- |
 | Delivery | Published entries and asset metadata, locale fallback, includes, filters and pagination |
 | Management | Seeded catalog lookups, entry and asset metadata drafts, version checks, publish and unpublish |
-| Webhooks | Static entry and asset subscriptions, optional retries and duplicates, and outcome checks |
+| Webhooks | Entry and asset subscriptions from a file or the Management API, optional retries and duplicates, and outcome checks |
 | Test controls | Event-specific wait and reset to the startup seed |
 
 Foliolet uses dummy tokens, one seeded environment per process, and in-memory
@@ -397,6 +402,52 @@ immediately, and each has its own retries. No more duplicates follow one that
 fails. Later events do not wait for a scheduled retry, so a retry can arrive
 after a newer event.
 
+### Management API definitions
+
+Setup scripts can manage subscriptions with the official Management SDK under
+`/spaces/<space>/webhook_definitions`. Listing, reading, creating, updating,
+and deleting are supported. An update needs the current `X-Contentful-Version`,
+which the SDK sends, and a stale version returns `409 VersionMismatch`.
+
+| Property | Support |
+| --- | --- |
+| `name` | Nonempty string |
+| `url` | The same destinations as the file, including `--allow-external-webhooks` |
+| `topics` | `Entry` or `Asset` with `create`, `save`, `publish`, `unpublish`, or `delete`, such as `Entry.publish`. `*` can replace either part |
+| `active` | Defaults to `true`. An update that omits it keeps the current state |
+| `filters` | `equals`, `in`, and `not` constraints on `sys.environment.sys.id`. All must match |
+
+As in [Contentful](https://www.contentful.com/developers/docs/extensibility/webhooks/filters/),
+a webhook with missing or null `filters` applies only to the `master`
+environment. If the seed uses another environment, filter for it or pass an
+empty array to match every environment.
+
+```js
+await client.webhook.create({ spaceId: "fixtures" }, {
+  name: "rebuild",
+  url: "http://127.0.0.1:9000/rebuild",
+  topics: ["Entry.publish"],
+  filters: [{ equals: [{ doc: "sys.environment.sys.id" }, "main"] }],
+});
+```
+
+Wildcards match only the events that Foliolet emits. Other topics, `regexp`
+constraints, and filters on other properties return `400 BadRequest`. So do
+custom headers, basic authentication, transformations, URL templates, signing
+secrets, retry policies, and call logs.
+
+Subscriptions from the file appear in the same list as `static-1`, `static-2`,
+and so on in file order, with their URLs. They can be updated and deleted like
+any other. An update keeps their retry, timeout, and duplicate settings. The
+file itself does not change. Definitions created through the API send each
+event once with the default timeout.
+
+Foliolet selects the subscriptions for an event when it commits the event.
+Later updates, deactivations, and deletions do not affect events that are
+already queued, including their retries and duplicates. Reset discards those
+events, removes the definitions created through the API, and restores the ones
+from the file.
+
 ## Local test controls
 
 The Foliolet-only controls are available over loopback. A successful Management
@@ -419,11 +470,11 @@ curl -X POST -H 'X-Foliolet-Control: reset' http://127.0.0.1:8080/__foliolet/res
 ```
 
 Reset waits for the current HTTP attempt, discards queued work and scheduled
-retries, and restores the startup seed and clears event and delivery history in
-a single transaction. It returns HTTP 204 on success. Previous event IDs then
-return HTTP 404. A concurrent mutation or reset can return HTTP 409. New
-mutations during a reset receive HTTP 503. Start a separate Foliolet process per
-parallel test worker.
+retries, restores the startup seed and Webhook definitions, and clears event
+and delivery history in a single transaction. It returns HTTP 204 on success.
+Previous event IDs then return HTTP 404. A concurrent mutation or reset can
+return HTTP 409. New mutations during a reset receive HTTP 503. Start a separate
+Foliolet process per parallel test worker.
 
 ## Release a new version
 

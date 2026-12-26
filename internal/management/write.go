@@ -66,7 +66,7 @@ func (api management) writeResource(kind store.Kind) http.HandlerFunc {
 				if !found {
 					return 0, nil, sql.ErrNoRows
 				}
-				if err := checkVersion(kind, resource.Version, version); err != nil {
+				if err := checkVersion(noun(kind), resource.Version, version); err != nil {
 					return 0, nil, err
 				}
 				if contentType != "" && contentType != resource.ContentType {
@@ -125,7 +125,7 @@ func (api management) deleteResource(kind store.Kind) http.HandlerFunc {
 				return 0, nil, err
 			}
 			if version != 0 {
-				if err := checkVersion(kind, resource.Version, version); err != nil {
+				if err := checkVersion(noun(kind), resource.Version, version); err != nil {
 					return 0, nil, err
 				}
 			}
@@ -177,12 +177,12 @@ func requestVersion(header http.Header) (int, error) {
 	return version, nil
 }
 
-func checkVersion(kind store.Kind, current, supplied int) error {
+func checkVersion(resource string, current, supplied int) error {
 	if supplied == current {
 		return nil
 	}
 	return &apiError{
-		status: http.StatusConflict, kind: "VersionMismatch", message: "The " + noun(kind) + " version has changed.",
+		status: http.StatusConflict, kind: "VersionMismatch", message: "The " + resource + " version has changed.",
 		details: map[string]int{"expected": current, "provided": supplied},
 	}
 }

@@ -16,13 +16,12 @@ import (
 type controls struct {
 	db         *store.Store
 	fixture    *seed.Seed
-	webhooks   webhook.Config
 	dispatcher *webhook.Dispatcher
 	mutations  sync.RWMutex
 }
 
-func Handler(next http.Handler, db *store.Store, fixture *seed.Seed, webhooks webhook.Config, dispatcher *webhook.Dispatcher) http.Handler {
-	api := &controls{db: db, fixture: fixture, webhooks: webhooks, dispatcher: dispatcher}
+func Handler(next http.Handler, db *store.Store, fixture *seed.Seed, dispatcher *webhook.Dispatcher) http.Handler {
+	api := &controls{db: db, fixture: fixture, dispatcher: dispatcher}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /__foliolet/deliveries/{event}", api.deliveries)
 	mux.HandleFunc("POST /__foliolet/reset", api.reset)

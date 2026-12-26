@@ -36,7 +36,7 @@ func (api management) changePublication(kind store.Kind) http.HandlerFunc {
 				return 0, nil, err
 			}
 			if version != 0 {
-				if err := checkVersion(kind, resource.Version, version); err != nil {
+				if err := checkVersion(noun(kind), resource.Version, version); err != nil {
 					return 0, nil, err
 				}
 			}

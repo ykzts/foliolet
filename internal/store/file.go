@@ -23,7 +23,7 @@ const (
 
 	// schemaVersion identifies the stored format. Increase it when the schema,
 	// the encoding of stored values, or the JSON encoding of seed.Seed changes.
-	schemaVersion = 1
+	schemaVersion = 2
 )
 
 // OpenFile opens the database at path and holds it exclusively until Close.
@@ -33,7 +33,8 @@ const (
 // contents of any database created by Foliolet.
 //
 // Events and deliveries belong to one process. Reopening discards them so that
-// unfinished webhook jobs never resume.
+// unfinished webhook jobs never resume. It also restores the webhooks of the
+// fixtures, which can differ between processes.
 func OpenFile(ctx context.Context, path string, reset bool, fixtures ...*seed.Seed) (*Store, error) {
 	dsn, err := fileDSN(path)
 	if err != nil {
@@ -95,7 +96,10 @@ func (tx *Tx) prepareFile(reset bool, fixtures []*seed.Seed) error {
 	if err := tx.checkSeeds(fixtures); err != nil {
 		return err
 	}
-	return tx.clearEvents()
+	if err := tx.clearEvents(); err != nil {
+		return err
+	}
+	return tx.restoreWebhooks(fixtures)
 }
 
 func (tx *Tx) bootstrapFile(fixtures []*seed.Seed) error {
