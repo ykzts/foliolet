@@ -1,0 +1,7 @@
+{
+  "id": "intro",
+  "contentType": "article",
+  "status": "changed",
+  "fields": {"title": {"en-US": "Edited title"}},
+  "publishedFields": {"title": {"en-US": "Original title"}}
+}

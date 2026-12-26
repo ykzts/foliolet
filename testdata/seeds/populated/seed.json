@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "space": "fixtures",
+  "environment": "main",
+  "locales": [
+    {"code": "en-US", "default": true},
+    {"code": "en-GB", "fallback": "en-US"},
+    {"code": "fr-CA", "fallback": "en-GB"}
+  ],
+  "contentTypes": [
+    {
+      "id": "article",
+      "name": "Article",
+      "displayField": "title",
+      "fields": [
+        {"id": "title", "name": "Title", "type": "Symbol", "localized": true, "required": true},
+        {"id": "slug", "name": "Slug", "type": "Symbol", "localized": true},
+        {"id": "hero", "name": "Hero", "type": "Link", "linkType": "Asset"},
+        {"id": "related", "name": "Related", "type": "Array", "items": {"type": "Link", "linkType": "Entry"}}
+      ]
+    }
+  ],
+  "entries": [
+    {
+      "id": "draft",
+      "contentType": "article",
+      "fields": {"title": {"en-US": "Draft only"}}
+    }
+  ]
+}

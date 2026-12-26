@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/server"
 )
 
@@ -63,13 +64,8 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 }
 
 func initialize(seedPath string) (server.Application, error) {
-	dir, err := os.Open(seedPath)
-	if err != nil {
-		return server.Application{}, fmt.Errorf("open seed: %w", err)
-	}
-	defer dir.Close()
-	if _, err := dir.Readdirnames(1); err != nil && !errors.Is(err, io.EOF) {
-		return server.Application{}, fmt.Errorf("read seed directory: %w", err)
+	if _, err := seed.Load(seedPath); err != nil {
+		return server.Application{}, err
 	}
 
 	mux := http.NewServeMux()

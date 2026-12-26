@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "space": "fixtures",
+  "environment": "main",
+  "locales": [{"code": "en-US", "default": true}],
+  "contentTypes": []
+}

@@ -1,0 +1,107 @@
+// Package seed loads and validates the native Foliolet fixture format.
+package seed
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// Seed is a validated startup fixture for one environment.
+type Seed struct {
+	Space        string
+	Environment  string
+	Locales      []Locale
+	ContentTypes []ContentType
+	Entries      []Resource
+	Assets       []Resource
+}
+
+type Locale struct {
+	Code     string `json:"code"`
+	Default  bool   `json:"default,omitempty"`
+	Fallback string `json:"fallback,omitempty"`
+}
+
+type ContentType struct {
+	ID           string            `json:"id"`
+	Name         string            `json:"name,omitempty"`
+	Description  string            `json:"description,omitempty"`
+	DisplayField string            `json:"displayField,omitempty"`
+	Fields       []FieldDefinition `json:"fields,omitempty"`
+}
+
+type FieldDefinition struct {
+	ID        string     `json:"id"`
+	Name      string     `json:"name,omitempty"`
+	Type      string     `json:"type"`
+	Required  bool       `json:"required,omitempty"`
+	Localized bool       `json:"localized,omitempty"`
+	LinkType  string     `json:"linkType,omitempty"`
+	Items     *FieldType `json:"items,omitempty"`
+}
+
+type FieldType struct {
+	Type     string `json:"type"`
+	LinkType string `json:"linkType,omitempty"`
+}
+
+// Fields maps field IDs to locale codes and preserves the JSON values of each translation.
+type Fields map[string]map[string]json.RawMessage
+
+func (f Fields) Clone() Fields {
+	clone := make(Fields, len(f))
+	for name, translations := range f {
+		clone[name] = make(map[string]json.RawMessage, len(translations))
+		for code, value := range translations {
+			clone[name][code] = append(json.RawMessage(nil), value...)
+		}
+	}
+	return clone
+}
+
+type Resource struct {
+	ID          string
+	ContentType string
+	Draft       Fields
+	Published   *Publication
+	Version     int
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+type Publication struct {
+	Fields           Fields
+	PublishedVersion int
+	Revision         int
+	FirstPublishedAt time.Time
+	PublishedAt      time.Time
+}
+
+type manifest struct {
+	Version      int                `json:"version"`
+	Space        string             `json:"space"`
+	Environment  string             `json:"environment"`
+	Locales      []Locale           `json:"locales"`
+	ContentTypes []ContentType      `json:"contentTypes"`
+	Entries      []resourceDocument `json:"entries,omitempty"`
+	Assets       []resourceDocument `json:"assets,omitempty"`
+}
+
+type resourceDocument struct {
+	ID              string           `json:"id"`
+	ContentType     string           `json:"contentType,omitempty"`
+	Fields          Fields           `json:"fields"`
+	Status          string           `json:"status,omitempty"`
+	PublishedFields Fields           `json:"publishedFields,omitempty"`
+	Sys             resourceMetadata `json:"sys,omitempty"`
+}
+
+type resourceMetadata struct {
+	Version          *int    `json:"version,omitempty"`
+	CreatedAt        *string `json:"createdAt,omitempty"`
+	UpdatedAt        *string `json:"updatedAt,omitempty"`
+	PublishedVersion *int    `json:"publishedVersion,omitempty"`
+	Revision         *int    `json:"revision,omitempty"`
+	FirstPublishedAt *string `json:"firstPublishedAt,omitempty"`
+	PublishedAt      *string `json:"publishedAt,omitempty"`
+}
