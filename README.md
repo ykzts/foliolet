@@ -2,6 +2,49 @@
 
 Foliolet is an independent local emulator for Contentful workflows.
 
+## Install a release
+
+GitHub Releases provides standalone archives for Linux, macOS, and Windows on
+amd64 and arm64. Download the archive for your platform and `SHA256SUMS`,
+then compare the archive's SHA-256 checksum with its entry in the file.
+Use `sha256sum` on Linux, `shasum -a 256` on macOS, or
+`Get-FileHash -Algorithm SHA256` in PowerShell. [GitHub Releases](https://github.com/ykzts/foliolet/releases)
+
+Extract the archive and, from an unpacked source checkout, run the binary with
+the populated fixture. Use `foliolet.exe` on Windows.
+
+```sh
+/path/to/foliolet serve --seed testdata/seeds/populated
+curl --fail http://127.0.0.1:8080/healthz
+```
+
+Each archive includes the Apache-2.0 license and third-party notices.
+`foliolet licenses` prints the third-party notices embedded in the release
+binary.
+
+The OCI image supports Linux amd64 and arm64. Set `FOLIOLET_VERSION` to the
+release tag, then run the image from the repository root.
+
+```sh
+docker run --rm --read-only -p 127.0.0.1:8080:8080 \
+  --mount "type=bind,source=$PWD/testdata/seeds/populated,target=/seed,readonly" \
+  "ghcr.io/ykzts/foliolet:$FOLIOLET_VERSION"
+curl --fail http://127.0.0.1:8080/healthz
+```
+
+The image runs as user and group `65532`. The mounted seed must be readable to
+that user. The default container command listens on `0.0.0.0:8080`. To use
+another port, pass `serve --seed /seed --addr 0.0.0.0:<port>` after the image
+and change the published container port to match.
+
+For a Webhook receiver on the Docker host, configure a subscription to
+`http://host.docker.internal:9000`. On Linux, pass
+`--add-host=host.docker.internal:host-gateway` to Docker. Bind the receiver to
+an interface reachable from the container and mount the subscription file
+read-only. Pass `serve --seed /seed --addr 0.0.0.0:8080 --webhooks /webhooks.json
+--allow-external-webhooks` after the image. For HTTPS receivers, mount a
+trusted CA bundle and set `SSL_CERT_FILE` to its path inside the container.
+
 ## Run locally
 
 Build with Go 1.25 or later and start the server with a seed directory.
