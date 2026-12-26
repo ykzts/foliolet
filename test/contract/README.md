@@ -1,0 +1,47 @@
+# Offline SDK contract tests
+
+From the repository root, build Foliolet and install the pinned test dependencies.
+Use the Node.js version in [.node-version](.node-version).
+
+```sh
+CGO_ENABLED=0 go build -o foliolet ./cmd/foliolet
+npm --prefix test/contract ci --ignore-scripts --no-audit --no-fund
+FOLIOLET_BIN="$PWD/foliolet" npm --prefix test/contract test
+```
+
+Each test starts a fresh process on a loopback address with an OS-assigned port,
+waits for its readiness line, and registers cleanup before issuing requests.
+The Delivery and Management clients use HTTP and dummy tokens. CI runs the
+suite in a network namespace with only the loopback interface enabled.
+
+Add endpoint tests alongside [smoke.test.mjs](smoke.test.mjs). Use
+`startFoliolet(t, { seedDirectory })` for a fixture, `request` for the raw HTTP
+response, and `createClients` for the SDK clients. Use `assertContractEqual`
+with an explicit projection when the raw and SDK representations differ.
+
+## Coverage
+
+| Area | Representative cases | Status |
+| --- | --- | --- |
+| Process lifecycle | Readiness, health response, and graceful termination | Implemented |
+| Local SDK connection | Raw HTTP and both SDKs receive the same status for an unknown space | Implemented |
+| Delivery reads | Published entry and asset, collections, and missing resources | Planned |
+| Filtering and pagination | Localized field filters, ordering, totals, and page boundaries | Planned |
+| Locales and links | Fallback, all locales, linked entries and assets, and unresolved links | Planned |
+| Draft edits and conflicts | Save a draft, preserve the published value, and reject a stale version | Planned |
+| Publishing | Publish, unpublish, and observe changes through both SDKs | Planned |
+| Webhooks | Topic selection, payload, delivery outcome, and reset | Planned |
+
+## Opt-in comparison with Contentful
+
+Use a disposable Contentful space and environment with the same synthetic
+content model, IDs, locales, and publication states as the local fixture.
+Run the comparison separately from this offline suite, using the same pinned
+SDKs from this directory and credentials supplied through environment variables
+to the local comparison script. Run the same operations against the disposable
+environment and Foliolet and compare raw responses and SDK objects separately.
+
+Normalize only fields known to vary, such as timestamps generated during a
+publish operation. Preserve IDs, locale values, ordering, status codes, and
+version transitions when those are part of the scenario. Keep credentials and
+raw captures out of Git, and retain only sanitized synthetic examples.

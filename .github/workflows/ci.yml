@@ -32,3 +32,33 @@ jobs:
         env:
           CGO_ENABLED: '0'
       - run: bash scripts/smoke.sh ./foliolet
+
+  sdk-contract:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: test/contract/.node-version
+          package-manager-cache: false
+      - run: go build -o foliolet ./cmd/foliolet
+        env:
+          CGO_ENABLED: '0'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: test/contract
+      - name: Run SDK tests with loopback networking only
+        working-directory: test/contract
+        env:
+          FOLIOLET_BIN: ${{ github.workspace }}/foliolet
+        run: |
+          sudo unshare --net -- bash -e -c '
+            ip link set lo up
+            exec runuser -u "$1" -- env -i "FOLIOLET_BIN=$2" "$3" --test
+          ' bash "$(id -un)" "$FOLIOLET_BIN" "$(command -v node)"

@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
+import { createClient as createDeliveryClient } from "contentful";
+import { createClient as createManagementClient } from "contentful-management";
+
+export async function startFoliolet(t, { seedDirectory } = {}) {
+  const binary = process.env.FOLIOLET_BIN;
+  if (!binary) {
+    throw new Error("Set FOLIOLET_BIN to a built Foliolet executable");
+  }
+
+  const temporarySeed = seedDirectory
+    ? undefined
+    : await mkdtemp(join(tmpdir(), "foliolet-contract-"));
+  let stop;
+  t.after(async () => {
+    try {
+      await stop?.();
+    } finally {
+      if (temporarySeed) {
+        await rm(temporarySeed, { recursive: true, force: true });
+      }
+    }
+  });
+  if (temporarySeed) {
+    const emptySeed = {
+      version: 1,
+      space: "fixtures",
+      environment: "main",
+      locales: [{ code: "en-US", default: true }],
+      contentTypes: [],
+    };
+    await writeFile(join(temporarySeed, "seed.json"), JSON.stringify(emptySeed));
+  }
+
+  const child = spawn(resolve(binary), [
+    "serve", "--seed", seedDirectory ?? temporarySeed, "--addr", "127.0.0.1:0",
+  ], { stdio: ["ignore", "pipe", "pipe"] });
+  const closed = new Promise((resolveExit) => {
+    child.once("close", (code, signal) => resolveExit({ code, signal }));
+  });
+  let stderr = "";
+  child.stderr.setEncoding("utf8").on("data", (chunk) => {
+    stderr = (stderr + chunk).slice(-8192);
+  });
+  let stopping;
+  stop = () => {
+    stopping ??= stopProcess(child, closed);
+    return stopping;
+  };
+
+  const address = new Promise((ready, fail) => {
+    child.once("error", fail);
+    child.once("close", (code, signal) => {
+      fail(new Error(`Foliolet exited before readiness (${code ?? signal}): ${stderr}`));
+    });
+    const lines = createInterface({ input: child.stdout });
+    lines.on("line", (line) => {
+      const match = /^FOLIOLET_ADDR=(127\.0\.0\.1:\d+)$/.exec(line);
+      if (match) {
+        ready(new URL(`http://${match[1]}`));
+      }
+    });
+  });
+  const baseURL = await Promise.race([
+    address,
+    delay(5000, undefined, { ref: false }).then(() => {
+      throw new Error(`Foliolet did not report readiness: ${stderr}`);
+    }),
+  ]);
+  return { baseURL, stop };
+}
+
+async function stopProcess(child, closed) {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return closed;
+  }
+  child.kill("SIGTERM");
+  const exit = await Promise.race([closed, delay(6000, null, { ref: false })]);
+  if (exit) {
+    return exit;
+  }
+  child.kill("SIGKILL");
+  await closed;
+  throw new Error("Foliolet required SIGKILL after the shutdown deadline");
+}
+
+export function createClients(baseURL, { space = "fixtures", environment = "main" } = {}) {
+  assert.equal(baseURL.protocol, "http:");
+  assert.equal(baseURL.hostname, "127.0.0.1");
+  const connection = {
+    host: baseURL.host,
+    insecure: true,
+    proxy: false,
+    retryOnError: false,
+    timeout: 5000,
+  };
+  return {
+    delivery: createDeliveryClient({
+      ...connection, space, environment, accessToken: "offline-delivery-token",
+    }),
+    management: createManagementClient({
+      ...connection, hostUpload: baseURL.host, accessToken: "offline-management-token",
+    }, {
+      type: "plain", defaults: { spaceId: space, environmentId: environment },
+    }),
+  };
+}
+
+export async function request(baseURL, path, options) {
+  const url = new URL(path, baseURL);
+  assert.equal(url.origin, baseURL.origin, "contract requests must use the local server");
+  return fetch(url, {
+    signal: AbortSignal.timeout(5000),
+    ...options,
+    redirect: "error",
+  });
+}
+
+export function assertContractEqual(raw, sdk, project = (value) => value) {
+  assert.deepEqual(project(sdk), project(raw));
+}
