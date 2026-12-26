@@ -11,9 +11,10 @@ import (
 // single transaction. Callers must quiesce mutations and the dispatcher first.
 func (s *Store) Reset(ctx context.Context, fixtures ...*seed.Seed) error {
 	return s.Transact(ctx, func(tx *Tx) error {
-		if _, err := tx.sql.ExecContext(ctx, `
-			DELETE FROM deliveries;
-			DELETE FROM events;
+		if err := tx.clearEvents(); err != nil {
+			return err
+		}
+		if _, err := tx.sql.ExecContext(tx.ctx, `
 			DELETE FROM resources;
 			DELETE FROM catalogs;
 		`); err != nil {
@@ -26,4 +27,11 @@ func (s *Store) Reset(ctx context.Context, fixtures ...*seed.Seed) error {
 		}
 		return nil
 	})
+}
+
+func (tx *Tx) clearEvents() error {
+	if _, err := tx.sql.ExecContext(tx.ctx, "DELETE FROM deliveries; DELETE FROM events"); err != nil {
+		return fmt.Errorf("clear event history: %w", err)
+	}
+	return nil
 }

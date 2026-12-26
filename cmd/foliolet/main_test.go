@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestServeRejectsInvalidSeedOptions(t *testing.T) {
+func TestServeRejectsInvalidStateOptions(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		args       []string
@@ -17,6 +17,8 @@ func TestServeRejectsInvalidSeedOptions(t *testing.T) {
 		{"both", []string{"--seed", "a", "--import", "b"}, "--seed and --import cannot be used together"},
 		{"both with an empty value", []string{"--seed", "a", "--import", ""}, "--seed and --import cannot be used together"},
 		{"empty import", []string{"--import", ""}, "--seed or --import must have a nonempty value"},
+		{"empty database", []string{"--seed", "a", "--database", ""}, "--database must have a nonempty value"},
+		{"reset without a database", []string{"--seed", "a", "--reset-database"}, "--reset-database requires --database"},
 		{"missing file", []string{"--import", "testdata/missing.json"}, "missing.json: no such file"},
 		{"directory", []string{"--import", "."}, "expected a regular JSON file"},
 	} {

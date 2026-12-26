@@ -57,9 +57,45 @@ CGO_ENABLED=0 go build -o foliolet ./cmd/foliolet
 The server listens on `127.0.0.1:8080` by default. Use `--addr 127.0.0.1:0`
 to let the OS assign a free port. Each process imports the selected seed into
 its own in-memory SQLite database before reporting readiness. Restarting the
-process reloads the seed. After initialization and binding, the process writes
+process reloads the seed unless a [database file](#keep-state-across-restarts)
+is configured. After initialization and binding, the process writes
 one line to stdout, for example `FOLIOLET_ADDR=127.0.0.1:49152`.
 `GET /healthz` returns HTTP 204. Send SIGINT or SIGTERM to shut down gracefully.
+
+## Keep state across restarts
+
+Pass `--database <path>` to keep Management API edits and publications in a
+SQLite file. Omit it in CI so that every process starts from the seed.
+
+```sh
+./foliolet serve --seed testdata/seeds/populated --database foliolet.db
+```
+
+The first start creates the file and imports the seed once. Later starts keep
+the stored drafts, published versions, and version numbers. Foliolet only reads
+the seed files. The directory of the database must exist and be writable.
+
+Pass the same `--seed` or `--import` on every start. The file records a digest
+of the validated seed and a schema version. JSON formatting, object key order,
+and moving resources between seed files do not change the digest. Startup fails and leaves the file
+unchanged in these cases.
+
+| File | With `--reset-database` |
+| --- | --- |
+| Created from a seed with different content, space, or environment | Replaced with the current seed |
+| Created with another schema version | Replaced with the current seed |
+| Not created by Foliolet | Startup still fails |
+| In use by another process | Startup still fails |
+
+Add `--reset-database` to a single start to discard the stored state. The
+[reset control](#local-test-controls) also replaces the contents of the file
+with the startup seed.
+
+Webhook jobs and delivery history last for one process. Queued events,
+scheduled retries, and remaining duplicates are dropped when the process stops
+and are never sent after a restart. Reopening the file clears the event and
+delivery history, and earlier event IDs return HTTP 404. Publish again to send
+a new event for content that is already stored.
 
 ## Run the editorial example
 
@@ -92,7 +128,7 @@ environment `main`.
 | Test controls | Event-specific wait and reset to the startup seed |
 
 Foliolet uses dummy tokens, one seeded environment per process, and in-memory
-state. Asset URLs are fixture metadata. The example requires only local HTTP
+state by default. Asset URLs are fixture metadata. The example requires only local HTTP
 and does not fetch image bytes.
 
 ## Delivery API
