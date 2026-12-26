@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ykzts/foliolet/internal/files"
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/store"
 )
@@ -16,7 +17,7 @@ func TestManagementRejectsForeignHostsAndOrigins(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	handler := Handler(http.NotFoundHandler(), db, "main", false, "foliolet.example")
+	handler := Handler(http.NotFoundHandler(), db, &files.Library{}, "main", false, "foliolet.example")
 
 	for _, tc := range []struct {
 		host, origin string

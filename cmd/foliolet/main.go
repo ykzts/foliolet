@@ -7,13 +7,16 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 
 	"github.com/ykzts/foliolet/internal/control"
 	"github.com/ykzts/foliolet/internal/delivery"
+	"github.com/ykzts/foliolet/internal/files"
 	"github.com/ykzts/foliolet/internal/management"
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/server"
@@ -22,6 +25,7 @@ import (
 )
 
 const usage = `Usage: foliolet serve (--seed <path> | --import <file>) [--addr <host:port>]
+                      [--asset-files <directory>] [--public-url <url>]
                       [--database <path> [--reset-database]] [--webhooks <file>] [--allow-external-webhooks]
                       [--allow-external-controls] [--allow-host <name>]...
        foliolet licenses`
@@ -54,6 +58,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	addr := flags.String("addr", "127.0.0.1:8080", "HTTP listen address")
 	seedPath := flags.String("seed", "", "path to the seed directory")
 	importFile := flags.String("import", "", "path to a Contentful export JSON file")
+	assetFiles := flags.String("asset-files", "", "directory of the local asset files (default: files in the seed directory)")
+	var publicURL string
+	flags.Func("public-url", "address in the URLs of local asset files instead of the request's Host", func(value string) (err error) {
+		publicURL, err = parsePublicURL(value)
+		return err
+	})
 	databasePath := flags.String("database", "", "path to a SQLite file that keeps state across restarts")
 	resetDatabase := flags.Bool("reset-database", false, "replace the contents of the database file with the seed")
 	webhookFile := flags.String("webhooks", "", "JSON file of webhook subscriptions")
@@ -85,6 +95,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if *seedPath == "" && *importFile == "" {
 		return fmt.Errorf("--seed or --import must have a nonempty value\n%s", usage)
 	}
+	if set["asset-files"] && *seedPath == "" {
+		return fmt.Errorf("--asset-files requires --seed\n%s", usage)
+	}
+	if set["asset-files"] && *assetFiles == "" {
+		return fmt.Errorf("--asset-files must have a nonempty value\n%s", usage)
+	}
+	if *assetFiles == "" {
+		*assetFiles = filepath.Join(*seedPath, "files")
+	}
 	if *addr == "" {
 		return fmt.Errorf("--addr must have a nonempty value\n%s", usage)
 	}
@@ -113,13 +132,27 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 				return server.Application{}, err
 			}
 			fixture.Webhooks = webhooks
-			database, err := openStore(ctx, *databasePath, *resetDatabase, fixture)
+			library, err := files.Open(*assetFiles, fixture.Files, publicURL)
 			if err != nil {
 				return server.Application{}, err
 			}
-			return initialize(ctx, database, fixture, *allowExternal, *allowExternalControls, allowedHosts, stderr), nil
+			database, err := openStore(ctx, *databasePath, *resetDatabase, fixture)
+			if err != nil {
+				return server.Application{}, errors.Join(err, library.Close())
+			}
+			return initialize(ctx, database, library, fixture, *allowExternal, *allowExternalControls, allowedHosts, stderr), nil
 		},
 	})
+}
+
+// parsePublicURL returns a URL that ends with the host and port.
+func parsePublicURL(value string) (string, error) {
+	address, err := url.Parse(value)
+	if err != nil || (address.Scheme != "http" && address.Scheme != "https") || address.Hostname() == "" ||
+		*address != (url.URL{Scheme: address.Scheme, Host: address.Host, Path: address.Path}) || strings.Trim(address.Path, "/") != "" {
+		return "", errors.New("expected an http or https URL with only a host and an optional port")
+	}
+	return address.Scheme + "://" + address.Host, nil
 }
 
 func loadFixture(seedPath, importFile string, stderr io.Writer) (*seed.Seed, error) {
@@ -140,19 +173,20 @@ func openStore(ctx context.Context, path string, reset bool, fixture *seed.Seed)
 	return store.OpenFile(ctx, path, reset, fixture)
 }
 
-func initialize(ctx context.Context, database *store.Store, fixture *seed.Seed, allowExternalWebhooks, allowExternalControls bool, allowedHosts []string, stderr io.Writer) server.Application {
+func initialize(ctx context.Context, database *store.Store, library *files.Library, fixture *seed.Seed, allowExternalWebhooks, allowExternalControls bool, allowedHosts []string, stderr io.Writer) server.Application {
 	mux := http.NewServeMux()
-	delivery.Register(mux, database, fixture.Environment)
+	library.Register(mux)
+	delivery.Register(mux, database, library, fixture.Environment)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	handler := management.Handler(mux, database, fixture.Environment, allowExternalWebhooks, allowedHosts...)
+	handler := management.Handler(mux, database, library, fixture.Environment, allowExternalWebhooks, allowedHosts...)
 	dispatcher := webhook.Start(ctx, database, stderr)
 	return server.Application{
 		Handler: control.Handler(handler, database, fixture, dispatcher, allowExternalControls, allowedHosts...),
 		Close: func() error {
 			dispatcher.Close()
-			return database.Close()
+			return errors.Join(database.Close(), library.Close())
 		},
 	}
 }

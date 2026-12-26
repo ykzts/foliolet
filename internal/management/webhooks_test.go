@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ykzts/foliolet/internal/files"
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/store"
 )
@@ -60,7 +61,7 @@ func TestWebhookWritesAcceptOnlyTheSupportedSubset(t *testing.T) {
 			req.Host = "localhost"
 			req.Header.Set("Accept", mediaType)
 			result := httptest.NewRecorder()
-			Handler(http.NotFoundHandler(), db, "main", tc.external).ServeHTTP(result, req)
+			Handler(http.NotFoundHandler(), db, &files.Library{}, "main", tc.external).ServeHTTP(result, req)
 			if result.Code != tc.status || !strings.Contains(result.Body.String(), tc.message) {
 				t.Fatalf("got %d, want %d with %q: %s", result.Code, tc.status, tc.message, result.Body)
 			}

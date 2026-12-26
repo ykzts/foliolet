@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ykzts/foliolet/internal/files"
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/store"
 )
@@ -24,7 +25,7 @@ func TestPublicationEventsRecordOnlyCommittedTransitions(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	handler := Handler(http.NotFoundHandler(), db, fixture.Environment, false)
+	handler := Handler(http.NotFoundHandler(), db, &files.Library{}, fixture.Environment, false)
 	const path = "/spaces/fixtures/environments/main/entries/"
 	call := func(method, path, version, body string, wantStatus int) {
 		t.Helper()

@@ -70,7 +70,7 @@ func (api management) changePublication(kind store.Kind) http.HandlerFunc {
 			if err := tx.Save(scope, kind, resource); err != nil {
 				return 0, nil, err
 			}
-			response := describeResource(scope, kind, resource)
+			response := api.describeResource(r, scope, kind, resource)
 			if publishing {
 				err = enqueueEvent(tx, key, "publish", response)
 			} else {

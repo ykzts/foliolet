@@ -20,6 +20,11 @@ func TestServeRejectsInvalidStateOptions(t *testing.T) {
 		{"empty database", []string{"--seed", "a", "--database", ""}, "--database must have a nonempty value"},
 		{"reset without a database", []string{"--seed", "a", "--reset-database"}, "--reset-database requires --database"},
 		{"allowed host with a port", []string{"--seed", "a", "--allow-host", "foliolet.example:8080"}, "without a scheme, port, or wildcard"},
+		{"asset files with an import", []string{"--import", "a", "--asset-files", "b"}, "--asset-files requires --seed"},
+		{"empty asset files", []string{"--seed", "a", "--asset-files", ""}, "--asset-files must have a nonempty value"},
+		{"public URL without a scheme", []string{"--seed", "a", "--public-url", "localhost:8080"}, "expected an http or https URL"},
+		{"public URL with a path", []string{"--seed", "a", "--public-url", "http://localhost:8080/cms"}, "expected an http or https URL"},
+		{"public URL with credentials", []string{"--seed", "a", "--public-url", "http://user@localhost"}, "expected an http or https URL"},
 		{"missing file", []string{"--import", "testdata/missing.json"}, "missing.json: no such file"},
 		{"directory", []string{"--import", "."}, "expected a regular JSON file"},
 	} {

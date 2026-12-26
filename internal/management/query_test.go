@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ykzts/foliolet/internal/files"
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/store"
 )
@@ -30,7 +31,7 @@ func TestListsAcceptOnlySupportedQueryOptions(t *testing.T) {
 		req.Host = "localhost"
 		req.Header.Set("Accept", mediaType)
 		result := httptest.NewRecorder()
-		Handler(http.NotFoundHandler(), db, "main", false).ServeHTTP(result, req)
+		Handler(http.NotFoundHandler(), db, &files.Library{}, "main", false).ServeHTTP(result, req)
 		if result.Code != status || !strings.Contains(result.Body.String(), message) {
 			t.Errorf("GET %s: got %d, want %d with %q: %s", target, result.Code, status, message, result.Body)
 		}
