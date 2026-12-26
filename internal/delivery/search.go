@@ -1,0 +1,382 @@
+package delivery
+
+import (
+	"cmp"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ykzts/foliolet/internal/seed"
+	"github.com/ykzts/foliolet/internal/store"
+)
+
+var errInvalidSearch = errors.New("invalid search")
+
+type valueKind uint8
+
+const (
+	unsupportedValue valueKind = iota
+	stringValue
+	integerValue
+	numberValue
+	dateValue
+	booleanValue
+)
+
+type scalar struct {
+	text    string
+	integer int64
+	number  float64
+	date    time.Time
+	boolean bool
+}
+
+type typedField struct {
+	name string
+	kind valueKind
+}
+
+type condition struct {
+	field    typedField
+	operator string
+	operands []scalar
+	exists   bool
+}
+
+type orderKey struct {
+	field      typedField
+	descending bool
+}
+
+type queryPlan struct {
+	conditions []condition
+	order      []orderKey
+}
+
+func compileQuery(query deliveryQuery, catalog store.Catalog) (queryPlan, error) {
+	fields := map[string]valueKind{
+		"sys.id": stringValue, "sys.createdAt": dateValue,
+		"sys.updatedAt": dateValue, "sys.revision": integerValue,
+	}
+	if query.contentType != "" {
+		found := false
+		for _, model := range catalog.ContentTypes {
+			if model.ID == query.contentType {
+				found = true
+				for _, field := range model.Fields {
+					fields["fields."+field.ID] = modelValueKind(field.Type)
+				}
+				break
+			}
+		}
+		if !found {
+			return queryPlan{}, fmt.Errorf("unknown content type %q", query.contentType)
+		}
+	}
+	find := func(name string) (typedField, error) {
+		if strings.HasPrefix(name, "fields.") && query.contentType == "" {
+			return typedField{}, fmt.Errorf("%s requires content_type", name)
+		}
+		kind, found := fields[name]
+		if !found {
+			return typedField{}, fmt.Errorf("unknown field %q for content type %q", name, query.contentType)
+		}
+		return typedField{name: name, kind: kind}, nil
+	}
+
+	var plan queryPlan
+	for _, filter := range query.filters {
+		field, err := find(filter.field)
+		if err != nil {
+			return queryPlan{}, err
+		}
+		condition, err := compileCondition(field, filter)
+		if err != nil {
+			return queryPlan{}, err
+		}
+		plan.conditions = append(plan.conditions, condition)
+	}
+	for _, term := range query.order {
+		field, err := find(term.field)
+		if err != nil {
+			return queryPlan{}, err
+		}
+		if field.kind == unsupportedValue {
+			return queryPlan{}, fmt.Errorf("ordering is unsupported for %s", field.name)
+		}
+		plan.order = append(plan.order, orderKey{field: field, descending: term.descending})
+	}
+	return plan, nil
+}
+
+func modelValueKind(name string) valueKind {
+	switch name {
+	case "Symbol", "Text":
+		return stringValue
+	case "Integer":
+		return integerValue
+	case "Number":
+		return numberValue
+	case "Date":
+		return dateValue
+	case "Boolean":
+		return booleanValue
+	default:
+		return unsupportedValue
+	}
+}
+
+func compileCondition(field typedField, filter filterSpec) (condition, error) {
+	result := condition{field: field, operator: filter.operator}
+	if filter.operator == "exists" {
+		switch filter.operand {
+		case "true", "false":
+			result.exists = filter.operand == "true"
+			return result, nil
+		default:
+			return condition{}, fmt.Errorf("%s[exists] expects true or false", field.name)
+		}
+	}
+	if field.kind == unsupportedValue {
+		return condition{}, fmt.Errorf("filtering by value is unsupported for %s", field.name)
+	}
+	if filter.operator != "" && filter.operator != "in" &&
+		field.kind != integerValue && field.kind != numberValue && field.kind != dateValue {
+		return condition{}, fmt.Errorf("range filtering is unsupported for %s", field.name)
+	}
+	values := []string{filter.operand}
+	if filter.operator == "in" {
+		values = strings.Split(filter.operand, ",")
+	}
+	for _, value := range values {
+		if filter.operator == "in" && value == "" {
+			return condition{}, fmt.Errorf("%s[in] expects a list of values", field.name)
+		}
+		if field.name == "sys.id" && !seed.ValidID(value) {
+			return condition{}, errors.New("sys.id expects valid resource IDs")
+		}
+		parsed, err := parseScalar(field.kind, value)
+		if err != nil {
+			return condition{}, fmt.Errorf("invalid value for %s: %w", field.name, err)
+		}
+		result.operands = append(result.operands, parsed)
+	}
+	return result, nil
+}
+
+func parseScalar(kind valueKind, value string) (scalar, error) {
+	switch kind {
+	case stringValue:
+		return scalar{text: value}, nil
+	case integerValue:
+		integer, err := strconv.ParseInt(value, 10, 64)
+		return scalar{integer: integer}, err
+	case numberValue:
+		number, err := strconv.ParseFloat(value, 64)
+		if err != nil || math.IsNaN(number) || math.IsInf(number, 0) {
+			return scalar{}, errors.New("expected a finite number")
+		}
+		return scalar{number: number}, nil
+	case dateValue:
+		date, err := time.Parse(time.RFC3339Nano, value)
+		return scalar{date: date}, err
+	case booleanValue:
+		if value != "true" && value != "false" {
+			return scalar{}, errors.New("expected true or false")
+		}
+		return scalar{boolean: value == "true"}, nil
+	default:
+		return scalar{}, errors.New("unsupported field type")
+	}
+}
+
+func (field typedField) read(data seed.Resource, locale localeSelection) (scalar, bool) {
+	switch field.name {
+	case "sys.id":
+		return scalar{text: data.ID}, true
+	case "sys.createdAt":
+		return scalar{date: data.Published.FirstPublishedAt}, true
+	case "sys.updatedAt":
+		return scalar{date: data.Published.PublishedAt}, true
+	case "sys.revision":
+		return scalar{integer: int64(data.Published.Revision)}, true
+	}
+	raw, found := locale.value(data.Published.Fields[strings.TrimPrefix(field.name, "fields.")])
+	if !found || string(raw) == "null" {
+		return scalar{}, false
+	}
+
+	input := string(raw)
+	if field.kind == stringValue || field.kind == dateValue {
+		if err := json.Unmarshal(raw, &input); err != nil {
+			return scalar{}, false
+		}
+	}
+	result, err := parseScalar(field.kind, input)
+	return result, err == nil
+}
+
+func compareScalars(kind valueKind, a, b scalar) int {
+	switch kind {
+	case stringValue:
+		return cmp.Compare(a.text, b.text)
+	case integerValue:
+		return cmp.Compare(a.integer, b.integer)
+	case numberValue:
+		return cmp.Compare(a.number, b.number)
+	case dateValue:
+		return a.date.Compare(b.date)
+	case booleanValue:
+		if a.boolean == b.boolean {
+			return 0
+		}
+		if a.boolean {
+			return 1
+		}
+		return -1
+	default:
+		return 0
+	}
+}
+
+func (c condition) matches(data seed.Resource, locale localeSelection) bool {
+	if c.operator == "exists" {
+		name, localized := strings.CutPrefix(c.field.name, "fields.")
+		if !localized {
+			return c.exists
+		}
+		_, present := locale.value(data.Published.Fields[name])
+		return present == c.exists
+	}
+
+	actual, ok := c.field.read(data, locale)
+	if !ok {
+		return false
+	}
+	for _, expected := range c.operands {
+		difference := compareScalars(c.field.kind, actual, expected)
+		switch c.operator {
+		case "lt":
+			return difference < 0
+		case "lte":
+			return difference <= 0
+		case "gt":
+			return difference > 0
+		case "gte":
+			return difference >= 0
+		default:
+			if difference == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+type orderedValue struct {
+	value   scalar
+	present bool
+}
+
+type searchMatch struct {
+	data seed.Resource
+	keys []orderedValue
+}
+
+func selectPage(tx *store.Tx, scope store.Scope, kind store.Kind, query deliveryQuery, catalog store.Catalog, locale localeSelection) (collection, error) {
+	plan, err := compileQuery(query, catalog)
+	if err != nil {
+		return collection{}, fmt.Errorf("%w: %s", errInvalidSearch, err)
+	}
+	searchLocale := locale
+	if locale.all {
+		searchLocale, err = selectLocale(catalog.Locales, "")
+		if err != nil {
+			return collection{}, err
+		}
+	}
+
+	resources, err := readCandidates(tx, scope, kind, query.id)
+	if err != nil {
+		return collection{}, err
+	}
+	var matches []searchMatch
+	for _, data := range resources {
+		if data.Published == nil || (query.contentType != "" && data.ContentType != query.contentType) {
+			continue
+		}
+		if !plan.matches(data, searchLocale) {
+			continue
+		}
+		match := searchMatch{data: data, keys: make([]orderedValue, 0, len(plan.order))}
+		for _, key := range plan.order {
+			value, present := key.field.read(data, searchLocale)
+			match.keys = append(match.keys, orderedValue{value: value, present: present})
+		}
+		matches = append(matches, match)
+	}
+	slices.SortFunc(matches, plan.compare)
+
+	start := min(query.skip, len(matches))
+	size := min(query.limit, len(matches)-start)
+	items := make([]resource, 0, size)
+	for _, match := range matches[start : start+size] {
+		items = append(items, publishedResource(scope, kind, match.data, locale))
+	}
+	return collection{
+		Sys: responseSys{Type: "Array"}, Total: len(matches),
+		Skip: query.skip, Limit: query.limit, Items: items,
+	}, nil
+}
+
+func readCandidates(tx *store.Tx, scope store.Scope, kind store.Kind, id string) ([]seed.Resource, error) {
+	if id == "" {
+		return tx.List(scope, kind)
+	}
+	data, err := tx.Get(store.Key{Scope: scope, Kind: kind, ID: id})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return []seed.Resource{data}, nil
+}
+
+func (plan queryPlan) matches(data seed.Resource, locale localeSelection) bool {
+	for _, condition := range plan.conditions {
+		if !condition.matches(data, locale) {
+			return false
+		}
+	}
+	return true
+}
+
+func (plan queryPlan) compare(a, b searchMatch) int {
+	for i, order := range plan.order {
+		first, second := a.keys[i], b.keys[i]
+		if first.present != second.present {
+			if first.present {
+				return -1
+			}
+			return 1
+		}
+		if !first.present {
+			continue
+		}
+		difference := compareScalars(order.field.kind, first.value, second.value)
+		if difference != 0 {
+			if order.descending {
+				return -difference
+			}
+			return difference
+		}
+	}
+	return strings.Compare(a.data.ID, b.data.ID)
+}

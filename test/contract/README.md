@@ -26,7 +26,7 @@ with an explicit projection when the raw and SDK representations differ.
 | Process lifecycle | Readiness, health response, and graceful termination | Implemented |
 | Local SDK connection | Raw HTTP and both SDKs receive the same status for an unknown space | Implemented |
 | Delivery reads | Published entries and assets, empty collections, missing resources, and unpublished edits | Implemented |
-| Filtering and pagination | Localized field filters, ordering, totals, and page boundaries | Planned |
+| Filtering and pagination | Localized field filters, combined queries, ordering, totals, page boundaries, and invalid options | Implemented |
 | Locales | Explicit and default locales, per-field fallback, all locales, and unpublished translations | Implemented |
 | Links | Shared and cyclic links, resolution depth, locale selection, and SDK modifiers for unresolved links | Implemented |
 | Draft edits and conflicts | Save a draft, preserve the published value, and reject a stale version | Planned |
