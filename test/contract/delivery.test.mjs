@@ -127,6 +127,54 @@ test("explicit locales fall back per field for both entries and assets", async (
   assert.equal(error.details.locale, "de-DE");
 });
 
+test("fields that are not localized use the default locale without a fallback", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("not-localized") });
+  const { delivery } = createClients(baseURL);
+  const client = delivery.withoutLinkResolution;
+  const locale = "de";
+
+  const entry = await getJSON(baseURL, `${scope}/entries/first?locale=${locale}`);
+  assert.equal(entry.sys.locale, locale);
+  assert.deepEqual(entry.fields, {
+    slug: "s1",
+    rank: 2,
+    related: { sys: { type: "Link", linkType: "Entry", id: "target" } },
+  });
+  assertContractEqual(entry, await client.getEntry("first", { locale }), toJSON);
+
+  const entries = await getJSON(baseURL, `${scope}/entries?locale=${locale}`);
+  assert.deepEqual(entries.items.find((item) => item.sys.id === "first"), entry);
+  assertContractEqual(entries, await client.getEntries({ locale }), toJSON);
+
+  const query = { content_type: "article", locale, "fields.slug": "s1" };
+  const filtered = await getJSON(baseURL, `${scope}/entries?${new URLSearchParams(query)}`);
+  assert.deepEqual(filtered.items, [entry]);
+  assert.deepEqual(filtered.includes.Entry.map((item) => [item.sys.id, item.fields]), [
+    ["target", { name: "Target" }],
+  ]);
+  assert.equal(Object.hasOwn(filtered, "errors"), false);
+  assertContractEqual(filtered, await client.getEntries(query), toJSON);
+
+  const ids = async (options) => (await client.getEntries({
+    content_type: "article", locale, ...options,
+  })).items.map((item) => item.sys.id);
+  assert.deepEqual(await ids({ order: "fields.rank" }), ["second", "first", "third"]);
+  assert.deepEqual(await ids({ "fields.rank[gte]": 2 }), ["first", "third"]);
+  assert.deepEqual(await ids({ "fields.slug[exists]": true }), ["first", "second"]);
+  assert.deepEqual(await ids({ "fields.title[exists]": true }), ["second"]);
+
+  // Values stored for other locales are neither returned nor searched.
+  const [second, third] = await Promise.all(["second", "third"].map((id) => (
+    getJSON(baseURL, `${scope}/entries/${id}?locale=${locale}`)
+  )));
+  assert.deepEqual(second.fields, { title: "Zweiter", slug: "s2", rank: 1 });
+  assert.deepEqual(third.fields, { rank: 3 });
+  assert.deepEqual(await ids({ "fields.slug[in]": ["s2-de", "s3-de"] }), []);
+
+  const all = await getJSON(baseURL, `${scope}/entries/second?locale=*`);
+  assert.deepEqual(all.fields.slug, { "en-US": "s2", de: "s2-de" });
+});
+
 test("all locales preserve stored maps and omit sys.locale", async (t) => {
   const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("populated") });
   const { delivery } = createClients(baseURL);

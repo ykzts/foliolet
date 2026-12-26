@@ -84,5 +84,5 @@ func publishedResource(scope store.Scope, kind store.Kind, data seed.Resource, l
 		contentType := resourceLink("ContentType", data.ContentType)
 		sys.ContentType = &contentType
 	}
-	return resource{Sys: sys, Fields: locale.fields(publication.Fields)}
+	return resource{Sys: sys, Fields: locale.fields(data)}
 }

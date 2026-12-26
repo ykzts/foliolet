@@ -207,7 +207,7 @@ func (field typedField) read(data seed.Resource, locale localeSelection) (scalar
 	case "sys.revision":
 		return scalar{integer: int64(data.History.Revision)}, true
 	}
-	raw, found := locale.value(data.Published.Fields[strings.TrimPrefix(field.name, "fields.")])
+	raw, found := locale.value(data, strings.TrimPrefix(field.name, "fields."))
 	if !found || string(raw) == "null" {
 		return scalar{}, false
 	}
@@ -247,11 +247,11 @@ func compareScalars(kind valueKind, a, b scalar) int {
 
 func (c condition) matches(data seed.Resource, locale localeSelection) bool {
 	if c.operator == "exists" {
-		name, localized := strings.CutPrefix(c.field.name, "fields.")
-		if !localized {
+		name, isField := strings.CutPrefix(c.field.name, "fields.")
+		if !isField {
 			return c.exists
 		}
-		_, present := locale.value(data.Published.Fields[name])
+		_, present := locale.value(data, name)
 		return present == c.exists
 	}
 
@@ -296,7 +296,7 @@ func selectPage(tx *store.Tx, scope store.Scope, kind store.Kind, query delivery
 	}
 	searchLocale := locale
 	if locale.all {
-		searchLocale, err = selectLocale(catalog.Locales, "")
+		searchLocale, err = selectLocale(catalog, "")
 		if err != nil {
 			return collection{}, err
 		}

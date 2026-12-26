@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "space": "fixtures",
+  "environment": "main",
+  "locales": [
+    {"code": "en-US", "default": true},
+    {"code": "de"}
+  ],
+  "contentTypes": [
+    {
+      "id": "article",
+      "fields": [
+        {"id": "title", "type": "Symbol", "localized": true},
+        {"id": "slug", "type": "Symbol", "localized": false},
+        {"id": "rank", "type": "Integer"},
+        {"id": "related", "type": "Link", "linkType": "Entry"}
+      ]
+    },
+    {
+      "id": "topic",
+      "fields": [
+        {"id": "name", "type": "Symbol"},
+        {"id": "summary", "type": "Symbol", "localized": true}
+      ]
+    }
+  ],
+  "entries": [
+    {
+      "id": "first",
+      "contentType": "article",
+      "status": "published",
+      "fields": {
+        "title": {"en-US": "First"},
+        "slug": {"en-US": "s1"},
+        "rank": {"en-US": 2},
+        "related": {"en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "target"}}}
+      }
+    },
+    {
+      "id": "second",
+      "contentType": "article",
+      "status": "published",
+      "fields": {
+        "title": {"en-US": "Second", "de": "Zweiter"},
+        "slug": {"en-US": "s2", "de": "s2-de"},
+        "rank": {"en-US": 1, "de": 9}
+      }
+    },
+    {
+      "id": "third",
+      "contentType": "article",
+      "status": "published",
+      "fields": {
+        "slug": {"de": "s3-de"},
+        "rank": {"en-US": 3}
+      }
+    },
+    {
+      "id": "target",
+      "contentType": "topic",
+      "status": "published",
+      "fields": {
+        "name": {"en-US": "Target"},
+        "summary": {"en-US": "Not translated"}
+      }
+    }
+  ]
+}
