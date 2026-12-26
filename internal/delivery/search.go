@@ -23,6 +23,7 @@ type valueKind uint8
 const (
 	unsupportedValue valueKind = iota
 	stringValue
+	longTextValue
 	integerValue
 	numberValue
 	dateValue
@@ -115,7 +116,7 @@ func compileQuery(query deliveryQuery, catalog store.Catalog) (queryPlan, error)
 		if err != nil {
 			return queryPlan{}, err
 		}
-		if field.kind == unsupportedValue || field.array {
+		if field.kind == unsupportedValue || field.kind == longTextValue || field.array {
 			return queryPlan{}, fmt.Errorf("ordering is unsupported for %s", field.name)
 		}
 		plan.order = append(plan.order, orderKey{field: field, descending: term.descending})
@@ -135,8 +136,10 @@ func modelField(field seed.FieldDefinition) typedField {
 
 func modelValueKind(name string) valueKind {
 	switch name {
-	case "Symbol", "Text":
+	case "Symbol":
 		return stringValue
+	case "Text":
+		return longTextValue
 	case "Integer":
 		return integerValue
 	case "Number":
@@ -161,7 +164,7 @@ func compileCondition(field typedField, filter filterSpec) (condition, error) {
 			return condition{}, fmt.Errorf("%s[exists] expects true or false", field.name)
 		}
 	}
-	if field.kind == unsupportedValue {
+	if field.kind == unsupportedValue || field.kind == longTextValue {
 		return condition{}, fmt.Errorf("filtering by value is unsupported for %s", field.name)
 	}
 	values := []string{filter.operand}

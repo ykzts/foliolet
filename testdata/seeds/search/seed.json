@@ -11,6 +11,7 @@
       "id": "article",
       "fields": [
         {"id": "slug", "type": "Symbol", "localized": true},
+        {"id": "body", "type": "Text"},
         {"id": "rank", "type": "Integer", "localized": true},
         {"id": "score", "type": "Number"},
         {"id": "released", "type": "Date"},
@@ -54,6 +55,7 @@
       "sys": {"publishedAt": "2024-01-02T00:00:00Z", "updatedAt": "2024-01-02T00:00:00Z"},
       "fields": {
         "slug": {"en-US": "catalog", "en-GB": "catalogue"},
+        "body": {"en-US": "catalog"},
         "rank": {"en-US": 20},
         "score": {"en-US": 2.5},
         "released": {"en-US": "2025-02-01T00:00:00Z"},
