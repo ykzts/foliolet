@@ -61,7 +61,10 @@ func Load(path string, allowExternal bool) (Config, error) {
 			switch topic {
 			case "ContentManagement.Entry.create", "ContentManagement.Entry.save",
 				"ContentManagement.Entry.publish", "ContentManagement.Entry.unpublish",
-				"ContentManagement.Entry.delete":
+				"ContentManagement.Entry.delete",
+				"ContentManagement.Asset.create", "ContentManagement.Asset.save",
+				"ContentManagement.Asset.publish", "ContentManagement.Asset.unpublish",
+				"ContentManagement.Asset.delete":
 				topics[topic] = true
 			default:
 				return Config{}, fmt.Errorf("webhook subscription %d has an unsupported topic", i+1)

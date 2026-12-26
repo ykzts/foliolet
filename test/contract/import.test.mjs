@@ -29,6 +29,7 @@ async function observe(baseURL) {
     ].map((path) => read(path))),
     management: await Promise.all([
       "/spaces/fixtures", scope, `${scope}/content_types/article`, `${scope}/entries`,
+      `${scope}/assets`, `${scope}/assets/cover`,
       ...ids.map((id) => `${scope}/entries/${id}`),
     ].map((path) => read(path, cma))),
     sdk: JSON.parse(JSON.stringify([

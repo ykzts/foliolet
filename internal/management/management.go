@@ -1,4 +1,4 @@
-// Package management serves the entry-management subset of the Contentful CMA.
+// Package management serves the entry and asset subset of the Contentful CMA.
 package management
 
 import (
@@ -19,7 +19,7 @@ import (
 const mediaType = "application/vnd.contentful.management.v1+json"
 
 // Handler selects CMA for Management SDK requests or an explicit CMA media
-// type. Delivery shares the entry GET paths and handles other requests.
+// type. Delivery shares the entry and asset GET paths and handles other requests.
 func Handler(next http.Handler, database *store.Store, defaultEnvironment string) http.Handler {
 	api := management{database: database, defaultEnvironment: defaultEnvironment}
 	mux := http.NewServeMux()
@@ -27,13 +27,26 @@ func Handler(next http.Handler, database *store.Store, defaultEnvironment string
 	mux.HandleFunc("GET /spaces/{space}", api.lookupSpace)
 	mux.HandleFunc("GET "+environment, api.lookupEnvironment)
 	mux.HandleFunc("GET "+environment+"/content_types/{id}", api.lookupContentType)
-	mux.HandleFunc("GET "+environment+"/entries", api.listEntries)
-	mux.HandleFunc("GET "+environment+"/entries/{id}", api.getEntry)
-	mux.HandleFunc("POST "+environment+"/entries", api.writeEntry)
-	mux.HandleFunc("PUT "+environment+"/entries/{id}", api.writeEntry)
-	mux.HandleFunc("DELETE "+environment+"/entries/{id}", api.deleteEntry)
-	mux.HandleFunc("PUT "+environment+"/entries/{id}/published", api.changePublication)
-	mux.HandleFunc("DELETE "+environment+"/entries/{id}/published", api.changePublication)
+	for _, route := range []struct {
+		path string
+		kind store.Kind
+	}{
+		{environment + "/entries", store.Entry},
+		{environment + "/assets", store.Asset},
+	} {
+		mux.HandleFunc("GET "+route.path, api.listResources(route.kind))
+		mux.HandleFunc("GET "+route.path+"/{id}", api.getResource(route.kind))
+		mux.HandleFunc("POST "+route.path, api.writeResource(route.kind))
+		mux.HandleFunc("PUT "+route.path+"/{id}", api.writeResource(route.kind))
+		mux.HandleFunc("DELETE "+route.path+"/{id}", api.deleteResource(route.kind))
+		mux.HandleFunc("PUT "+route.path+"/{id}/published", api.changePublication(route.kind))
+		mux.HandleFunc("DELETE "+route.path+"/{id}/published", api.changePublication(route.kind))
+	}
+	mux.HandleFunc("PUT "+environment+"/assets/{id}/files/{locale}/process", rejectProcessing)
+	for _, scope := range []string{"/spaces/{space}", environment} {
+		mux.HandleFunc(scope+"/uploads", rejectUpload)
+		mux.HandleFunc(scope+"/uploads/{id}", rejectUpload)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sdk := r.Header.Get("X-Contentful-User-Agent")
 		if strings.Contains(sdk, "sdk contentful-management.js/") ||
@@ -126,35 +139,40 @@ func (api management) lookupContentType(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-func (api management) getEntry(w http.ResponseWriter, r *http.Request) {
-	api.run(w, r, func(tx *store.Tx, scope store.Scope, _ store.Catalog) (int, any, error) {
-		resource, err := tx.Get(entryKey(scope, r.PathValue("id")))
-		if err != nil {
-			return 0, nil, err
-		}
-		return http.StatusOK, describeEntry(scope, resource), nil
-	})
+func (api management) getResource(kind store.Kind) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		api.run(w, r, func(tx *store.Tx, scope store.Scope, _ store.Catalog) (int, any, error) {
+			resource, err := tx.Get(store.Key{Scope: scope, Kind: kind, ID: r.PathValue("id")})
+			if err != nil {
+				return 0, nil, err
+			}
+			return http.StatusOK, describeResource(scope, kind, resource), nil
+		})
+	}
 }
 
-func (api management) listEntries(w http.ResponseWriter, r *http.Request) {
-	api.run(w, r, func(tx *store.Tx, scope store.Scope, _ store.Catalog) (int, any, error) {
-		resources, err := tx.List(scope, store.Entry)
-		if err != nil {
-			return 0, nil, err
-		}
-		const limit = 100
-		items := make([]entryResponse, 0, min(limit, len(resources)))
-		for _, resource := range resources[:min(limit, len(resources))] {
-			items = append(items, describeEntry(scope, resource))
-		}
-		return http.StatusOK, entryCollection{
-			Sys: system{Type: "Array"}, Total: len(resources), Limit: limit, Items: items,
-		}, nil
-	})
+func (api management) listResources(kind store.Kind) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		api.run(w, r, func(tx *store.Tx, scope store.Scope, _ store.Catalog) (int, any, error) {
+			resources, err := tx.List(scope, kind)
+			if err != nil {
+				return 0, nil, err
+			}
+			const limit = 100
+			items := make([]resourceResponse, 0, min(limit, len(resources)))
+			for _, resource := range resources[:min(limit, len(resources))] {
+				items = append(items, describeResource(scope, kind, resource))
+			}
+			return http.StatusOK, resourceCollection{
+				Sys: system{Type: "Array"}, Total: len(resources), Limit: limit, Items: items,
+			}, nil
+		})
+	}
 }
 
-func entryKey(scope store.Scope, id string) store.Key {
-	return store.Key{Scope: scope, Kind: store.Entry, ID: id}
+// noun names a kind in error messages. Both nouns take the article "an".
+func noun(kind store.Kind) string {
+	return strings.ToLower(string(kind))
 }
 
 type apiError struct {
