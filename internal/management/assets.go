@@ -104,13 +104,13 @@ func validateAssetFile(path string, value json.RawMessage) error {
 // validateAssetFiles checks a draft before publication. Seeds and imported
 // exports can contain assets without a file or with an unprocessed upload.
 func validateAssetFiles(asset seed.Resource, catalog store.Catalog) error {
-	var missing []missingField
+	var missing []validationError
 	for _, locale := range catalog.Locales {
 		value := asset.Draft["file"][locale.Code]
-		path := []string{"fields", "file", locale.Code}
+		path := []any{"fields", "file", locale.Code}
 		if emptyValue(value) {
 			if locale.Default {
-				missing = append(missing, missingField{Name: "required", Path: path, Details: "A file is required."})
+				missing = append(missing, validationError{Name: "required", Path: path, Details: "A file is required."})
 			}
 			continue
 		}
@@ -118,12 +118,12 @@ func validateAssetFiles(asset seed.Resource, catalog store.Catalog) error {
 		var file map[string]json.RawMessage
 		_ = json.Unmarshal(value, &file)
 		if !isString(file["url"]) || emptyValue(file["url"]) {
-			missing = append(missing, missingField{
-				Name: "required", Path: append(path, "url"), Details: "The file has no available URL.",
+			missing = append(missing, validationError{
+				Name: "required", Path: within(path, "url"), Details: "The file has no available URL.",
 			})
 		}
 	}
-	return validationFailure(missing)
+	return validationFailure("ValidationFailed", missing)
 }
 
 func decodeObject(path string, value json.RawMessage) (map[string]json.RawMessage, error) {

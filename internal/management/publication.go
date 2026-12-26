@@ -45,7 +45,7 @@ func (api management) changePublication(kind store.Kind) http.HandlerFunc {
 				resource.UpdatedAt = now
 			}
 			if publishing {
-				validate := validateRequiredFields
+				validate := validateEntry
 				if kind == store.Asset {
 					validate = validateAssetFiles
 				}
@@ -97,49 +97,6 @@ func validatePublicationBody(kind store.Kind, body io.Reader) error {
 		}
 	}
 	return invalid(string(kind) + " publication only supports an empty request body.")
-}
-
-type missingField struct {
-	Name    string   `json:"name"`
-	Path    []string `json:"path"`
-	Details string   `json:"details"`
-}
-
-func validateRequiredFields(resource seed.Resource, catalog store.Catalog) error {
-	var missing []missingField
-	for _, model := range catalog.ContentTypes {
-		if model.ID != resource.ContentType {
-			continue
-		}
-		for _, field := range model.Fields {
-			if !field.Required {
-				continue
-			}
-			for _, locale := range catalog.Locales {
-				if !locale.Default && (!field.Localized || locale.Optional) {
-					continue
-				}
-				if emptyValue(resource.Draft[field.ID][locale.Code]) {
-					missing = append(missing, missingField{
-						Name: "required", Path: []string{"fields", field.ID, locale.Code},
-						Details: "The field is required.",
-					})
-				}
-			}
-		}
-		break
-	}
-	return validationFailure(missing)
-}
-
-func validationFailure(missing []missingField) error {
-	if len(missing) == 0 {
-		return nil
-	}
-	return &apiError{
-		status: http.StatusUnprocessableEntity, kind: "ValidationFailed",
-		message: "Validation error", details: map[string][]missingField{"errors": missing},
-	}
 }
 
 func emptyValue(value json.RawMessage) bool {
