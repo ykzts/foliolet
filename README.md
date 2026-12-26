@@ -127,7 +127,7 @@ environment `main`.
 
 | Area | Local support |
 | --- | --- |
-| Delivery | Published entries and asset metadata, locale fallback, includes, filters and pagination |
+| Delivery | Published entries and asset metadata, locale fallback, includes, filters, field selection and pagination |
 | Management | Seeded catalog lookups, entry and asset metadata drafts, version checks, publish and unpublish |
 | Webhooks | Entry and asset subscriptions from a file or the Management API, optional retries and duplicates, and outcome checks |
 | Test controls | Event-specific wait and reset to the startup seed |
@@ -175,6 +175,17 @@ with `-` for descending order. Missing sort values come last, and ID breaks
 ties. `skip` defaults to 0 and `limit` defaults to 100, with a maximum of 1000.
 The collection's `total` counts matches before paging. Unsupported options
 and operators return an error.
+
+Set `select` to a comma-separated list of up to 100 properties to limit what
+the items of a collection contain. Use `sys` or `fields` for the whole object,
+or a single property such as `sys.id` or `fields.title`. Deeper paths such as
+`fields.title.en-US` are invalid. Entry collections also need `content_type`.
+An object with no selected property is left out. Only links in selected fields
+add resources to `includes`, and those resources are returned in full. Filters
+and `order` can use fields that are not selected. An unknown property returns
+`400 InvalidQuery`, and so does `metadata`, which Foliolet does not serve.
+As in [Contentful](https://www.contentful.com/developers/docs/references/content-delivery-api/search-parameters/),
+reads of a single entry or asset ignore `select`.
 
 ## Native seed format
 
