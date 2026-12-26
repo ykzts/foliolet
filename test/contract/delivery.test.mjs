@@ -415,6 +415,103 @@ async function findIDs(baseURL, delivery, query, type = "entries") {
   return ids;
 }
 
+test("direct link ID filters compare the stored entry link", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("reference-search") });
+  const { delivery } = createClients(baseURL);
+  const find = (query) => findIDs(baseURL, delivery, { content_type: "article", include: 0, order: "sys.id", ...query });
+
+  assert.deepEqual(await find({ "fields.author.sys.id": "ada" }), ["ada-first", "ada-second"]);
+  assert.deepEqual(await find({ "fields.author.sys.id": "bea" }), ["bea-story"]);
+  assert.deepEqual(await find({ "fields.author.sys.id[in]": "unpublished,missing" }), ["draft-link", "missing-link"]);
+  assert.deepEqual(await find({ "fields.author.sys.id[nin]": "ada,bea,unpublished,missing" }), ["without-author", "wrong-type"]);
+  assert.deepEqual(await find({ "fields.author.sys.id": "ada", locale: "cy" }), ["ada-first", "bea-story"]);
+  assert.deepEqual(await find({ "fields.author.sys.id[exists]": false, locale: "cy" }), ["ada-second", "without-author"]);
+});
+
+test("reference searches use published target fields, locale fallback, and pre-page totals", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("reference-search") });
+  const { delivery } = createClients(baseURL);
+  const query = {
+    content_type: "article", include: 0, order: "sys.id", "fields.author.sys.contentType.sys.id": "author",
+  };
+  const find = (filters) => findIDs(baseURL, delivery, { ...query, ...filters });
+
+  assert.deepEqual(await find({ "fields.author.fields.slug": "ada" }), ["ada-first", "ada-second"]);
+  assert.deepEqual(await find({ "fields.author.fields.slug": "bea" }), ["bea-story"]);
+  assert.deepEqual(await find({ "fields.author.fields.slug": "ada-draft" }), []);
+  assert.deepEqual(await find({ "fields.author.fields.slug[ne]": "ada" }), ["bea-story"]);
+  assert.deepEqual(await find({ "fields.author.fields.bio[exists]": false }), ["ada-first", "ada-second", "bea-story"]);
+  assert.deepEqual(await find({ "fields.author.fields.slug": "ada-uk", locale: "cy" }), ["ada-first", "bea-story"]);
+  assert.deepEqual(await find({ "fields.author.fields.name.short": "Ada", locale: "cy" }), ["ada-first", "bea-story"]);
+  const allLocales = { ...query, "fields.author.fields.slug": "ada" };
+  const allLocalesRaw = await getJSON(baseURL, `${scope}/entries?${new URLSearchParams({ ...allLocales, locale: "*" })}`);
+  assert.deepEqual(allLocalesRaw.items.map((item) => item.sys.id), ["ada-first", "ada-second"]);
+  assertContractEqual(allLocalesRaw, await delivery.withAllLocales.withoutLinkResolution.getEntries(allLocales), toJSON);
+  assert.deepEqual(await find({
+    "fields.author.fields.tags[all]": "go,web",
+    "fields.author.fields.rank[gte]": 5,
+    "fields.editor.profile.sys.contentType.sys.id": "author",
+    "fields.editor.profile.fields.slug": "bea",
+    "fields.reviewer.sys.id": "ada",
+  }), ["ada-first"]);
+
+  const page = { ...query, "fields.author.fields.slug": "ada", select: "sys.id,sys.type,fields.title", skip: 1, limit: 1 };
+  const raw = await getJSON(baseURL, `${scope}/entries?${new URLSearchParams(page)}`);
+  assert.equal(raw.total, 2);
+  assert.deepEqual(raw.items, [{ sys: { id: "ada-second", type: "Entry" }, fields: { title: "Second" } }]);
+  assert.equal(Object.hasOwn(raw, "includes"), false);
+  assert.equal(Object.hasOwn(raw, "errors"), false);
+  assertContractEqual(raw, await delivery.withoutLinkResolution.getEntries(page), toJSON);
+
+  const withInclude = await delivery.getEntries({ ...query, "fields.author.fields.slug": "ada", include: 1 });
+  assert.equal(withInclude.total, 2);
+  assert.deepEqual(withInclude.items.map((item) => item.fields.author.sys.id), ["ada", "ada"]);
+});
+
+test("reference searches reject invalid models, paths, and operators before paging", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("reference-search") });
+  const { delivery } = createClients(baseURL);
+  const targetType = { "fields.author.sys.contentType.sys.id": "author" };
+  const valid = { ...targetType, "fields.author.fields.slug": "ada" };
+  for (const [type, params] of [
+    ["entries", { "fields.author.sys.id": "ada" }],
+    ["entries", { ...valid, content_type: "unknown" }],
+    ["assets", { "fields.author.sys.id": "ada" }],
+    ...[
+      { "fields.author.fields.slug": "ada" },
+      { ...valid, "fields.author.sys.contentType.sys.id": "unknown" },
+      { "fields.author.sys.contentType.sys.id[in]": "author,other" },
+      { ...targetType, "fields.author.fields.unknown": "ada" },
+      { ...targetType, "fields.author.fields.rank[gt]": "invalid" },
+      { ...targetType, "fields.author.fields.bio": "ada" },
+      { ...targetType, "fields.author.fields.slug[all]": "ada" },
+      { ...targetType, "fields.author.fields.slug[match]": "ada" },
+      { ...targetType, "fields.author.fields.mentor.fields.slug": "ada" },
+      { ...targetType, "fields.author.sys.revision": 1 },
+      { "fields.author.sys.id": "bad/id" },
+      { "fields.author.sys.id[gt]": "ada" },
+      { "fields.authors.sys.id": "ada" },
+      { "fields.portrait.sys.id": "ada" },
+      { "fields.title.sys.id": "ada" },
+      { "fields.authors.sys.contentType.sys.id": "author", "fields.authors.fields.slug": "ada" },
+      { "fields.portrait.sys.contentType.sys.id": "author", "fields.portrait.fields.slug": "ada" },
+      { order: "fields.author.sys.id" },
+      {
+        ...valid,
+        "fields.editor.profile.sys.contentType.sys.id": "author",
+        "fields.editor.profile.fields.slug": "bea",
+        "fields.reviewer.sys.contentType.sys.id": "author",
+        "fields.reviewer.fields.slug": "ada",
+      },
+    ].map((query) => ["entries", { content_type: "article", ...query }]),
+  ]) {
+    const query = new URLSearchParams({ ...params, "sys.id": "nonexistent", limit: 0 });
+    assert.equal((await getJSON(baseURL, `${scope}/${type}?${query}`, 400)).sys.id, "InvalidQuery");
+  }
+  await assert.rejects(delivery.getEntries({ content_type: "article", "fields.author.fields.slug": "ada" }),
+    (error) => error.name === "InvalidQuery" && JSON.parse(error.message).status === 400);
+});
+
 test("delivery filters and orders Symbol fields and checks Text field presence", async (t) => {
   const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("search") });
   const { delivery } = createClients(baseURL);

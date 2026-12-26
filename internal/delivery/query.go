@@ -133,7 +133,9 @@ func boundedInteger(name, value string, maximum int) (int, error) {
 
 func parseFilter(name, value string) (filterSpec, error) {
 	field, operator, hasOperator := strings.Cut(name, "[")
-	if !validSearchField(field) {
+	// The content model determines whether fields.* names are field IDs or
+	// reference paths. A path can be longer than an individual field ID.
+	if !strings.HasPrefix(field, "fields.") && !validSearchField(field) {
 		return filterSpec{}, fmt.Errorf("unsupported query option %q", name)
 	}
 	if hasOperator {

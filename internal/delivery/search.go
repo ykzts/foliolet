@@ -43,6 +43,7 @@ type typedField struct {
 	name     string
 	kind     valueKind
 	array    bool
+	linkID   bool
 	property int // index in the properties of the search
 }
 
@@ -58,9 +59,15 @@ type orderKey struct {
 	descending bool
 }
 
-type queryPlan struct {
+type filterPlan struct {
 	search     store.Search
 	conditions []condition
+	properties map[string]int
+}
+
+type queryPlan struct {
+	filterPlan
+	references []referencePlan
 	order      []orderKey
 }
 
@@ -70,27 +77,18 @@ var sysColumns = map[string]store.Column{
 }
 
 func compileQuery(query deliveryQuery, catalog store.Catalog, locale localeSelection) (queryPlan, error) {
+	model, err := searchModel(catalog, query.contentType)
+	if err != nil {
+		return queryPlan{}, err
+	}
 	fields := map[string]typedField{
 		"sys.id": {kind: stringValue}, "sys.createdAt": {kind: dateValue},
 		"sys.updatedAt": {kind: dateValue}, "sys.revision": {kind: integerValue},
 	}
-	if query.contentType != "" {
-		found := false
-		for _, model := range catalog.ContentTypes {
-			if model.ID == query.contentType {
-				found = true
-				for _, field := range model.Fields {
-					fields["fields."+field.ID] = modelField(field)
-				}
-				break
-			}
-		}
-		if !found {
-			return queryPlan{}, fmt.Errorf("unknown content type %q", query.contentType)
-		}
+	for _, field := range model.Fields {
+		fields["fields."+field.ID] = modelField(field)
 	}
-	plan := queryPlan{search: store.Search{ContentType: query.contentType}}
-	properties := make(map[string]int)
+	plan := queryPlan{filterPlan: newFilterPlan(query.contentType)}
 	find := func(name string) (typedField, error) {
 		if strings.HasPrefix(name, "fields.") && query.contentType == "" {
 			return typedField{}, fmt.Errorf("%s requires content_type", name)
@@ -99,17 +97,7 @@ func compileQuery(query deliveryQuery, catalog store.Catalog, locale localeSelec
 		if !found {
 			return typedField{}, fmt.Errorf("unknown field %q for content type %q", name, query.contentType)
 		}
-		index, found := properties[name]
-		if !found {
-			property := store.Property{Column: sysColumns[name]}
-			if id, isField := strings.CutPrefix(name, "fields."); isField {
-				property.Field, property.Locales = id, locale.codes(query.contentType, id)
-			}
-			index = len(plan.search.Properties)
-			properties[name] = index
-			plan.search.Properties = append(plan.search.Properties, property)
-		}
-		field.name, field.property = name, index
+		field.name, field.property = name, plan.property(name, locale)
 		return field, nil
 	}
 
@@ -117,19 +105,22 @@ func compileQuery(query deliveryQuery, catalog store.Catalog, locale localeSelec
 	if query.id != "" {
 		filters = append(slices.Clone(filters), filterSpec{field: "sys.id", operand: query.id})
 	}
+	var referenceFilters []filterSpec
 	for _, filter := range filters {
+		if _, declared := fields[filter.field]; !declared && query.contentType != "" {
+			referenceFilters = append(referenceFilters, filter)
+			continue
+		}
 		field, err := find(filter.field)
 		if err != nil {
 			return queryPlan{}, err
 		}
-		condition, err := compileCondition(field, filter)
-		if err != nil {
+		if err := plan.addFilter(field, filter); err != nil {
 			return queryPlan{}, err
 		}
-		plan.conditions = append(plan.conditions, condition)
-		if texts := condition.texts(); len(texts) > 0 {
-			plan.search.Equalities = append(plan.search.Equalities, store.Equality{Property: field.property, Texts: texts})
-		}
+	}
+	if err := plan.compileReferences(referenceFilters, model, catalog, locale); err != nil {
+		return queryPlan{}, err
 	}
 	order := query.order
 	if len(order) == 0 {
@@ -146,6 +137,48 @@ func compileQuery(query deliveryQuery, catalog store.Catalog, locale localeSelec
 		plan.order = append(plan.order, orderKey{field: field, descending: term.descending})
 	}
 	return plan, nil
+}
+
+func searchModel(catalog store.Catalog, id string) (seed.ContentType, error) {
+	if id == "" {
+		return seed.ContentType{}, nil
+	}
+	for _, model := range catalog.ContentTypes {
+		if model.ID == id {
+			return model, nil
+		}
+	}
+	return seed.ContentType{}, fmt.Errorf("unknown content type %q", id)
+}
+
+func newFilterPlan(contentType string) filterPlan {
+	return filterPlan{search: store.Search{ContentType: contentType}, properties: make(map[string]int)}
+}
+
+func (plan *filterPlan) property(name string, locale localeSelection) int {
+	if index, found := plan.properties[name]; found {
+		return index
+	}
+	property := store.Property{Column: sysColumns[name]}
+	if id, isField := strings.CutPrefix(name, "fields."); isField {
+		property.Field, property.Locales = id, locale.codes(plan.search.ContentType, id)
+	}
+	index := len(plan.search.Properties)
+	plan.properties[name] = index
+	plan.search.Properties = append(plan.search.Properties, property)
+	return index
+}
+
+func (plan *filterPlan) addFilter(field typedField, filter filterSpec) error {
+	condition, err := compileCondition(field, filter)
+	if err != nil {
+		return err
+	}
+	plan.conditions = append(plan.conditions, condition)
+	if texts := condition.texts(); len(texts) > 0 {
+		plan.search.Equalities = append(plan.search.Equalities, store.Equality{Property: field.property, Texts: texts})
+	}
+	return nil
 }
 
 func modelField(field seed.FieldDefinition) typedField {
@@ -207,8 +240,8 @@ func compileCondition(field typedField, filter filterSpec) (condition, error) {
 		}
 	}
 	for _, value := range values {
-		if field.name == "sys.id" && !seed.ValidID(value) {
-			return condition{}, errors.New("sys.id expects valid resource IDs")
+		if (field.name == "sys.id" || field.linkID) && !seed.ValidID(value) {
+			return condition{}, fmt.Errorf("%s expects valid resource IDs", field.name)
 		}
 		parsed, err := parseScalar(field.kind, value)
 		if err != nil {
@@ -247,7 +280,7 @@ func parseScalar(kind valueKind, value string) (scalar, error) {
 
 // texts returns the operands if the condition only matches one of them.
 func (c condition) texts() []string {
-	if c.field.kind != stringValue || c.field.array || (c.operator != "" && c.operator != "in") {
+	if c.field.kind != stringValue || c.field.array || c.field.linkID || (c.operator != "" && c.operator != "in") {
 		return nil
 	}
 	texts := make([]string, 0, len(c.operands))
@@ -262,6 +295,10 @@ func (field typedField) read(candidate store.Candidate) (scalar, bool) {
 	value := candidate.Values[field.property]
 	if !value.Valid {
 		return scalar{}, false
+	}
+	if field.linkID {
+		id := entryLinkID(value.String)
+		return scalar{text: id}, id != ""
 	}
 	if strings.HasPrefix(field.name, "fields.") {
 		return readScalar(field.kind, json.RawMessage(value.String))
@@ -328,6 +365,10 @@ func compareScalars(kind valueKind, a, b scalar) int {
 
 func (c condition) matches(candidate store.Candidate) bool {
 	if c.operator == "exists" {
+		if c.field.linkID {
+			_, present := c.field.read(candidate)
+			return present == c.exists
+		}
 		return candidate.Values[c.field.property].Valid == c.exists
 	}
 
@@ -419,11 +460,15 @@ func selectPage(tx *store.Tx, scope store.Scope, kind store.Kind, query delivery
 	if err != nil {
 		return collection{}, err
 	}
+	candidates = slices.DeleteFunc(candidates, func(candidate store.Candidate) bool { return !plan.matches(candidate) })
+	for _, reference := range plan.references {
+		candidates, err = reference.filter(tx, scope, candidates)
+		if err != nil {
+			return collection{}, err
+		}
+	}
 	var matches []searchMatch
 	for _, candidate := range candidates {
-		if !plan.matches(candidate) {
-			continue
-		}
 		match := searchMatch{id: candidate.ID, keys: make([]orderedValue, 0, len(plan.order))}
 		for _, key := range plan.order {
 			value, present := key.field.read(candidate)
@@ -453,7 +498,7 @@ func selectPage(tx *store.Tx, scope store.Scope, kind store.Kind, query delivery
 	}, nil
 }
 
-func (plan queryPlan) matches(candidate store.Candidate) bool {
+func (plan filterPlan) matches(candidate store.Candidate) bool {
 	for _, condition := range plan.conditions {
 		if !condition.matches(candidate) {
 			return false
