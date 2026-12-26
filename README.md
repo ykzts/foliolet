@@ -88,7 +88,7 @@ environment `main`.
 | --- | --- |
 | Delivery | Published entries and asset metadata, locale fallback, includes, filters and pagination |
 | Management | Seeded catalog lookups, entry and asset metadata drafts, version checks, publish and unpublish |
-| Webhooks | Static entry and asset subscriptions, one delivery attempt per event, and outcome checks |
+| Webhooks | Static entry and asset subscriptions, optional retries and duplicates, and outcome checks |
 | Test controls | Event-specific wait and reset to the startup seed |
 
 Foliolet uses dummy tokens, one seeded environment per process, and in-memory
@@ -315,12 +315,51 @@ The file is a JSON array of named subscriptions.
 Topics use the `ContentManagement.Entry.` or `ContentManagement.Asset.` prefix
 with `create`, `save`, `publish`, `unpublish`, or `delete`. The payload of an
 unpublish or delete event is a `DeletedEntry` or `DeletedAsset` tombstone.
-Foliolet sends each matching event once by HTTP POST after committing the
-update. Seed imports emit no events.
+Foliolet sends each matching event by HTTP POST after committing the update.
+Seed imports emit no events.
 By default, receivers must use loopback addresses. Pass
 `--allow-external-webhooks` to allow other configured destinations. Redirects
-must preserve the origin and POST method. Each request has a two-second
-timeout. Failed deliveries are reported on stderr.
+must preserve the origin and POST method. Failed attempts are reported on
+stderr.
+
+### Retries and duplicates
+
+By default, Foliolet sends each event once per subscription. Add these optional
+settings to a subscription to test how a receiver handles failures and repeated
+events.
+
+| Setting | Value |
+| --- | --- |
+| `retryPolicy` | `none` (default) or `contentful` |
+| `retryDelayMs` | Delay before each retry from 0 to 30000. Requires `contentful`, which defaults to 30000 |
+| `timeoutMs` | Request timeout from 1 to 30000. Defaults to 2000 |
+| `duplicates` | Extra deliveries of the same event after a success, from 0 (default) to 10 |
+
+The `contentful` policy follows the
+[documented default](https://www.contentful.com/developers/docs/extensibility/webhooks/overview/).
+It retries HTTP 429 and 5xx responses up to two more times, about 30 seconds
+apart. Other responses, timeouts, and connection errors are final. Contentful
+allows a receiver 30 seconds to respond, which `"timeoutMs": 30000` reproduces.
+Use a short `retryDelayMs` to keep tests fast.
+
+```json
+[
+  {
+    "name": "rebuild",
+    "url": "http://127.0.0.1:9000/rebuild",
+    "topics": ["ContentManagement.Entry.publish"],
+    "retryPolicy": "contentful",
+    "retryDelayMs": 20,
+    "duplicates": 1
+  }
+]
+```
+
+Every attempt for an event sends the same payload and
+`X-Contentful-Idempotency-Key`. Duplicates follow a successful delivery
+immediately, and each has its own retries. No more duplicates follow one that
+fails. Later events do not wait for a scheduled retry, so a retry can arrive
+after a newer event.
 
 ## Local test controls
 
@@ -328,19 +367,24 @@ The Foliolet-only controls are available over loopback. A successful Management
 write returns an `X-Foliolet-Event` header containing the committed event ID.
 Use `GET /__foliolet/deliveries/<event-id>` to inspect its matching subscriptions
 and their outcomes. The response includes the topic, subscription names, and
-available HTTP status codes. Receiver URLs, headers, and payloads stay private.
+available HTTP status codes. Each subscription lists its `attempts` in order
+with an outcome of `success`, `failed`, or `timeout`, and marks deliberate
+duplicates. Receiver URLs, headers, and payloads stay private.
 
 Add `?wait_ms=1000` to wait up to one second for every matching subscription to
-finish. The upper bound is 5000 milliseconds. An inspection returns `pending`,
-`success`, or `failed`. A wait that expires returns HTTP 408 with `timeout` and
-the latest known outcomes. Events with no subscribers complete immediately.
+finish, including scheduled retries and duplicates. The upper bound is 5000
+milliseconds. An inspection returns `pending`, `success`, or `failed`. A
+subscription succeeds if its last attempt does. A wait that expires returns
+HTTP 408 with `timeout` and the latest known outcomes. Events with no
+subscribers complete immediately.
 
 ```sh
 curl -X POST -H 'X-Foliolet-Control: reset' http://127.0.0.1:8080/__foliolet/reset
 ```
 
-Reset waits for the current HTTP attempt, discards queued work, and restores
-the startup seed and clears event and delivery history in a single transaction.
-It returns HTTP 204 on success. Previous event IDs then return HTTP 404. A
-concurrent mutation or reset can return HTTP 409. New mutations during a reset
-receive HTTP 503. Start a separate Foliolet process per parallel test worker.
+Reset waits for the current HTTP attempt, discards queued work and scheduled
+retries, and restores the startup seed and clears event and delivery history in
+a single transaction. It returns HTTP 204 on success. Previous event IDs then
+return HTTP 404. A concurrent mutation or reset can return HTTP 409. New
+mutations during a reset receive HTTP 503. Start a separate Foliolet process per
+parallel test worker.

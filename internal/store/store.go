@@ -61,9 +61,12 @@ CREATE TABLE events (
 CREATE TABLE deliveries (
 	sequence INTEGER NOT NULL,
 	subscription TEXT NOT NULL,
-	outcome TEXT NOT NULL CHECK (outcome IN ('success', 'failed')),
+	attempt INTEGER NOT NULL CHECK (attempt >= 1),
+	duplicate INTEGER NOT NULL CHECK (duplicate IN (0, 1)),
+	outcome TEXT NOT NULL CHECK (outcome IN ('success', 'failed', 'timeout')),
 	http_status INTEGER NOT NULL,
-	PRIMARY KEY (sequence, subscription),
+	scheduled INTEGER NOT NULL CHECK (scheduled IN (0, 1)),
+	PRIMARY KEY (sequence, subscription, attempt),
 	FOREIGN KEY (sequence) REFERENCES events (sequence)
 ) STRICT, WITHOUT ROWID;
 `

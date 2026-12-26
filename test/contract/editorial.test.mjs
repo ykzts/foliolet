@@ -62,7 +62,10 @@ test("editorial workflow runs twice against the same seed", { timeout: 10000 }, 
     assert.equal(result.status, 200);
     assert.deepEqual(await result.json(), {
       eventId: event, topic, outcome: "success",
-      deliveries: [{ subscription: "editorial-preview", outcome: "success", httpStatus: 204 }],
+      deliveries: [{
+        subscription: "editorial-preview", outcome: "success", httpStatus: 204,
+        attempts: [{ attempt: 1, outcome: "success", httpStatus: 204 }],
+      }],
     });
     return events.get(event);
   }
