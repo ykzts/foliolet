@@ -13,6 +13,7 @@ import (
 
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/server"
+	"github.com/ykzts/foliolet/internal/store"
 )
 
 const usage = "Usage: foliolet serve --seed <path> [--addr <host:port>]"
@@ -57,14 +58,19 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	return server.Run(ctx, server.Options{
 		Addr:  *addr,
 		Ready: stdout,
-		Initialize: func(context.Context) (server.Application, error) {
-			return initialize(*seedPath)
+		Initialize: func(ctx context.Context) (server.Application, error) {
+			return initialize(ctx, *seedPath)
 		},
 	})
 }
 
-func initialize(seedPath string) (server.Application, error) {
-	if _, err := seed.Load(seedPath); err != nil {
+func initialize(ctx context.Context, seedPath string) (server.Application, error) {
+	fixture, err := seed.Load(seedPath)
+	if err != nil {
+		return server.Application{}, err
+	}
+	database, err := store.Open(ctx, fixture)
+	if err != nil {
 		return server.Application{}, err
 	}
 
@@ -72,5 +78,5 @@ func initialize(seedPath string) (server.Application, error) {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	return server.Application{Handler: mux}, nil
+	return server.Application{Handler: mux, Close: database.Close}, nil
 }
