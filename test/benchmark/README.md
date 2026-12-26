@@ -132,7 +132,8 @@ and the seed are those of the first baseline.
 Four processes with 1,000 entries each become ready in under 0.3 seconds and
 together peak below 430 MiB. That is practical on a small CI runner. With
 10,000 entries each, startup took about 2 seconds and the processes needed
-almost 3 GiB. Without the seed digest they take under 1 second and 2 GiB, so shared runners need fewer workers or smaller seeds.
+almost 3 GiB. Without the seed digest they take under 1 second and 2 GiB, so
+shared runners need fewer workers or smaller seeds.
 
 Go benchmarks of the individual steps with the 10,000-entry seed suggest this
 order for changes.
