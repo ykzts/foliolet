@@ -18,6 +18,16 @@ process reloads the seed. After initialization and binding, the process writes
 one line to stdout, for example `FOLIOLET_ADDR=127.0.0.1:49152`.
 `GET /healthz` returns HTTP 204. Send SIGINT or SIGTERM to shut down gracefully.
 
+## Delivery API
+
+Read published entries and assets under `/spaces/<space>/environments/<environment>`.
+The shorthand `/spaces/<space>` uses the environment selected by the seed.
+Responses use the seed's default locale. Asset reads return file metadata.
+
+Entry collections accept an exact `sys.id` filter, which the JavaScript SDK
+uses for `getEntry`. Local clients can send dummy credentials in the header
+or in `access_token`. Other query options return an error.
+
 ## Native seed format
 
 A seed directory contains a required `seed.json` manifest. This example defines
