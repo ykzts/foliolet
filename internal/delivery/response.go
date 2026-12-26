@@ -42,11 +42,13 @@ type resource struct {
 }
 
 type collection struct {
-	Sys   responseSys `json:"sys"`
-	Total int         `json:"total"`
-	Skip  int         `json:"skip"`
-	Limit int         `json:"limit"`
-	Items []resource  `json:"items"`
+	Sys      responseSys        `json:"sys"`
+	Total    int                `json:"total"`
+	Skip     int                `json:"skip"`
+	Limit    int                `json:"limit"`
+	Items    []resource         `json:"items"`
+	Includes *includedResources `json:"includes,omitempty"`
+	Errors   []unresolvedLink   `json:"errors,omitempty"`
 }
 
 type responseSys struct {

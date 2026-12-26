@@ -29,8 +29,11 @@ An explicit empty string, null, zero, or false is returned as supplied.
 file metadata.
 
 Entry collections accept an exact `sys.id` filter, which the JavaScript SDK
-uses for `getEntry`. Local clients can send dummy credentials in the header
-or in `access_token`. Other query options return an error.
+uses for `getEntry`. They include linked published resources one level deep by
+default. Use `include` with an integer from 0 to 10 to set the depth.
+The response keeps links in the fields and reports missing or unpublished
+targets as `notResolvable` errors. Local clients can send dummy credentials in
+the header or in `access_token`. Other query options return an error.
 
 ## Native seed format
 

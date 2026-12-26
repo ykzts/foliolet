@@ -49,9 +49,9 @@ test("delivery clients read the published resource and collection routes", async
     assert.deepEqual(collection.items.map((item) => item.sys.id), ["intro"]);
   }
 
-  assertContractEqual(entry, await delivery.getEntry("intro"), toJSON);
+  assertContractEqual(entry, await delivery.withoutLinkResolution.getEntry("intro"), toJSON);
   assertContractEqual(asset, await delivery.getAsset("intro"), toJSON);
-  assertContractEqual(entries, await delivery.getEntries(), toJSON);
+  assertContractEqual(entries, await delivery.withoutLinkResolution.getEntries(), toJSON);
   assertContractEqual(assets, await delivery.getAssets(), toJSON);
   await getJSON(baseURL, `${scope}/entries/draft`, 404);
   await assert.rejects(delivery.getEntry("draft"), { message: "The resource could not be found." });
@@ -157,4 +157,70 @@ test("fallback and all-locales responses omit a draft-only translation", async (
   const all = await getJSON(baseURL, `${scope}/entries/intro?locale=*`);
   assert.deepEqual(all.fields.title, { "en-US": "Original title" });
   assertContractEqual(all, (await delivery.withAllLocales.getEntries()).items[0], toJSON);
+});
+
+test("link includes follow the selected page, depth, and locale", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("linked") });
+  const path = `${scope}/entries?sys.id=root`;
+  const off = await getJSON(baseURL, `${path}&include=0`);
+  const shallow = await getJSON(baseURL, path);
+  const deep = await getJSON(baseURL, `${path}&include=10`);
+
+  assert.equal(Object.hasOwn(off, "includes"), false);
+  assert.equal(Object.hasOwn(off, "errors"), false);
+  assert.deepEqual(shallow.items, off.items);
+  assert.deepEqual(shallow.includes.Entry.map((item) => item.sys.id), ["child"]);
+  assert.deepEqual(shallow.includes.Asset.map((item) => item.sys.id), ["root"]);
+  assert.deepEqual(deep.includes.Entry.map((item) => item.sys.id), ["child", "grandchild"]);
+  assert.deepEqual(deep.includes.Asset.map((item) => item.sys.id), ["root"]);
+  assert.deepEqual(deep.errors, ["missing", "draft"].map((id) => ({
+    sys: { type: "error", id: "notResolvable" },
+    details: { type: "Link", linkType: "Entry", id },
+  })));
+
+  const allEntries = await getJSON(baseURL, `${scope}/entries`);
+  assert.equal(Object.hasOwn(allEntries.includes, "Entry"), false);
+  assert.deepEqual(allEntries.includes.Asset.map((item) => item.sys.id), ["other-image", "root"]);
+
+  const regional = await getJSON(baseURL, `${path}&locale=en-GB`);
+  assert.deepEqual(regional.includes.Entry.map((item) => item.sys.id), ["regional"]);
+  assert.deepEqual(regional.includes.Asset.map((item) => item.sys.id), ["root"]);
+  const allLocales = await getJSON(baseURL, `${path}&locale=*`);
+  assert.deepEqual(allLocales.includes.Entry.map((item) => item.sys.id).sort(), ["child", "regional"]);
+
+  for (const query of ["include=-1", "include=11", "include=1.5", "include=1&include=2"]) {
+    const invalid = await getJSON(baseURL, `${path}&${query}`, 400);
+    assert.equal(invalid.sys.id, "InvalidQuery");
+  }
+  await getJSON(baseURL, `${scope}/assets?include=1`, 400);
+  await getJSON(baseURL, `${scope}/entries/root?include=1`, 400);
+});
+
+test("SDK link modifiers preserve, resolve, or drop the appropriate links", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("linked") });
+  const { delivery } = createClients(baseURL);
+
+  const off = await delivery.getEntry("root", { include: 0 });
+  assert.equal(off.fields.hero.sys.type, "Link");
+  assert.equal(off.fields.related[0].sys.type, "Link");
+
+  const shallow = await delivery.getEntry("root");
+  assert.equal(shallow.fields.hero.sys.type, "Asset");
+  assert.equal(shallow.fields.related[0].sys.id, "child");
+  assert.equal(shallow.fields.related[0].fields.related[0].sys.type, "Link");
+
+  const deep = await delivery.getEntry("root", { include: 3 });
+  const child = deep.fields.related[0];
+  const grandchild = child.fields.related[0];
+  assert.equal(child.fields.hero, deep.fields.hero);
+  assert.equal(grandchild.sys.id, "grandchild");
+  assert.equal(grandchild.fields.related[0], deep);
+  assert.equal(deep.fields.related[1].sys.id, "missing");
+
+  const raw = await getJSON(baseURL, `${scope}/entries?sys.id=root&include=3`);
+  const unresolved = await delivery.withoutLinkResolution.getEntries({ "sys.id": "root", include: 3 });
+  assertContractEqual(raw, unresolved, toJSON);
+  const resolved = await delivery.withoutUnresolvableLinks.getEntry("root", { include: 3 });
+  assert.deepEqual(resolved.fields.related.map((item) => item.sys.id), ["child"]);
+  assert.equal(resolved.fields.related[0].fields.related[0].fields.related[0], resolved);
 });
