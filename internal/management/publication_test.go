@@ -58,7 +58,11 @@ func TestPublicationEventsRecordOnlyCommittedTransitions(t *testing.T) {
 	call(http.MethodDelete, path+"draft/published", "3", "", http.StatusOK)
 	call(http.MethodDelete, path+"draft/published", "", "", http.StatusNotFound)
 
-	published, err := db.NextEvent(t.Context(), 0)
+	saved, err := db.NextEvent(t.Context(), 0)
+	if err != nil || saved.Topic != "ContentManagement.Entry.save" {
+		t.Fatalf("expected a save after the accepted draft edit, got %+v (%v)", saved, err)
+	}
+	published, err := db.NextEvent(t.Context(), saved.Sequence)
 	if err != nil {
 		t.Fatal(err)
 	}

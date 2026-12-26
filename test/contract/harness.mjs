@@ -8,26 +8,26 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createClient as createDeliveryClient } from "contentful";
 import { createClient as createManagementClient } from "contentful-management";
 
-export async function startFoliolet(t, { seedDirectory } = {}) {
+export async function startFoliolet(t, { seedDirectory, webhooks } = {}) {
   const binary = process.env.FOLIOLET_BIN;
   if (!binary) {
     throw new Error("Set FOLIOLET_BIN to a built Foliolet executable");
   }
 
-  const temporarySeed = seedDirectory
-    ? undefined
-    : await mkdtemp(join(tmpdir(), "foliolet-contract-"));
+  const temporaryDirectory = !seedDirectory || webhooks
+    ? await mkdtemp(join(tmpdir(), "foliolet-contract-"))
+    : undefined;
   let stop;
   t.after(async () => {
     try {
       await stop?.();
     } finally {
-      if (temporarySeed) {
-        await rm(temporarySeed, { recursive: true, force: true });
+      if (temporaryDirectory) {
+        await rm(temporaryDirectory, { recursive: true, force: true });
       }
     }
   });
-  if (temporarySeed) {
+  if (!seedDirectory) {
     const emptySeed = {
       version: 1,
       space: "fixtures",
@@ -35,12 +35,16 @@ export async function startFoliolet(t, { seedDirectory } = {}) {
       locales: [{ code: "en-US", default: true }],
       contentTypes: [],
     };
-    await writeFile(join(temporarySeed, "seed.json"), JSON.stringify(emptySeed));
+    await writeFile(join(temporaryDirectory, "seed.json"), JSON.stringify(emptySeed));
   }
 
-  const child = spawn(resolve(binary), [
-    "serve", "--seed", seedDirectory ?? temporarySeed, "--addr", "127.0.0.1:0",
-  ], { stdio: ["ignore", "pipe", "pipe"] });
+  const args = ["serve", "--seed", seedDirectory ?? temporaryDirectory, "--addr", "127.0.0.1:0"];
+  if (webhooks) {
+    const config = join(temporaryDirectory, "webhooks.json");
+    await writeFile(config, JSON.stringify(webhooks));
+    args.push("--webhooks", config);
+  }
+  const child = spawn(resolve(binary), args, { stdio: ["ignore", "pipe", "pipe"] });
   const closed = new Promise((resolveExit) => {
     child.once("close", (code, signal) => resolveExit({ code, signal }));
   });
@@ -73,7 +77,7 @@ export async function startFoliolet(t, { seedDirectory } = {}) {
       throw new Error(`Foliolet did not report readiness: ${stderr}`);
     }),
   ]);
-  return { baseURL, stop };
+  return { baseURL, stop, readStderr: () => stderr };
 }
 
 async function stopProcess(child, closed) {
