@@ -19,10 +19,15 @@ const (
 	maxIncludeDepth     = 10
 )
 
-// Register adds entry and asset routes with the startup environment as the
+// Register adds entry, asset, and sync routes with the startup environment as the
 // shorthand for paths that omit an environment.
 func Register(mux *http.ServeMux, database *store.Store, library *files.Library, defaultEnvironment string) {
 	api := delivery{database: database, library: library, defaultEnvironment: defaultEnvironment}
+	prefixes := []string{"/spaces/{space}/", "/spaces/{space}/environments/{environment}/"}
+	for _, prefix := range prefixes {
+		mux.HandleFunc("GET "+prefix+"sync", allowAnyOrigin(api.sync))
+		mux.HandleFunc("OPTIONS "+prefix+"sync", preflight)
+	}
 	for _, route := range []struct {
 		path string
 		kind store.Kind
@@ -30,7 +35,7 @@ func Register(mux *http.ServeMux, database *store.Store, library *files.Library,
 		{"entries", store.Entry},
 		{"assets", store.Asset},
 	} {
-		for _, prefix := range []string{"/spaces/{space}/", "/spaces/{space}/environments/{environment}/"} {
+		for _, prefix := range prefixes {
 			handler := allowAnyOrigin(api.handler(route.kind))
 			for _, path := range []string{prefix + route.path, prefix + route.path + "/{id}"} {
 				mux.HandleFunc("GET "+path, handler)
@@ -46,12 +51,17 @@ type delivery struct {
 	defaultEnvironment string
 }
 
+func (api delivery) scope(r *http.Request) store.Scope {
+	scope := store.Scope{Space: r.PathValue("space"), Environment: r.PathValue("environment")}
+	if scope.Environment == "" {
+		scope.Environment = api.defaultEnvironment
+	}
+	return scope
+}
+
 func (api delivery) handler(kind store.Kind) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		scope := store.Scope{Space: r.PathValue("space"), Environment: r.PathValue("environment")}
-		if scope.Environment == "" {
-			scope.Environment = api.defaultEnvironment
-		}
+		scope := api.scope(r)
 		id := r.PathValue("id")
 		query, err := parseQuery(r.URL.RawQuery, kind, id == "")
 		if err != nil {

@@ -40,6 +40,7 @@ const (
 )
 
 // Save creates or replaces a record within its scope and resource namespace.
+// Use SavePublication if the published snapshot changes.
 func (tx *Tx) Save(scope Scope, kind Kind, resource seed.Resource) error {
 	return tx.save(updateResource, scope, kind, resource)
 }

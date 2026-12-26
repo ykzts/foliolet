@@ -23,7 +23,7 @@ const (
 
 	// schemaVersion identifies the stored format. Increase it when the schema,
 	// the encoding of stored values, or the JSON encoding of seed.Seed changes.
-	schemaVersion = 2
+	schemaVersion = 3
 )
 
 // OpenFile opens the database at path and holds it exclusively until Close.

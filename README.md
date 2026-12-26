@@ -149,7 +149,7 @@ environment `main`.
 
 | Area | Local support |
 | --- | --- |
-| Delivery | Published entries, asset metadata and local asset files, locale fallback, includes, filters, field selection and pagination |
+| Delivery | Published entries, asset metadata and local asset files, locale fallback, includes, filters, field selection, pagination and synchronization |
 | Management | Seeded catalog lookups, entry and asset metadata drafts, version checks, publish and unpublish |
 | Webhooks | Entry and asset subscriptions from a file or the Management API, optional retries and duplicates, and outcome checks |
 | Test controls | Event-specific wait and reset to the startup seed |
@@ -259,10 +259,64 @@ selected. An unknown property returns `400 InvalidQuery`, and so does
 As in [Contentful](https://www.contentful.com/developers/docs/references/content-delivery-api/search-parameters/),
 reads of a single entry or asset ignore `select`.
 
+### Synchronization
+
+`GET /spaces/<space>/environments/<environment>/sync` and its shorthand
+`/spaces/<space>/sync` let a client build a local cache and then read only the
+changes. The official Delivery SDK follows the pages itself.
+
+```js
+const initial = await client.sync({ initial: true });
+// Store initial.entries and initial.assets, and keep the token.
+const delta = await client.sync({ nextSyncToken: initial.nextSyncToken });
+// Store delta.entries and delta.assets. Remove delta.deletedEntries and
+// delta.deletedAssets from the cache, and keep delta.nextSyncToken.
+```
+
+Raw HTTP clients request `nextPageUrl` until a page has a `nextSyncUrl`, and
+request that URL later for the changes. These links use the address and the path
+of the current request.
+
+```sh
+curl 'http://127.0.0.1:8080/spaces/fixtures/sync?initial=true&limit=100'
+```
+
+| Option | Value |
+| --- | --- |
+| `initial` | `true` to start without a token |
+| `limit` | Maximum number of items per page, from 1 to 1000. Defaults to 100 |
+| `type` | `all` (default), `Entry`, `Asset`, `Deletion`, `DeletedEntry`, or `DeletedAsset` |
+| `content_type` | ID of a content type in the seed. Requires `type=Entry`, which the SDK adds |
+| `sync_token` | Token from a link. It keeps the other options, so it cannot be combined with them |
+
+Entries and assets always contain the locale maps that `locale=*` returns, and
+links are not included as separate resources. `locale` is not supported.
+A delta contains each resource whose published view changed, once and in its
+latest state. Publishing again returns the resource even if its fields are the
+same. Unpublishing returns a `DeletedEntry` or `DeletedAsset` with only `sys`.
+Draft edits and the deletion of a resource that is already unpublished are not
+changes. A resource that was published and unpublished since the last
+synchronization also appears as deleted, so ignore unknown IDs.
+
+An initial synchronization leaves out earlier deletions unless `type` selects
+them. With `type=Entry` or `type=Asset`, deltas do not report deletions either.
+
+The pages of a synchronization cover the changes committed before its first page.
+A resource that changes while a client reads the pages can be missing from the
+remaining ones, and its latest state arrives with the next synchronization. To
+get it, request the `nextSyncUrl` once more.
+
+Tokens do not expire, but a [reset](#local-test-controls) invalidates them.
+So does a restart, unless a [database file](#keep-state-across-restarts) keeps the
+state. An invalid token returns `400 InvalidQuery`. Discard the cache then and
+start again with `initial=true`. The SDK reports the status of this error as
+`error.response.status`.
+
 ### Browser applications
 
-Client-side code on any origin can read entries and assets, for example with
-the official Delivery SDK on a development server at `http://localhost:3000`.
+Client-side code on any origin can read entries, assets, and sync pages, for
+example with the official Delivery SDK on a development server at
+`http://localhost:3000`.
 Every response to these reads, including an error, allows all origins. Preflight
 requests succeed for `GET` and `HEAD` with the headers that the SDK uses:
 `Authorization`, `Content-Type`, `X-Contentful-User-Agent`,
@@ -730,8 +784,9 @@ curl -X POST -H 'X-Foliolet-Control: reset' http://127.0.0.1:8080/__foliolet/res
 ```
 
 Reset waits for the current HTTP attempt, discards queued work and scheduled
-retries, restores the startup seed and Webhook definitions, and clears event
-and delivery history in a single transaction. It returns HTTP 204 on success.
+retries, restores the startup seed and Webhook definitions, clears event and
+delivery history, and invalidates [sync tokens](#synchronization) in a single
+transaction. It returns HTTP 204 on success.
 Previous event IDs then return HTTP 404. A concurrent mutation or reset can
 return HTTP 409. New mutations during a reset receive HTTP 503. Start a separate
 Foliolet process per parallel test worker.

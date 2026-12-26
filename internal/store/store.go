@@ -20,6 +20,7 @@ CREATE TABLE catalogs (
 	locales TEXT NOT NULL,
 	content_types TEXT NOT NULL,
 	seed_digest TEXT NOT NULL,
+	sync_key TEXT NOT NULL,
 	PRIMARY KEY (space, environment)
 ) STRICT, WITHOUT ROWID;
 
@@ -47,6 +48,20 @@ CREATE TABLE resources (
   (published IS NOT NULL AND published_version IS NOT NULL AND published_at IS NOT NULL AND
    first_published_at IS NOT NULL))
 ) STRICT, WITHOUT ROWID;
+
+CREATE TABLE changes (
+	sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+	space TEXT NOT NULL,
+	environment TEXT NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('Entry', 'Asset')),
+	id TEXT NOT NULL,
+	content_type TEXT NOT NULL,
+	revision INTEGER NOT NULL,
+	first_published_at TEXT NOT NULL,
+	deleted_at TEXT,
+	UNIQUE (space, environment, kind, id),
+	FOREIGN KEY (space, environment) REFERENCES catalogs (space, environment)
+) STRICT;
 
 CREATE TABLE webhooks (
 	position INTEGER PRIMARY KEY,
@@ -226,8 +241,8 @@ func (tx *Tx) importSeed(data *seed.Seed) error {
 		}
 	}
 	if _, err := tx.sql.ExecContext(tx.ctx, `
-		INSERT INTO catalogs (space, environment, locales, content_types, seed_digest)
-		VALUES (?, ?, ?, ?, ?)`, scope.Space, scope.Environment, string(locales), string(contentTypes), digest); err != nil {
+		INSERT INTO catalogs (space, environment, locales, content_types, seed_digest, sync_key)
+		VALUES (?, ?, ?, ?, ?, ?)`, scope.Space, scope.Environment, string(locales), string(contentTypes), digest, rand.Text()); err != nil {
 		return fmt.Errorf("import catalog %q/%q: %w", scope.Space, scope.Environment, err)
 	}
 	for _, group := range []struct {
@@ -243,7 +258,7 @@ func (tx *Tx) importSeed(data *seed.Seed) error {
 			}
 		}
 	}
-	return nil
+	return tx.recordPublished(scope)
 }
 
 func (tx *Tx) Catalog(scope Scope) (Catalog, error) {
