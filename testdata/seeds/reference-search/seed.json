@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "space": "fixtures",
+  "environment": "main",
+  "locales": [
+    {"code": "en-US", "default": true},
+    {"code": "en-GB", "fallback": "en-US"},
+    {"code": "cy", "fallback": "en-GB"}
+  ],
+  "contentTypes": [
+    {
+      "id": "article",
+      "fields": [
+        {"id": "title", "type": "Symbol"},
+        {"id": "author", "type": "Link", "linkType": "Entry", "localized": true},
+        {"id": "editor.profile", "type": "Link", "linkType": "Entry"},
+        {"id": "reviewer", "type": "Link", "linkType": "Entry"},
+        {"id": "authors", "type": "Array", "items": {"type": "Link", "linkType": "Entry"}},
+        {"id": "portrait", "type": "Link", "linkType": "Asset"}
+      ]
+    },
+    {
+      "id": "author",
+      "fields": [
+        {"id": "slug", "type": "Symbol", "localized": true},
+        {"id": "name.short", "type": "Symbol"},
+        {"id": "rank", "type": "Integer"},
+        {"id": "tags", "type": "Array", "items": {"type": "Symbol"}},
+        {"id": "bio", "type": "Text"},
+        {"id": "mentor", "type": "Link", "linkType": "Entry"}
+      ]
+    },
+    {"id": "other", "fields": [{"id": "slug", "type": "Symbol"}]}
+  ],
+  "entries": [
+    {
+      "id": "ada",
+      "contentType": "author",
+      "status": "changed",
+      "fields": {"slug": {"en-US": "ada-draft"}},
+      "publishedFields": {
+        "slug": {"en-US": "ada", "en-GB": "ada-uk"},
+        "name.short": {"en-US": "Ada", "en-GB": "ignored"},
+        "rank": {"en-US": 8},
+        "tags": {"en-US": ["go", "web"]}
+      }
+    },
+    {
+      "id": "bea", "contentType": "author", "status": "published",
+      "fields": {"slug": {"en-US": "bea"}, "name.short": {"en-US": "Bea"}, "rank": {"en-US": 3}}
+    },
+    {"id": "unpublished", "contentType": "author", "fields": {"slug": {"en-US": "ada"}}},
+    {"id": "wrong", "contentType": "other", "status": "published", "fields": {"slug": {"en-US": "ada"}}},
+    {
+      "id": "ada-first", "contentType": "article", "status": "published",
+      "fields": {
+        "title": {"en-US": "First"},
+        "author": {"en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "ada"}}},
+        "editor.profile": {"en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "bea"}}},
+        "reviewer": {"en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "ada"}}}
+      }
+    },
+    {
+      "id": "ada-second", "contentType": "article", "status": "published",
+      "fields": {
+        "title": {"en-US": "Second"},
+        "author": {"en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "ada"}}, "en-GB": null},
+        "editor.profile": {"en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "ada"}}}
+      }
+    },
+    {
+      "id": "bea-story", "contentType": "article", "status": "published",
+      "fields": {
+        "author": {
+          "en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "bea"}},
+          "en-GB": {"sys": {"type": "Link", "linkType": "Entry", "id": "ada"}}
+        },
+        "editor.profile": {"en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "bea"}}}
+      }
+    },
+    {
+      "id": "draft-link", "contentType": "article", "status": "published",
+      "fields": {"author": {"en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "unpublished"}}}}
+    },
+    {
+      "id": "missing-link", "contentType": "article", "status": "published",
+      "fields": {"author": {"en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "missing"}}}}
+    },
+    {
+      "id": "wrong-type", "contentType": "article", "status": "published",
+      "fields": {"author": {"en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "wrong"}}}}
+    },
+    {"id": "without-author", "contentType": "article", "status": "published"}
+  ]
+}

@@ -224,6 +224,30 @@ As in [Contentful](https://www.contentful.com/developers/docs/references/content
 Field comparisons use the values that the selected locale returns. When
 requesting `locale=*`, comparisons use the default locale.
 
+Entry collections can filter by a single Entry link on the source content
+type. Use `fields.<link>.sys.id` to compare the ID stored in the link. It
+supports the same operators as `sys.id` and can match a link to a missing or
+unpublished entry.
+
+| Query | Matches |
+| --- | --- |
+| `content_type=article&fields.author.sys.id=ada` | Articles linked to the entry with ID `ada` |
+| `content_type=article&fields.author.sys.contentType.sys.id=author&fields.author.fields.slug=ada` | Articles linked to a published `author` entry whose slug is `ada` |
+
+To search fields of a linked entry, specify its content type with
+`fields.<link>.sys.contentType.sys.id=<type>` using equality. Apply the
+operators listed above for each target field's type. A query can search up to
+two distinct reference fields and combine multiple target filters on each.
+Direct link ID filters do not count toward this limit. Both the link and
+target fields use the requested locale and its fallback. A missing or
+unpublished target fails a reference search even when the target filter uses
+`[ne]`, `[nin]`, or `[exists]=false`.
+
+Arrays of links, Asset links, paths through multiple links, and ordering by
+linked properties return `400 InvalidQuery`. Reference matching works with
+`include=0` and with selections that omit the link. The collection's `total`
+counts the matches before paging.
+
 Dates in fields and queries are ISO 8601 and can omit the time, the seconds, or
 the zone, as in `2024-01-01`, `2024-01-01T10:00`, and `2024-01-01T10:00+09:00`.
 As in [Contentful](https://www.contentful.com/developers/docs/references/content-management-api/overview/),
