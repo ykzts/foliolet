@@ -40,17 +40,24 @@ func (s *Store) EventReady() <-chan struct{} {
 }
 
 // Delivery records the outcome of one dispatch attempt without request data.
+// Attempt counts from one for each event and subscription. Duplicate marks a
+// deliberate replay after a success, including retries of that replay.
 type Delivery struct {
-	Sequence     int64  `json:"-"`
-	Subscription string `json:"subscription"`
-	Outcome      string `json:"outcome"`
-	HTTPStatus   int    `json:"httpStatus,omitempty"`
+	Sequence     int64
+	Subscription string
+	Attempt      int
+	Duplicate    bool
+	Outcome      string
+	HTTPStatus   int
+	// Scheduled reports that a further attempt follows this one.
+	Scheduled bool
 }
 
 func (s *Store) RecordDelivery(ctx context.Context, delivery Delivery) error {
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO deliveries (sequence, subscription, outcome, http_status)
-		VALUES (?, ?, ?, ?)`, delivery.Sequence, delivery.Subscription, delivery.Outcome, delivery.HTTPStatus)
+		INSERT INTO deliveries (sequence, subscription, attempt, duplicate, outcome, http_status, scheduled)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, delivery.Sequence, delivery.Subscription, delivery.Attempt,
+		delivery.Duplicate, delivery.Outcome, delivery.HTTPStatus, delivery.Scheduled)
 	if err != nil {
 		return fmt.Errorf("record delivery for event %d: %w", delivery.Sequence, err)
 	}
@@ -77,12 +84,13 @@ func (s *Store) ParseEventID(id string) (int64, bool) {
 }
 
 // Deliveries reads the topic and completed attempts for an event in one
-// snapshot. It omits the event payload and all request metadata.
+// snapshot, ordered by attempt for each subscription. It omits the event payload and all request metadata.
 func (s *Store) Deliveries(ctx context.Context, sequence int64) (string, []Delivery, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT events.topic, deliveries.subscription, deliveries.outcome, deliveries.http_status
+		SELECT events.topic, deliveries.subscription, deliveries.attempt, deliveries.duplicate,
+			deliveries.outcome, deliveries.http_status, deliveries.scheduled
 		FROM events LEFT JOIN deliveries USING (sequence)
-		WHERE events.sequence = ? ORDER BY deliveries.subscription`, sequence)
+		WHERE events.sequence = ? ORDER BY deliveries.subscription, deliveries.attempt`, sequence)
 	if err != nil {
 		return "", nil, err
 	}
@@ -92,13 +100,15 @@ func (s *Store) Deliveries(ctx context.Context, sequence int64) (string, []Deliv
 	var deliveries []Delivery
 	for rows.Next() {
 		var subscription, outcome *string
-		var status *int
-		if err := rows.Scan(&topic, &subscription, &outcome, &status); err != nil {
+		var attempt, status *int
+		var duplicate, scheduled *bool
+		if err := rows.Scan(&topic, &subscription, &attempt, &duplicate, &outcome, &status, &scheduled); err != nil {
 			return "", nil, err
 		}
 		if subscription != nil {
 			deliveries = append(deliveries, Delivery{
-				Sequence: sequence, Subscription: *subscription, Outcome: *outcome, HTTPStatus: *status,
+				Sequence: sequence, Subscription: *subscription, Attempt: *attempt, Duplicate: *duplicate,
+				Outcome: *outcome, HTTPStatus: *status, Scheduled: *scheduled,
 			})
 		}
 	}

@@ -33,7 +33,7 @@ func TestResetRestoresSeedAndClearsEventHistory(t *testing.T) {
 		if err != nil || event.Sequence != int64(run+1) {
 			t.Fatalf("run %d: expected a new event sequence, got %+v (%v)", run+1, event, err)
 		}
-		if err := db.RecordDelivery(ctx, Delivery{Sequence: event.Sequence, Subscription: "unavailable", Outcome: "failed"}); err != nil {
+		if err := db.RecordDelivery(ctx, Delivery{Sequence: event.Sequence, Subscription: "unavailable", Attempt: 1, Outcome: "failed"}); err != nil {
 			t.Fatal(err)
 		}
 

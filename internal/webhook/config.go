@@ -10,12 +10,28 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
+)
+
+const (
+	defaultTimeout = 2 * time.Second
+	maxTimeout     = 30 * time.Second
+	maxDuplicates  = 10
+
+	// Contentful retries HTTP 429 and 5xx responses up to two more times,
+	// about 30 seconds apart. It does not retry requests that time out.
+	contentfulRetries    = 2
+	contentfulRetryDelay = 30 * time.Second
 )
 
 type subscription struct {
-	name   string
-	target *url.URL
-	topics map[string]bool
+	name       string
+	target     *url.URL
+	topics     map[string]bool
+	timeout    time.Duration
+	retries    int
+	retryDelay time.Duration
+	duplicates int
 }
 
 type Config struct {
@@ -30,9 +46,13 @@ func Load(path string, allowExternal bool) (Config, error) {
 	defer file.Close()
 
 	var input []struct {
-		Name   string   `json:"name"`
-		URL    string   `json:"url"`
-		Topics []string `json:"topics"`
+		Name         string   `json:"name"`
+		URL          string   `json:"url"`
+		Topics       []string `json:"topics"`
+		TimeoutMS    *int64   `json:"timeoutMs"`
+		RetryPolicy  string   `json:"retryPolicy"`
+		RetryDelayMS *int64   `json:"retryDelayMs"`
+		Duplicates   int      `json:"duplicates"`
 	}
 	decoder := json.NewDecoder(file)
 	decoder.DisallowUnknownFields()
@@ -73,7 +93,36 @@ func Load(path string, allowExternal bool) (Config, error) {
 		if len(topics) == 0 {
 			return Config{}, fmt.Errorf("webhook subscription %d must select at least one topic", i+1)
 		}
-		config.subscriptions = append(config.subscriptions, subscription{name: entry.Name, target: target, topics: topics})
+		subscription := subscription{
+			name: entry.Name, target: target, topics: topics,
+			timeout: defaultTimeout, duplicates: entry.Duplicates,
+		}
+		switch entry.RetryPolicy {
+		case "", "none":
+			if entry.RetryDelayMS != nil {
+				return Config{}, fmt.Errorf("webhook subscription %d sets retryDelayMs without a retry policy", i+1)
+			}
+		case "contentful":
+			subscription.retries, subscription.retryDelay = contentfulRetries, contentfulRetryDelay
+		default:
+			return Config{}, fmt.Errorf("webhook subscription %d has an unsupported retryPolicy", i+1)
+		}
+		if delay := entry.RetryDelayMS; delay != nil {
+			if *delay < 0 || *delay > contentfulRetryDelay.Milliseconds() {
+				return Config{}, fmt.Errorf("webhook subscription %d must set retryDelayMs between 0 and %d", i+1, contentfulRetryDelay.Milliseconds())
+			}
+			subscription.retryDelay = time.Duration(*delay) * time.Millisecond
+		}
+		if timeout := entry.TimeoutMS; timeout != nil {
+			if *timeout < 1 || *timeout > maxTimeout.Milliseconds() {
+				return Config{}, fmt.Errorf("webhook subscription %d must set timeoutMs between 1 and %d", i+1, maxTimeout.Milliseconds())
+			}
+			subscription.timeout = time.Duration(*timeout) * time.Millisecond
+		}
+		if entry.Duplicates < 0 || entry.Duplicates > maxDuplicates {
+			return Config{}, fmt.Errorf("webhook subscription %d must set duplicates between 0 and %d", i+1, maxDuplicates)
+		}
+		config.subscriptions = append(config.subscriptions, subscription)
 		names[entry.Name] = true
 	}
 	return config, nil

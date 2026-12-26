@@ -71,8 +71,8 @@ test("loopback controls wait for specific outcomes and reset queued jobs between
   assert.equal(waiting.status, 408);
   assert.deepEqual(await waiting.json(), {
     eventId: first, topic: topic("publish"), outcome: "timeout", deliveries: [
-      { subscription: "observer", outcome: "pending" },
-      { subscription: "failure", outcome: "pending" },
+      { subscription: "observer", outcome: "pending", attempts: [] },
+      { subscription: "failure", outcome: "pending", attempts: [] },
     ],
   });
 
@@ -137,8 +137,14 @@ test("loopback controls wait for specific outcomes and reset queued jobs between
   const payload = await outcome.json();
   assert.deepEqual(payload, {
     eventId: second, topic: topic("publish"), outcome: "failed", deliveries: [
-      { subscription: "observer", outcome: "success", httpStatus: 204 },
-      { subscription: "failure", outcome: "failed", httpStatus: 503 },
+      {
+        subscription: "observer", outcome: "success", httpStatus: 204,
+        attempts: [{ attempt: 1, outcome: "success", httpStatus: 204 }],
+      },
+      {
+        subscription: "failure", outcome: "failed", httpStatus: 503,
+        attempts: [{ attempt: 1, outcome: "failed", httpStatus: 503 }],
+      },
     ],
   });
   assert.deepEqual(received, [
