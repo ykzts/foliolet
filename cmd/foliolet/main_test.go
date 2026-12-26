@@ -19,6 +19,7 @@ func TestServeRejectsInvalidStateOptions(t *testing.T) {
 		{"empty import", []string{"--import", ""}, "--seed or --import must have a nonempty value"},
 		{"empty database", []string{"--seed", "a", "--database", ""}, "--database must have a nonempty value"},
 		{"reset without a database", []string{"--seed", "a", "--reset-database"}, "--reset-database requires --database"},
+		{"allowed host with a port", []string{"--seed", "a", "--allow-host", "foliolet.example:8080"}, "without a scheme, port, or wildcard"},
 		{"missing file", []string{"--import", "testdata/missing.json"}, "missing.json: no such file"},
 		{"directory", []string{"--import", "."}, "expected a regular JSON file"},
 	} {

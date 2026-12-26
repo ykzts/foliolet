@@ -21,8 +21,12 @@ const mediaType = "application/vnd.contentful.management.v1+json"
 
 // Handler selects CMA for Management SDK requests or an explicit CMA media
 // type. Delivery shares the entry and asset GET paths and handles other requests.
-func Handler(next http.Handler, database *store.Store, defaultEnvironment string, allowExternalWebhooks bool) http.Handler {
-	api := management{database: database, defaultEnvironment: defaultEnvironment, allowExternalWebhooks: allowExternalWebhooks}
+// Hosts that could be public domains must be listed in allowedHosts.
+func Handler(next http.Handler, database *store.Store, defaultEnvironment string, allowExternalWebhooks bool, allowedHosts ...string) http.Handler {
+	api := management{
+		database: database, defaultEnvironment: defaultEnvironment,
+		allowExternalWebhooks: allowExternalWebhooks, allowedHosts: allowedHosts,
+	}
 	mux := http.NewServeMux()
 	const environment = "/spaces/{space}/environments/{environment}"
 	mux.HandleFunc("GET /spaces/{space}", api.lookupSpace)
@@ -62,6 +66,10 @@ func Handler(next http.Handler, database *store.Store, defaultEnvironment string
 			strings.Contains(sdk, "sdk contentful-management-plain.js/") ||
 			strings.Contains(r.Header.Get("Accept"), mediaType) ||
 			strings.Contains(r.Header.Get("Content-Type"), mediaType) {
+			if err := api.checkCaller(r); err != nil {
+				writeError(w, err)
+				return
+			}
 			mux.ServeHTTP(w, r)
 			return
 		}
@@ -73,6 +81,7 @@ type management struct {
 	database              *store.Store
 	defaultEnvironment    string
 	allowExternalWebhooks bool
+	allowedHosts          []string
 }
 
 type action func(*store.Tx, store.Scope, store.Catalog) (int, any, error)
@@ -196,6 +205,10 @@ func (err *apiError) Error() string { return err.message }
 
 func invalid(message string) *apiError {
 	return &apiError{status: http.StatusBadRequest, kind: "BadRequest", message: message}
+}
+
+func forbidden(message string) *apiError {
+	return &apiError{status: http.StatusForbidden, kind: "AccessDenied", message: message}
 }
 
 func conflict(message string) *apiError {

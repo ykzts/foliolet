@@ -309,6 +309,13 @@ header.
 Raw HTTP clients can select it by sending
 `Accept: application/vnd.contentful.management.v1+json`.
 
+The Management API returns `403 AccessDenied` for requests that a web page
+could send without your consent. An `Origin` header must name a loopback host or
+the same host and port as the request. The `Host` header must be an IP address,
+`localhost` or a name below it, a name without a dot such as a Compose service,
+or `host.docker.internal`. To use another host name, pass `--allow-host <name>`
+without a port. Repeat the option to allow several names.
+
 Supply `X-Contentful-Content-Type` to create an entry. A collection POST
 generates an ID, and a PUT to an unused entry ID uses that ID. Send the
 current `X-Contentful-Version` to replace an existing draft. A stale version

@@ -49,6 +49,7 @@ func TestAssetWritesAcceptOnlyAvailableFileMetadata(t *testing.T) {
 			id := strings.ReplaceAll(tc.name, " ", "-")
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodPut,
 				"/spaces/fixtures/environments/main/assets/"+id, strings.NewReader(tc.body))
+			req.Host = "localhost"
 			req.Header.Set("Accept", mediaType)
 			result := httptest.NewRecorder()
 			handler.ServeHTTP(result, req)
