@@ -15,6 +15,7 @@ cleanup() {
 trap cleanup EXIT
 
 seed=${2:-"$(dirname "${BASH_SOURCE[0]}")/../testdata/seeds/empty"}
+touch "$workdir/stdout" "$workdir/stderr"
 "$binary" serve --seed "$seed" --addr 127.0.0.1:0 >"$workdir/stdout" 2>"$workdir/stderr" &
 pid=$!
 
