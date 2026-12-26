@@ -1,4 +1,5 @@
-// Package control serves Foliolet's test controls, by default only to loopback clients.
+// Package control serves Foliolet's health checks to every client and its test
+// controls, by default only to loopback clients.
 package control
 
 import (
@@ -7,6 +8,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/ykzts/foliolet/internal/management"
 	"github.com/ykzts/foliolet/internal/seed"
@@ -21,6 +23,7 @@ type controls struct {
 	allowExternal bool
 	allowedHosts  []string
 	mutations     sync.RWMutex
+	resetting     atomic.Bool
 }
 
 func Handler(next http.Handler, db *store.Store, fixture *seed.Seed, dispatcher *webhook.Dispatcher, allowExternal bool, allowedHosts ...string) http.Handler {
@@ -28,13 +31,19 @@ func Handler(next http.Handler, db *store.Store, fixture *seed.Seed, dispatcher 
 		db: db, fixture: fixture, dispatcher: dispatcher,
 		allowExternal: allowExternal, allowedHosts: allowedHosts,
 	}
+	return api.handler(next)
+}
+
+func (api *controls) handler(next http.Handler) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+livezPath, api.livez)
+	mux.HandleFunc("GET "+ReadyzPath, api.readyz)
 	mux.HandleFunc("GET /__foliolet/deliveries/{event}", api.deliveries)
 	mux.HandleFunc("POST /__foliolet/reset", api.reset)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/__foliolet/") {
 			w.Header().Set("Cache-Control", "no-store")
-			if !api.accepts(r) {
+			if r.URL.Path != livezPath && r.URL.Path != ReadyzPath && !api.accepts(r) {
 				http.NotFound(w, r)
 				return
 			}
@@ -92,6 +101,8 @@ func (api *controls) reset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer api.mutations.Unlock()
+	api.resetting.Store(true)
+	defer api.resetting.Store(false)
 
 	err := api.dispatcher.WithPaused(func() error {
 		return api.db.Reset(r.Context(), api.fixture)

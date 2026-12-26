@@ -117,8 +117,11 @@ test("loopback controls wait for specific outcomes and reset queued jobs between
   assert.equal(gate, true);
   assert.equal(resetDone, false);
   assert.equal((await request(baseURL, path)).status, 200);
+  assert.equal((await request(baseURL, "/__foliolet/readyz")).status, 503);
+  assert.equal((await request(baseURL, "/__foliolet/livez")).status, 204);
   release.resolve();
   assert.equal((await reset).status, 204);
+  assert.equal((await request(baseURL, "/__foliolet/readyz")).status, 204);
   assert.equal((await request(baseURL, path, { headers: cma })).status, 404);
   assert.equal((await request(baseURL, path)).status, 404);
   assert.equal((await request(baseURL, control(first))).status, 404);
