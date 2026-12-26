@@ -25,6 +25,7 @@ type deliveryQuery struct {
 	contentType string
 	filters     []filterSpec
 	order       []sortSpec
+	selected    []string
 }
 
 type filterSpec struct {
@@ -100,6 +101,15 @@ func parseQuery(raw string, kind store.Kind, collection bool) (deliveryQuery, er
 				}
 				parsed.order = append(parsed.order, sortSpec{field: field, descending: descending})
 			}
+		case name == "select":
+			// Contentful ignores select when reading a single resource.
+			if !collection {
+				continue
+			}
+			if value == "" {
+				return deliveryQuery{}, errors.New("select expects a list of properties")
+			}
+			parsed.selected = strings.Split(value, ",")
 		case collection:
 			filter, err := parseFilter(name, value)
 			if err != nil {

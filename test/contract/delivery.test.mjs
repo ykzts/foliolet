@@ -340,3 +340,102 @@ test("invalid filters, orders, and pagination fail explicitly", async (t) => {
   await assert.rejects(delivery.getEntries({ content_type: "article", "fields.rank[gte]": "bad" }),
     (error) => error.name === "InvalidQuery" && JSON.parse(error.message).status === 400);
 });
+
+test("select returns only the chosen properties", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("search") });
+  const { delivery } = createClients(baseURL);
+
+  const ids = await delivery.getEntries({ content_type: "article", select: ["sys.id"] });
+  assert.equal(ids.total, 4);
+  assert.deepEqual(toJSON(ids.items), ["alpha", "beta", "delta", "gamma"].map((id) => ({
+    sys: { id, type: "Entry" },
+  })));
+
+  const query = {
+    content_type: "article",
+    select: ["fields.slug", "fields.note"],
+    "fields.rank": 20,
+    order: ["-fields.released"],
+    skip: 1,
+    limit: 2,
+  };
+  const page = await delivery.getEntries(query);
+  assert.deepEqual([page.total, page.skip, page.limit], [3, 1, 2]);
+  assert.deepEqual(toJSON(page.items), [
+    { sys: { id: "delta", type: "Entry" }, fields: { slug: "guide" } },
+    { sys: { id: "beta", type: "Entry" }, fields: { slug: "catalog", note: null } },
+  ]);
+  assert.equal((await delivery.getEntries({ ...query, locale: "en-GB" })).items[1].fields.slug, "catalogue");
+  assert.deepEqual((await delivery.withAllLocales.getEntries(query)).items[1].fields.slug, {
+    "en-US": "catalog", "en-GB": "catalogue",
+  });
+
+  const path = `${scope}/entries?content_type=article&sys.id=beta`;
+  const [whole] = (await getJSON(baseURL, path)).items;
+  assert.deepEqual((await getJSON(baseURL, `${path}&select=sys,fields`)).items, [whole]);
+  assert.deepEqual((await getJSON(baseURL, `${path}&select=sys`)).items, [{ sys: whole.sys }]);
+  assert.deepEqual((await getJSON(baseURL, `${path}&select=fields,fields.slug`)).items, [{ fields: whole.fields }]);
+  assert.deepEqual((await getJSON(baseURL, `${path}&select=sys.contentType`)).items, [
+    { sys: { contentType: whole.sys.contentType } },
+  ]);
+  const sparse = `${scope}/entries?content_type=article&sys.id=alpha`;
+  assert.deepEqual((await getJSON(baseURL, `${sparse}&select=sys.id,fields.note`)).items, [{ sys: { id: "alpha" } }]);
+  assert.deepEqual((await getJSON(baseURL, `${sparse}&select=sys.locale&locale=*`)).items, [{}]);
+  assert.deepEqual(
+    await getJSON(baseURL, `${scope}/entries/beta?select=sys.id`),
+    await getJSON(baseURL, `${scope}/entries/beta`),
+  );
+});
+
+test("select includes only the links of the chosen fields", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("linked") });
+  const { delivery } = createClients(baseURL);
+  const query = { content_type: "article", "sys.id": "root" };
+
+  const hero = await delivery.getEntries({ ...query, select: ["fields.hero"] });
+  assert.deepEqual(Object.keys(hero.items[0].fields), ["hero"]);
+  assert.equal(hero.items[0].fields.hero.sys.type, "Asset");
+  assert.deepEqual(hero.includes.Asset.map((item) => item.sys.id), ["root"]);
+  assert.equal(Object.hasOwn(hero.includes, "Entry"), false);
+  assert.equal(hero.errors, undefined);
+
+  const related = await delivery.getEntries({ ...query, select: ["fields.related"] });
+  assert.equal(Object.hasOwn(related.includes, "Asset"), false);
+  assert.deepEqual(related.includes.Entry.map((item) => item.sys.id), ["child"]);
+  assert.equal(related.includes.Entry[0].fields.hero.sys.id, "root");
+  assert.deepEqual(related.errors.map((item) => item.details.id), ["missing", "draft"]);
+
+  const ids = await getJSON(baseURL, `${scope}/entries?content_type=article&select=sys.id`);
+  assert.equal(Object.hasOwn(ids, "includes"), false);
+  assert.equal(Object.hasOwn(ids, "errors"), false);
+});
+
+test("select applies to asset collections without a content type", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("populated") });
+  const { delivery } = createClients(baseURL);
+  const assets = await delivery.getAssets({ select: ["fields.title"] });
+  assert.deepEqual(toJSON(assets.items), [
+    { sys: { id: "intro", type: "Asset" }, fields: { title: "Sample image" } },
+  ]);
+  await getJSON(baseURL, `${scope}/assets?select=sys.contentType`, 400);
+  await getJSON(baseURL, `${scope}/assets?select=fields.slug`, 400);
+});
+
+test("invalid selections fail explicitly", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("search") });
+  for (const [query, reason] of [
+    ["select=sys.id", /content_type/],
+    ["content_type=article&select=", /list of properties/],
+    ["content_type=article&select=sys.id,", /""/],
+    ["content_type=article&select=fields.unknown", /"fields\.unknown"/],
+    ["content_type=article&select=fields.slug.en-US", /"fields\.slug\.en-US"/],
+    ["content_type=article&select=sys.unknown", /"sys\.unknown"/],
+    ["content_type=article&select=metadata.tags", /"metadata\.tags"/],
+    [`content_type=article&select=${Array(101).fill("sys.id")}`, /at most 100/],
+  ]) {
+    const response = await getJSON(baseURL, `${scope}/entries?${query}`, 400);
+    assert.equal(response.sys.id, "InvalidQuery");
+    assert.match(response.details.reason, reason);
+  }
+  await getJSON(baseURL, `${scope}/entries?content_type=article&select=${Array(100).fill("sys.id")}`);
+});

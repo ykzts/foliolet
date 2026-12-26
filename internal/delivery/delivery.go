@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/ykzts/foliolet/internal/store"
@@ -75,12 +76,17 @@ func (api delivery) handler(kind store.Kind) http.HandlerFunc {
 			if err != nil {
 				return err
 			}
+			selected, err := compileSelection(query, kind, catalog)
+			if err != nil {
+				return fmt.Errorf("%w: %s", errInvalidSearch, err)
+			}
+			selected.narrowFields(page.Items)
 			page.Includes, page.Errors, err = collectIncludes(tx, scope, page.Items, query.include, locale)
 			if err != nil {
 				return err
 			}
-			result = page
-			return nil
+			result, err = selected.apply(page)
+			return err
 		})
 		switch {
 		case errors.Is(err, errInvalidSearch):
