@@ -63,6 +63,30 @@ func TestOpenRejectsUnavailableFiles(t *testing.T) {
 	}
 }
 
+func TestCheckDownload(t *testing.T) {
+	directory := t.TempDir()
+	for name, content := range map[string]string{"a.png": "content", "empty.png": ""} {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := OpenRoot(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := CheckDownload(root.FS(), "a.png"); err != nil {
+		t.Error(err)
+	}
+	for name, diagnostic := range map[string]string{
+		"empty.png": "the file is empty", "missing.png": "missing.png", ".": "expected a regular file", "../a.png": "invalid",
+	} {
+		if err := CheckDownload(root.FS(), name); err == nil || !strings.Contains(err.Error(), diagnostic) {
+			t.Errorf("%s: got %v, want %q", name, err, diagnostic)
+		}
+	}
+}
+
 func TestURLsFollowTheClientOrThePublicAddress(t *testing.T) {
 	const path = "/files/a/0/a%20b.png"
 	files := map[string]seed.LocalFile{"/files/a/0/a b.png": {Name: "a b.png"}}
