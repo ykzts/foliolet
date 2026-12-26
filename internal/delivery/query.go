@@ -143,7 +143,7 @@ func parseFilter(name, value string) (filterSpec, error) {
 			return filterSpec{}, fmt.Errorf("invalid filter operator in %q", name)
 		}
 		switch operator {
-		case "in", "exists", "lt", "lte", "gt", "gte":
+		case "ne", "in", "nin", "all", "exists", "lt", "lte", "gt", "gte":
 		default:
 			return filterSpec{}, fmt.Errorf("unsupported filter operator %q", operator)
 		}
