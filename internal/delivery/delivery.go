@@ -10,12 +10,17 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/store"
 )
 
-const collectionLimit = 100
+const (
+	collectionLimit     = 100
+	defaultIncludeDepth = 1
+	maxIncludeDepth     = 10
+)
 
 // Register adds entry and asset routes with the startup environment as the
 // shorthand for paths that omit an environment.
@@ -76,10 +81,15 @@ func (api delivery) handler(kind store.Kind) http.HandlerFunc {
 			if err != nil {
 				return err
 			}
-			result = collection{
+			page := collection{
 				Sys: responseSys{Type: "Array"}, Total: len(items), Skip: 0,
 				Limit: collectionLimit, Items: items[:min(len(items), collectionLimit)],
 			}
+			page.Includes, page.Errors, err = collectIncludes(tx, scope, page.Items, query.include, locale)
+			if err != nil {
+				return err
+			}
+			result = page
 			return nil
 		})
 		switch {
@@ -98,22 +108,26 @@ func (api delivery) handler(kind store.Kind) http.HandlerFunc {
 }
 
 type deliveryQuery struct {
-	id     string
-	locale string
+	id      string
+	locale  string
+	include int
 }
 
-func parseQuery(raw string, allowIDFilter bool) (deliveryQuery, error) {
+func parseQuery(raw string, entryCollection bool) (deliveryQuery, error) {
 	query, err := url.ParseQuery(raw)
 	if err != nil {
 		return deliveryQuery{}, fmt.Errorf("malformed query parameters: %w", err)
 	}
 	var parsed deliveryQuery
+	if entryCollection {
+		parsed.include = defaultIncludeDepth
+	}
 	for _, name := range slices.Sorted(maps.Keys(query)) {
 		values := query[name]
 		switch {
 		case name == "access_token":
 			// Local credentials are accepted as a transport option.
-		case name == "sys.id" && allowIDFilter:
+		case name == "sys.id" && entryCollection:
 			if len(values) != 1 || !seed.ValidID(values[0]) {
 				return deliveryQuery{}, errors.New("sys.id expects one resource ID")
 			}
@@ -123,6 +137,15 @@ func parseQuery(raw string, allowIDFilter bool) (deliveryQuery, error) {
 				return deliveryQuery{}, errors.New("locale expects one locale code")
 			}
 			parsed.locale = values[0]
+		case name == "include" && entryCollection:
+			if len(values) != 1 {
+				return deliveryQuery{}, errors.New("include expects one depth")
+			}
+			depth, err := strconv.Atoi(values[0])
+			if err != nil || depth < 0 || depth > maxIncludeDepth {
+				return deliveryQuery{}, fmt.Errorf("include expects an integer from 0 to %d", maxIncludeDepth)
+			}
+			parsed.include = depth
 		default:
 			return deliveryQuery{}, fmt.Errorf("unsupported query option %q", name)
 		}

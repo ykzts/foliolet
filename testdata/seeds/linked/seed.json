@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "space": "fixtures",
+  "environment": "main",
+  "locales": [
+    {"code": "en-US", "default": true},
+    {"code": "en-GB", "fallback": "en-US"}
+  ],
+  "contentTypes": [
+    {
+      "id": "article",
+      "fields": [
+        {"id": "related", "type": "Array", "localized": true, "items": {"type": "Link", "linkType": "Entry"}},
+        {"id": "hero", "type": "Link", "linkType": "Asset"}
+      ]
+    }
+  ],
+  "entries": [
+    {
+      "id": "root",
+      "contentType": "article",
+      "status": "published",
+      "fields": {
+        "hero": {"en-US": {"sys": {"type": "Link", "linkType": "Asset", "id": "root"}}},
+        "related": {
+          "en-US": [
+            {"sys": {"type": "Link", "linkType": "Entry", "id": "child"}},
+            {"sys": {"type": "Link", "linkType": "Entry", "id": "missing"}},
+            {"sys": {"type": "Link", "linkType": "Entry", "id": "draft"}}
+          ],
+          "en-GB": [{"sys": {"type": "Link", "linkType": "Entry", "id": "regional"}}]
+        }
+      }
+    },
+    {
+      "id": "another",
+      "contentType": "article",
+      "status": "published",
+      "fields": {
+        "hero": {"en-US": {"sys": {"type": "Link", "linkType": "Asset", "id": "other-image"}}},
+        "related": {"en-US": [{"sys": {"type": "Link", "linkType": "Entry", "id": "child"}}]}
+      }
+    },
+    {
+      "id": "child",
+      "contentType": "article",
+      "status": "published",
+      "fields": {
+        "hero": {"en-US": {"sys": {"type": "Link", "linkType": "Asset", "id": "root"}}},
+        "related": {"en-US": [{"sys": {"type": "Link", "linkType": "Entry", "id": "grandchild"}}]}
+      }
+    },
+    {
+      "id": "grandchild",
+      "contentType": "article",
+      "status": "published",
+      "fields": {
+        "related": {"en-US": [{"sys": {"type": "Link", "linkType": "Entry", "id": "root"}}]}
+      }
+    },
+    {"id": "regional", "contentType": "article", "status": "published"},
+    {"id": "draft", "contentType": "article"}
+  ],
+  "assets": [
+    {"id": "root", "status": "published"},
+    {"id": "other-image", "status": "published"}
+  ]
+}
