@@ -2,12 +2,15 @@
   "version": 1,
   "space": "fixtures",
   "environment": "main",
-  "locales": [{"code": "en-US", "default": true}],
+  "locales": [
+    {"code": "en-US", "default": true},
+    {"code": "en-GB", "fallback": "en-US"}
+  ],
   "contentTypes": [
     {
       "id": "article",
       "name": "Article",
-      "fields": [{"id": "title", "name": "Title", "type": "Symbol", "required": true}]
+      "fields": [{"id": "title", "name": "Title", "type": "Symbol", "localized": true, "required": true}]
     }
   ]
 }

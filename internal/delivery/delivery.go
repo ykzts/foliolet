@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -47,7 +48,7 @@ func (api delivery) handler(kind store.Kind) http.HandlerFunc {
 			scope.Environment = api.defaultEnvironment
 		}
 		id := r.PathValue("id")
-		filter, err := parseQuery(r.URL.RawQuery, id == "" && kind == store.Entry)
+		query, err := parseQuery(r.URL.RawQuery, id == "" && kind == store.Entry)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "InvalidQuery", "The query was invalid.", errorDetails{Reason: err.Error()})
 			return
@@ -59,7 +60,10 @@ func (api delivery) handler(kind store.Kind) http.HandlerFunc {
 			if err != nil {
 				return err
 			}
-			locale := defaultLocale(catalog.Locales)
+			locale, err := selectLocale(catalog.Locales, query.locale)
+			if err != nil {
+				return err
+			}
 			if id != "" {
 				item, err := readPublished(tx, scope, kind, id, locale)
 				if err != nil {
@@ -68,7 +72,7 @@ func (api delivery) handler(kind store.Kind) http.HandlerFunc {
 				result = item
 				return nil
 			}
-			items, err := listPublished(tx, scope, kind, filter, locale)
+			items, err := listPublished(tx, scope, kind, query.id, locale)
 			if err != nil {
 				return err
 			}
@@ -79,6 +83,9 @@ func (api delivery) handler(kind store.Kind) http.HandlerFunc {
 			return nil
 		})
 		switch {
+		case errors.Is(err, errUnknownLocale):
+			writeError(w, http.StatusBadRequest, "UnknownLocale", "The requested locale is not configured.",
+				errorDetails{Locale: query.locale})
 		case errors.Is(err, sql.ErrNoRows):
 			writeError(w, http.StatusNotFound, "NotFound", "The resource could not be found.",
 				errorDetails{Type: string(kind), ID: id, Space: scope.Space, Environment: scope.Environment})
@@ -90,44 +97,40 @@ func (api delivery) handler(kind store.Kind) http.HandlerFunc {
 	}
 }
 
-func parseQuery(raw string, allowIDFilter bool) (string, error) {
+type deliveryQuery struct {
+	id     string
+	locale string
+}
+
+func parseQuery(raw string, allowIDFilter bool) (deliveryQuery, error) {
 	query, err := url.ParseQuery(raw)
 	if err != nil {
-		return "", fmt.Errorf("malformed query parameters: %w", err)
+		return deliveryQuery{}, fmt.Errorf("malformed query parameters: %w", err)
 	}
-	names := make([]string, 0, len(query))
-	for name := range query {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	var filter string
-	for _, name := range names {
+	var parsed deliveryQuery
+	for _, name := range slices.Sorted(maps.Keys(query)) {
+		values := query[name]
 		switch {
 		case name == "access_token":
 			// Local credentials are accepted as a transport option.
 		case name == "sys.id" && allowIDFilter:
-			values := query[name]
 			if len(values) != 1 || !seed.ValidID(values[0]) {
-				return "", errors.New("sys.id expects one resource ID")
+				return deliveryQuery{}, errors.New("sys.id expects one resource ID")
 			}
-			filter = values[0]
+			parsed.id = values[0]
+		case name == "locale":
+			if len(values) != 1 || values[0] == "" {
+				return deliveryQuery{}, errors.New("locale expects one locale code")
+			}
+			parsed.locale = values[0]
 		default:
-			return "", fmt.Errorf("unsupported query option %q", name)
+			return deliveryQuery{}, fmt.Errorf("unsupported query option %q", name)
 		}
 	}
-	return filter, nil
+	return parsed, nil
 }
 
-func defaultLocale(locales []seed.Locale) string {
-	for _, locale := range locales {
-		if locale.Default {
-			return locale.Code
-		}
-	}
-	return ""
-}
-
-func readPublished(tx *store.Tx, scope store.Scope, kind store.Kind, id, locale string) (resource, error) {
+func readPublished(tx *store.Tx, scope store.Scope, kind store.Kind, id string, locale localeSelection) (resource, error) {
 	data, err := tx.Get(store.Key{Scope: scope, Kind: kind, ID: id})
 	if err != nil {
 		return resource{}, err
@@ -138,7 +141,7 @@ func readPublished(tx *store.Tx, scope store.Scope, kind store.Kind, id, locale 
 	return publishedResource(scope, kind, data, locale), nil
 }
 
-func listPublished(tx *store.Tx, scope store.Scope, kind store.Kind, filter, locale string) ([]resource, error) {
+func listPublished(tx *store.Tx, scope store.Scope, kind store.Kind, filter string, locale localeSelection) ([]resource, error) {
 	items := make([]resource, 0)
 	if filter != "" {
 		item, err := readPublished(tx, scope, kind, filter, locale)

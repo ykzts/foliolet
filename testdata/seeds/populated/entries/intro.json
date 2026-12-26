@@ -5,7 +5,14 @@
   "fields": {
     "title": {"en-US": "A tiny catalog", "en-GB": "A tiny catalogue"},
     "slug": {"en-US": "the-catalog", "en-GB": "the-catalogue"},
-    "hero": {"en-US": {"sys": {"type": "Link", "linkType": "Asset", "id": "intro"}}},
+    "hero": {
+      "en-US": {"sys": {"type": "Link", "linkType": "Asset", "id": "intro"}},
+      "en-GB": {"sys": {"type": "Link", "linkType": "Asset", "id": "intro-gb"}}
+    },
+    "summary": {"en-US": "A brief summary", "en-GB": ""},
+    "rank": {"en-US": 5, "en-GB": 0},
+    "featured": {"en-US": true, "fr-CA": false},
+    "note": {"en-US": "A note", "en-GB": null},
     "related": {
       "en-US": [
         {"sys": {"type": "Link", "linkType": "Entry", "id": "missing"}},

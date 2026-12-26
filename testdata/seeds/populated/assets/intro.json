@@ -2,7 +2,7 @@
   "id": "intro",
   "status": "published",
   "fields": {
-    "title": {"en-US": "Sample image"},
+    "title": {"en-US": "Sample image", "en-GB": "Sample photograph"},
     "file": {
       "en-US": {
         "url": "//example.invalid/assets/sample.png",

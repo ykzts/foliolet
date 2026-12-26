@@ -2,6 +2,6 @@
   "id": "intro",
   "contentType": "article",
   "status": "changed",
-  "fields": {"title": {"en-US": "Edited title"}},
+  "fields": {"title": {"en-US": "Edited title", "en-GB": "Unpublished translation"}},
   "publishedFields": {"title": {"en-US": "Original title"}}
 }
