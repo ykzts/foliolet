@@ -1,0 +1,87 @@
+{
+  "version": 1,
+  "space": "fixtures",
+  "environment": "main",
+  "locales": [
+    {"code": "en-US", "default": true},
+    {"code": "en-GB", "fallback": "en-US"}
+  ],
+  "contentTypes": [
+    {
+      "id": "article",
+      "fields": [
+        {"id": "title", "type": "Symbol", "localized": true},
+        {"id": "body", "type": "Text"},
+        {"id": "rank", "type": "Integer"},
+        {"id": "score", "type": "Number"},
+        {"id": "featured", "type": "Boolean"},
+        {"id": "release-date", "type": "Date"},
+        {"id": "author", "type": "Link", "linkType": "Entry", "validations": [{"linkContentType": ["author"]}]},
+        {"id": "reference", "type": "Link", "linkType": "Entry"},
+        {"id": "hero", "type": "Link", "linkType": "Asset"},
+        {"id": "extra", "type": "Object"}
+      ]
+    },
+    {
+      "id": "author",
+      "fields": [
+        {"id": "name", "type": "Symbol", "localized": true}
+      ]
+    }
+  ],
+  "entries": [
+    {
+      "id": "intro",
+      "contentType": "article",
+      "status": "published",
+      "fields": {
+        "title": {"en-US": "Color", "en-GB": "Colour"},
+        "body": {"en-US": "Article body", "en-GB": "Ignored non-default body"},
+        "rank": {"en-US": 2},
+        "score": {"en-US": 2.5},
+        "featured": {"en-US": true},
+        "release-date": {"en-US": "2024-01-01"},
+        "author": {"en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "writer"}}},
+        "reference": {"en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "writer"}}},
+        "hero": {"en-US": {"sys": {"type": "Link", "linkType": "Asset", "id": "cover"}}}
+      }
+    },
+    {
+      "id": "second",
+      "contentType": "article",
+      "status": "published",
+      "fields": {
+        "title": {"en-US": "Second"},
+        "rank": {"en-US": 1},
+        "featured": {"en-US": true},
+        "author": {"en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "missing"}}},
+        "reference": {"en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "draft-writer"}}}
+      }
+    },
+    {
+      "id": "draft",
+      "contentType": "article",
+      "fields": {
+        "title": {"en-US": "Draft"},
+        "featured": {"en-US": true}
+      }
+    },
+    {
+      "id": "writer",
+      "contentType": "author",
+      "status": "published",
+      "fields": {"name": {"en-US": "Ada", "en-GB": "Ada GB"}}
+    },
+    {"id": "draft-writer", "contentType": "author"}
+  ],
+  "assets": [
+    {
+      "id": "cover",
+      "status": "published",
+      "fields": {
+        "title": {"en-US": "Cover"},
+        "file": {"en-US": {"url": "//images.example.invalid/cover.png", "contentType": "image/png"}}
+      }
+    }
+  ]
+}

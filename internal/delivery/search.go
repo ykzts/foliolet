@@ -403,21 +403,36 @@ type searchMatch struct {
 }
 
 func selectPage(tx *store.Tx, scope store.Scope, kind store.Kind, query deliveryQuery, catalog store.Catalog, locale localeSelection) (collection, error) {
+	resources, total, err := searchPublishedPage(tx, scope, kind, query, catalog, locale)
+	if err != nil {
+		return collection{}, err
+	}
+	items := make([]resource, 0, len(resources))
+	for _, data := range resources {
+		items = append(items, publishedResource(scope, kind, data, locale))
+	}
+	return collection{
+		Sys: responseSys{Type: "Array"}, Total: total,
+		Skip: query.skip, Limit: query.limit, Items: items,
+	}, nil
+}
+
+func searchPublishedPage(tx *store.Tx, scope store.Scope, kind store.Kind, query deliveryQuery, catalog store.Catalog, locale localeSelection) ([]seed.Resource, int, error) {
 	searchLocale := locale
 	if locale.all {
 		var err error
 		if searchLocale, err = selectLocale(catalog, ""); err != nil {
-			return collection{}, err
+			return nil, 0, err
 		}
 	}
 	plan, err := compileQuery(query, catalog, searchLocale)
 	if err != nil {
-		return collection{}, fmt.Errorf("%w: %s", errInvalidSearch, err)
+		return nil, 0, fmt.Errorf("%w: %s", errInvalidSearch, err)
 	}
 
 	candidates, err := tx.Search(scope, kind, plan.search)
 	if err != nil {
-		return collection{}, err
+		return nil, 0, err
 	}
 	var matches []searchMatch
 	for _, candidate := range candidates {
@@ -440,17 +455,7 @@ func selectPage(tx *store.Tx, scope store.Scope, kind store.Kind, query delivery
 		ids = append(ids, match.id)
 	}
 	resources, err := tx.ListPublished(scope, kind, ids)
-	if err != nil {
-		return collection{}, err
-	}
-	items := make([]resource, 0, size)
-	for _, data := range resources {
-		items = append(items, publishedResource(scope, kind, data, locale))
-	}
-	return collection{
-		Sys: responseSys{Type: "Array"}, Total: len(matches),
-		Skip: query.skip, Limit: query.limit, Items: items,
-	}, nil
+	return resources, len(matches), err
 }
 
 func (plan queryPlan) matches(candidate store.Candidate) bool {

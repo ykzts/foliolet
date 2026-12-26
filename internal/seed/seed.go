@@ -46,6 +46,9 @@ type FieldDefinition struct {
 	Localized bool       `json:"localized,omitempty"`
 	LinkType  string     `json:"linkType,omitempty"`
 	Items     *FieldType `json:"items,omitempty"`
+	// LinkTarget is a single allowed entry type from the startup model. It
+	// describes GraphQL links without changing the stored REST catalog.
+	LinkTarget string `json:"-"`
 }
 
 type FieldType struct {
@@ -113,13 +116,23 @@ type Webhook struct {
 }
 
 type manifest struct {
-	Version      int                `json:"version"`
-	Space        string             `json:"space"`
-	Environment  string             `json:"environment"`
-	Locales      []Locale           `json:"locales"`
-	ContentTypes []ContentType      `json:"contentTypes"`
-	Entries      []resourceDocument `json:"entries,omitempty"`
-	Assets       []resourceDocument `json:"assets,omitempty"`
+	Version      int                   `json:"version"`
+	Space        string                `json:"space"`
+	Environment  string                `json:"environment"`
+	Locales      []Locale              `json:"locales"`
+	ContentTypes []contentTypeDocument `json:"contentTypes"`
+	Entries      []resourceDocument    `json:"entries,omitempty"`
+	Assets       []resourceDocument    `json:"assets,omitempty"`
+}
+
+type contentTypeDocument struct {
+	ContentType
+	Fields []fieldDocument `json:"fields,omitempty"`
+}
+
+type fieldDocument struct {
+	FieldDefinition
+	Validations []json.RawMessage `json:"validations,omitempty"`
 }
 
 type resourceDocument struct {

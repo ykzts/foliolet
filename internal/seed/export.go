@@ -49,7 +49,7 @@ type exportContentType struct {
 }
 
 type exportField struct {
-	FieldDefinition
+	fieldDocument
 	Omitted bool `json:"omitted"`
 }
 
@@ -103,16 +103,17 @@ func LoadExport(path string, checkDownload func(name string) error) (*Seed, []st
 		})
 	}
 	for i, contentType := range input.ContentTypes {
-		var fields []FieldDefinition
+		var fields []fieldDocument
 		for _, field := range contentType.Fields {
 			if field.Omitted {
 				warn("contentTypes[%d] %q: field %q is omitted from Delivery in Contentful, but Foliolet serves it", i, contentType.Sys.ID, field.ID)
 			}
-			fields = append(fields, field.FieldDefinition)
+			fields = append(fields, field.fieldDocument)
 		}
-		converted.ContentTypes = append(converted.ContentTypes, ContentType{
-			ID: contentType.Sys.ID, Name: contentType.Name, Description: contentType.Description,
-			DisplayField: contentType.DisplayField, Fields: fields,
+		converted.ContentTypes = append(converted.ContentTypes, contentTypeDocument{
+			ContentType: ContentType{ID: contentType.Sys.ID, Name: contentType.Name,
+				Description: contentType.Description, DisplayField: contentType.DisplayField},
+			Fields: fields,
 		})
 	}
 	scope, err := validateManifest(converted)
