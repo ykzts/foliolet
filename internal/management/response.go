@@ -58,14 +58,16 @@ type contentTypeResponse struct {
 	Fields       []seed.FieldDefinition `json:"fields"`
 }
 
-type entryResponse struct {
+type resourceResponse struct {
 	Sys    system      `json:"sys"`
 	Fields seed.Fields `json:"fields"`
 }
 
-func describeEntry(scope store.Scope, resource seed.Resource) entryResponse {
-	sys := scopedSystem(scope, "Entry", resource.ID, resource.Version)
-	sys.ContentType = resourceLink("ContentType", resource.ContentType)
+func describeResource(scope store.Scope, kind store.Kind, resource seed.Resource) resourceResponse {
+	sys := scopedSystem(scope, string(kind), resource.ID, resource.Version)
+	if kind == store.Entry {
+		sys.ContentType = resourceLink("ContentType", resource.ContentType)
+	}
 	sys.CreatedAt = resource.CreatedAt.Format(time.RFC3339Nano)
 	sys.UpdatedAt = resource.UpdatedAt.Format(time.RFC3339Nano)
 	if resource.History.Counter > 0 {
@@ -76,15 +78,15 @@ func describeEntry(scope store.Scope, resource seed.Resource) entryResponse {
 		sys.PublishedVersion = published.PublishedVersion
 		sys.PublishedAt = published.PublishedAt.Format(time.RFC3339Nano)
 	}
-	return entryResponse{Sys: sys, Fields: resource.Draft}
+	return resourceResponse{Sys: sys, Fields: resource.Draft}
 }
 
-type entryCollection struct {
-	Sys   system          `json:"sys"`
-	Total int             `json:"total"`
-	Skip  int             `json:"skip"`
-	Limit int             `json:"limit"`
-	Items []entryResponse `json:"items"`
+type resourceCollection struct {
+	Sys   system             `json:"sys"`
+	Total int                `json:"total"`
+	Skip  int                `json:"skip"`
+	Limit int                `json:"limit"`
+	Items []resourceResponse `json:"items"`
 }
 
 type errorResponse struct {

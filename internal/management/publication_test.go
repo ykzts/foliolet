@@ -73,7 +73,7 @@ func TestPublicationEventsRecordOnlyCommittedTransitions(t *testing.T) {
 	if published.Topic != "ContentManagement.Entry.publish" || unpublished.Topic != "ContentManagement.Entry.unpublish" {
 		t.Fatalf("unexpected publication events: %+v, %+v", published, unpublished)
 	}
-	var publication, tombstone entryResponse
+	var publication, tombstone resourceResponse
 	if err := json.Unmarshal(published.Payload, &publication); err != nil {
 		t.Fatal(err)
 	}

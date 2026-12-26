@@ -20,122 +20,132 @@ const (
 	contentTypeHeader = "X-Contentful-Content-Type"
 )
 
-func (api management) writeEntry(w http.ResponseWriter, r *http.Request) {
-	fields, err := decodeFields(r.Body)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	version, err := requestVersion(r.Header)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	id := r.PathValue("id")
-	if r.Method == http.MethodPost {
-		if version != 0 {
-			writeError(w, invalid(versionHeader+" is not used when creating an entry."))
+func (api management) writeResource(kind store.Kind) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		fields, err := decodeFields(kind, r.Body)
+		if err != nil {
+			writeError(w, err)
 			return
 		}
-		id = rand.Text()
-	}
-	if !seed.ValidID(id) {
-		writeError(w, invalid("Invalid entry ID."))
-		return
-	}
-	contentType := r.Header.Get(contentTypeHeader)
-
-	api.run(w, r, func(tx *store.Tx, scope store.Scope, catalog store.Catalog) (int, any, error) {
-		key := entryKey(scope, id)
-		resource, err := tx.Get(key)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return 0, nil, err
-		}
-		found := err == nil
-		now := time.Now().UTC()
-		var status int
-		switch {
-		case version != 0:
-			if !found {
-				return 0, nil, sql.ErrNoRows
-			}
-			if err := checkVersion(resource.Version, version); err != nil {
-				return 0, nil, err
-			}
-			if contentType != "" && contentType != resource.ContentType {
-				return 0, nil, invalid("An entry's content type cannot be changed.")
-			}
-			resource.Version++
-			if now.After(resource.UpdatedAt) {
-				resource.UpdatedAt = now
-			}
-			status = http.StatusOK
-		case found:
-			if contentType == "" {
-				return 0, nil, invalid(versionHeader + " is required when updating an entry.")
-			}
-			return 0, nil, conflict("An entry with that ID already exists.")
-		default:
-			if !hasContentType(catalog, contentType) {
-				return 0, nil, invalid(contentTypeHeader + " must identify a seeded content type.")
-			}
-			resource = seed.Resource{
-				ID: id, ContentType: contentType, Version: 1, CreatedAt: now, UpdatedAt: now,
-			}
-			status = http.StatusCreated
-		}
-		if err := validateFieldLocales(fields, catalog.Locales); err != nil {
-			return 0, nil, err
-		}
-		resource.Draft = fields
-		if err := tx.Save(scope, store.Entry, resource); err != nil {
-			return 0, nil, err
-		}
-		response := describeEntry(scope, resource)
-		event := "save"
-		if status == http.StatusCreated {
-			event = "create"
-		}
-		if err := enqueueEntryEvent(tx, key, event, response); err != nil {
-			return 0, nil, err
-		}
-		return status, response, nil
-	})
-}
-
-func (api management) deleteEntry(w http.ResponseWriter, r *http.Request) {
-	version, err := requestVersion(r.Header)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	api.run(w, r, func(tx *store.Tx, scope store.Scope, _ store.Catalog) (int, any, error) {
-		key := entryKey(scope, r.PathValue("id"))
-		resource, err := tx.Get(key)
+		version, err := requestVersion(r.Header)
 		if err != nil {
-			return 0, nil, err
+			writeError(w, err)
+			return
 		}
-		if version != 0 {
-			if err := checkVersion(resource.Version, version); err != nil {
+		id := r.PathValue("id")
+		if r.Method == http.MethodPost {
+			if version != 0 {
+				writeError(w, invalid(versionHeader+" is not used when creating an "+noun(kind)+"."))
+				return
+			}
+			id = rand.Text()
+		}
+		if !seed.ValidID(id) {
+			writeError(w, invalid("Invalid "+noun(kind)+" ID."))
+			return
+		}
+		var contentType string
+		if kind == store.Entry {
+			contentType = r.Header.Get(contentTypeHeader)
+		} else if err := validateAssetFields(fields); err != nil {
+			writeError(w, err)
+			return
+		}
+
+		api.run(w, r, func(tx *store.Tx, scope store.Scope, catalog store.Catalog) (int, any, error) {
+			key := store.Key{Scope: scope, Kind: kind, ID: id}
+			resource, err := tx.Get(key)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return 0, nil, err
 			}
-		}
-		if resource.Published != nil {
-			return 0, nil, conflict("Unpublish the entry before deleting it.")
-		}
-		if err := tx.Delete(key); err != nil {
-			return 0, nil, err
-		}
-		tombstone := describeEntry(scope, resource).Sys
-		tombstone.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-		if err := enqueueEntryEvent(tx, key, "delete", entryTombstone(tombstone)); err != nil {
-			return 0, nil, err
-		}
-		return http.StatusNoContent, nil, nil
-	})
+			found := err == nil
+			now := time.Now().UTC()
+			var status int
+			switch {
+			case version != 0:
+				if !found {
+					return 0, nil, sql.ErrNoRows
+				}
+				if err := checkVersion(kind, resource.Version, version); err != nil {
+					return 0, nil, err
+				}
+				if contentType != "" && contentType != resource.ContentType {
+					return 0, nil, invalid("An entry's content type cannot be changed.")
+				}
+				resource.Version++
+				if now.After(resource.UpdatedAt) {
+					resource.UpdatedAt = now
+				}
+				status = http.StatusOK
+			case found:
+				if kind == store.Entry && contentType == "" {
+					return 0, nil, invalid(versionHeader + " is required when updating an entry.")
+				}
+				return 0, nil, conflict("An " + noun(kind) + " with that ID already exists.")
+			default:
+				if kind == store.Entry && !hasContentType(catalog, contentType) {
+					return 0, nil, invalid(contentTypeHeader + " must identify a seeded content type.")
+				}
+				resource = seed.Resource{
+					ID: id, ContentType: contentType, Version: 1, CreatedAt: now, UpdatedAt: now,
+				}
+				status = http.StatusCreated
+			}
+			if err := validateFieldLocales(fields, catalog.Locales); err != nil {
+				return 0, nil, err
+			}
+			resource.Draft = fields
+			if err := tx.Save(scope, kind, resource); err != nil {
+				return 0, nil, err
+			}
+			response := describeResource(scope, kind, resource)
+			event := "save"
+			if status == http.StatusCreated {
+				event = "create"
+			}
+			if err := enqueueEvent(tx, key, event, response); err != nil {
+				return 0, nil, err
+			}
+			return status, response, nil
+		})
+	}
 }
 
-func decodeFields(body io.Reader) (seed.Fields, error) {
+func (api management) deleteResource(kind store.Kind) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		version, err := requestVersion(r.Header)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		api.run(w, r, func(tx *store.Tx, scope store.Scope, _ store.Catalog) (int, any, error) {
+			key := store.Key{Scope: scope, Kind: kind, ID: r.PathValue("id")}
+			resource, err := tx.Get(key)
+			if err != nil {
+				return 0, nil, err
+			}
+			if version != 0 {
+				if err := checkVersion(kind, resource.Version, version); err != nil {
+					return 0, nil, err
+				}
+			}
+			if resource.Published != nil {
+				return 0, nil, conflict("Unpublish the " + noun(kind) + " before deleting it.")
+			}
+			if err := tx.Delete(key); err != nil {
+				return 0, nil, err
+			}
+			deleted := describeResource(scope, kind, resource).Sys
+			deleted.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			if err := enqueueEvent(tx, key, "delete", tombstone(deleted)); err != nil {
+				return 0, nil, err
+			}
+			return http.StatusNoContent, nil, nil
+		})
+	}
+}
+
+func decodeFields(kind store.Kind, body io.Reader) (seed.Fields, error) {
 	var payload struct {
 		Fields seed.Fields     `json:"fields"`
 		Sys    json.RawMessage `json:"sys"`
@@ -143,14 +153,14 @@ func decodeFields(body io.Reader) (seed.Fields, error) {
 	decoder := json.NewDecoder(body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&payload); err != nil {
-		return nil, invalid(fmt.Sprintf("Invalid entry payload: %v", err))
+		return nil, invalid(fmt.Sprintf("Invalid %s payload: %v", noun(kind), err))
 	}
 	if payload.Fields == nil {
-		return nil, invalid("The entry payload must contain a fields object.")
+		return nil, invalid("The " + noun(kind) + " payload must contain a fields object.")
 	}
 	var trailing json.RawMessage
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return nil, invalid("The entry payload must contain one JSON object.")
+		return nil, invalid("The " + noun(kind) + " payload must contain one JSON object.")
 	}
 	return payload.Fields, nil
 }
@@ -167,12 +177,12 @@ func requestVersion(header http.Header) (int, error) {
 	return version, nil
 }
 
-func checkVersion(current, supplied int) error {
+func checkVersion(kind store.Kind, current, supplied int) error {
 	if supplied == current {
 		return nil
 	}
 	return &apiError{
-		status: http.StatusConflict, kind: "VersionMismatch", message: "The entry version has changed.",
+		status: http.StatusConflict, kind: "VersionMismatch", message: "The " + noun(kind) + " version has changed.",
 		details: map[string]int{"expected": current, "provided": supplied},
 	}
 }

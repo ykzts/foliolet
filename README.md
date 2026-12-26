@@ -87,8 +87,8 @@ environment `main`.
 | Area | Local support |
 | --- | --- |
 | Delivery | Published entries and asset metadata, locale fallback, includes, filters and pagination |
-| Management | Seeded catalog lookups, entry drafts, version checks, publish and unpublish |
-| Webhooks | Static entry subscriptions, one delivery attempt per event, and outcome checks |
+| Management | Seeded catalog lookups, entry and asset metadata drafts, version checks, publish and unpublish |
+| Webhooks | Static entry and asset subscriptions, one delivery attempt per event, and outcome checks |
 | Test controls | Event-specific wait and reset to the startup seed |
 
 Foliolet uses dummy tokens, one seeded environment per process, and in-memory
@@ -255,8 +255,9 @@ with a warning.
 ## Management API
 
 The Management API serves seeded space, environment, and content type lookups
-and allows creation, reading, replacement, and deletion of entry drafts.
-The official Management SDK selects this API through its user-agent header.
+and allows creation, reading, replacement, and deletion of entry and asset
+drafts. The official Management SDK selects this API through its user-agent
+header.
 Raw HTTP clients can select it by sending
 `Accept: application/vnd.contentful.management.v1+json`.
 
@@ -274,10 +275,32 @@ allow its required translations to be omitted. A validation failure returns
 snapshot. DELETE on the same path removes the snapshot while keeping the
 draft and publication history.
 
+### Assets
+
+The same operations are available under `/assets` for the metadata of files
+that are already available. Version checks, publication, and deletion follow
+the entry rules. Assets have no content type, and a PUT without
+`X-Contentful-Version` creates an asset or returns `409 Conflict` for a used ID.
+An asset and an entry with the same ID have separate versions and revisions.
+
+| Localized field | Value |
+| --- | --- |
+| `title`, `description` | String |
+| `file` | Object with nonempty `url`, `fileName`, and `contentType` strings, and optional `details` |
+
+`details` can contain an integer `size` and an `image` object with integer
+`width` and `height`. A null translation is stored as supplied. Other fields
+and file properties return `400 BadRequest`. Publishing requires a file in the
+default locale and a `url` in every supplied file.
+
+Foliolet stores the `url` without requesting it. Binary uploads, the `upload`
+and `uploadFrom` file properties, and asset processing return
+`400 BadRequest`. An Images API is not available.
+
 ## Webhooks
 
-Pass `--webhooks <file>` to subscribe to committed entry changes. The file is
-a JSON array of named subscriptions.
+Pass `--webhooks <file>` to subscribe to committed entry and asset changes.
+The file is a JSON array of named subscriptions.
 
 ```json
 [
@@ -289,9 +312,11 @@ a JSON array of named subscriptions.
 ]
 ```
 
-Topics use the `ContentManagement.Entry.` prefix with `create`, `save`,
-`publish`, `unpublish`, or `delete`. Foliolet sends each matching event once
-by HTTP POST after committing the entry update. Seed imports emit no events.
+Topics use the `ContentManagement.Entry.` or `ContentManagement.Asset.` prefix
+with `create`, `save`, `publish`, `unpublish`, or `delete`. The payload of an
+unpublish or delete event is a `DeletedEntry` or `DeletedAsset` tombstone.
+Foliolet sends each matching event once by HTTP POST after committing the
+update. Seed imports emit no events.
 By default, receivers must use loopback addresses. Pass
 `--allow-external-webhooks` to allow other configured destinations. Redirects
 must preserve the origin and POST method. Each request has a two-second
