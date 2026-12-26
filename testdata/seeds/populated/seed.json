@@ -15,7 +15,11 @@
       "fields": [
         {"id": "title", "name": "Title", "type": "Symbol", "localized": true, "required": true},
         {"id": "slug", "name": "Slug", "type": "Symbol", "localized": true},
-        {"id": "hero", "name": "Hero", "type": "Link", "linkType": "Asset"},
+        {"id": "hero", "name": "Hero", "type": "Link", "linkType": "Asset", "localized": true},
+        {"id": "summary", "name": "Summary", "type": "Symbol", "localized": true},
+        {"id": "rank", "name": "Rank", "type": "Integer", "localized": true},
+        {"id": "featured", "name": "Featured", "type": "Boolean", "localized": true},
+        {"id": "note", "name": "Note", "type": "Symbol", "localized": true},
         {"id": "related", "name": "Related", "type": "Array", "items": {"type": "Link", "linkType": "Entry"}}
       ]
     }

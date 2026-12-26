@@ -1,7 +1,6 @@
 package delivery
 
 import (
-	"encoding/json"
 	"time"
 
 	"github.com/ykzts/foliolet/internal/seed"
@@ -30,7 +29,7 @@ type resourceSys struct {
 	Space            link       `json:"space"`
 	Environment      link       `json:"environment"`
 	ContentType      *link      `json:"contentType,omitempty"`
-	Locale           string     `json:"locale"`
+	Locale           string     `json:"locale,omitempty"`
 	CreatedAt        string     `json:"createdAt"`
 	UpdatedAt        string     `json:"updatedAt"`
 	Revision         int        `json:"revision"`
@@ -38,8 +37,8 @@ type resourceSys struct {
 }
 
 type resource struct {
-	Sys    resourceSys                `json:"sys"`
-	Fields map[string]json.RawMessage `json:"fields"`
+	Sys    resourceSys `json:"sys"`
+	Fields any         `json:"fields"`
 }
 
 type collection struct {
@@ -60,6 +59,7 @@ type errorDetails struct {
 	ID          string `json:"id,omitempty"`
 	Space       string `json:"space,omitempty"`
 	Environment string `json:"environment,omitempty"`
+	Locale      string `json:"locale,omitempty"`
 	Reason      string `json:"reason,omitempty"`
 }
 
@@ -69,12 +69,12 @@ type apiError struct {
 	Details errorDetails `json:"details"`
 }
 
-func publishedResource(scope store.Scope, kind store.Kind, data seed.Resource, locale string) resource {
+func publishedResource(scope store.Scope, kind store.Kind, data seed.Resource, locale localeSelection) resource {
 	publication := data.Published
 	sys := resourceSys{
 		ID: data.ID, Type: kind,
 		Space: resourceLink("Space", scope.Space), Environment: resourceLink("Environment", scope.Environment),
-		Locale: locale, Revision: publication.Revision, PublishedVersion: publication.PublishedVersion,
+		Locale: locale.code, Revision: publication.Revision, PublishedVersion: publication.PublishedVersion,
 		CreatedAt: publication.FirstPublishedAt.Format(time.RFC3339Nano),
 		UpdatedAt: publication.PublishedAt.Format(time.RFC3339Nano),
 	}
@@ -82,11 +82,5 @@ func publishedResource(scope store.Scope, kind store.Kind, data seed.Resource, l
 		contentType := resourceLink("ContentType", data.ContentType)
 		sys.ContentType = &contentType
 	}
-	fields := make(map[string]json.RawMessage, len(publication.Fields))
-	for name, localized := range publication.Fields {
-		if value, found := localized[locale]; found {
-			fields[name] = value
-		}
-	}
-	return resource{Sys: sys, Fields: fields}
+	return resource{Sys: sys, Fields: locale.fields(publication.Fields)}
 }

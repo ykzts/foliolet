@@ -95,3 +95,66 @@ test("delivery reads a published snapshot when a newer draft exists", async (t) 
   assertContractEqual(raw, await delivery.getEntry("intro"), toJSON);
   assertContractEqual(raw, (await delivery.getEntries()).items[0], toJSON);
 });
+
+test("explicit locales fall back per field for both entries and assets", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("populated") });
+  const { delivery } = createClients(baseURL);
+  const locale = "fr-CA";
+  const query = { locale };
+  const entry = await getJSON(baseURL, `${scope}/entries/intro?locale=${locale}`);
+  const asset = await getJSON(baseURL, `${scope}/assets/intro?locale=${locale}`);
+  const entries = await getJSON(baseURL, `${scope}/entries?locale=${locale}`);
+  const assets = await getJSON(baseURL, `${scope}/assets?locale=${locale}`);
+
+  assert.equal(entry.sys.locale, locale);
+  assert.equal(entry.fields.title, "A tiny catalogue");
+  assert.equal(entry.fields.summary, "");
+  assert.equal(entry.fields.rank, 0);
+  assert.equal(entry.fields.featured, false);
+  assert.equal(entry.fields.note, null);
+  assert.equal(entry.fields.hero.sys.id, "intro-gb");
+  assert.equal(asset.sys.locale, locale);
+  assert.equal(asset.fields.title, "Sample photograph");
+  assert.equal(asset.fields.file.fileName, "sample.png");
+
+  assertContractEqual(entry, await delivery.getEntry("intro", query), toJSON);
+  assertContractEqual(asset, await delivery.getAsset("intro", query), toJSON);
+  assertContractEqual(entries, await delivery.getEntries(query), toJSON);
+  assertContractEqual(assets, await delivery.getAssets(query), toJSON);
+
+  const error = await getJSON(baseURL, `${scope}/entries?locale=de-DE`, 400);
+  assert.deepEqual(error.sys, { type: "Error", id: "UnknownLocale" });
+  assert.equal(error.details.locale, "de-DE");
+});
+
+test("all locales preserve stored maps and omit sys.locale", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("populated") });
+  const { delivery } = createClients(baseURL);
+  const client = delivery.withAllLocales.withoutLinkResolution;
+  const entry = await getJSON(baseURL, `${scope}/entries/intro?locale=*`);
+  const asset = await getJSON(baseURL, `${scope}/assets/intro?locale=*`);
+  const entries = await getJSON(baseURL, `${scope}/entries?locale=*`);
+  const assets = await getJSON(baseURL, `${scope}/assets?locale=*`);
+
+  assert.equal(Object.hasOwn(entry.sys, "locale"), false);
+  assert.equal(Object.hasOwn(asset.sys, "locale"), false);
+  assert.deepEqual(entry.fields.title, { "en-US": "A tiny catalog", "en-GB": "A tiny catalogue" });
+  assert.deepEqual(entry.fields.featured, { "en-US": true, "fr-CA": false });
+  assert.deepEqual(Object.keys(asset.fields.file), ["en-US"]);
+  assertContractEqual(entry, await client.getEntry("intro"), toJSON);
+  assertContractEqual(asset, await client.getAsset("intro"), toJSON);
+  assertContractEqual(entries, await client.getEntries(), toJSON);
+  assertContractEqual(assets, await client.getAssets(), toJSON);
+});
+
+test("fallback and all-locales responses omit a draft-only translation", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("unpublished-edits") });
+  const { delivery } = createClients(baseURL);
+  const raw = await getJSON(baseURL, `${scope}/entries/intro?locale=en-GB`);
+  assert.equal(raw.fields.title, "Original title");
+  assertContractEqual(raw, await delivery.getEntry("intro", { locale: "en-GB" }), toJSON);
+
+  const all = await getJSON(baseURL, `${scope}/entries/intro?locale=*`);
+  assert.deepEqual(all.fields.title, { "en-US": "Original title" });
+  assertContractEqual(all, (await delivery.withAllLocales.getEntries()).items[0], toJSON);
+});

@@ -22,7 +22,11 @@ one line to stdout, for example `FOLIOLET_ADDR=127.0.0.1:49152`.
 
 Read published entries and assets under `/spaces/<space>/environments/<environment>`.
 The shorthand `/spaces/<space>` uses the environment selected by the seed.
-Responses use the seed's default locale. Asset reads return file metadata.
+Choose a locale with `locale=<code>`, or omit it to use the default locale.
+Missing published translations follow the configured fallback chain per field.
+An explicit empty string, null, zero, or false is returned as supplied.
+`locale=*` returns the stored publication's locale maps. Asset reads return
+file metadata.
 
 Entry collections accept an exact `sys.id` filter, which the JavaScript SDK
 uses for `getEntry`. Local clients can send dummy credentials in the header
