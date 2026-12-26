@@ -170,9 +170,38 @@ test("fields that are not localized use the default locale without a fallback", 
   assert.deepEqual(second.fields, { title: "Zweiter", slug: "s2", rank: 1 });
   assert.deepEqual(third.fields, { rank: 3 });
   assert.deepEqual(await ids({ "fields.slug[in]": ["s2-de", "s3-de"] }), []);
+});
 
-  const all = await getJSON(baseURL, `${scope}/entries/second?locale=*`);
-  assert.deepEqual(all.fields.slug, { "en-US": "s2", de: "s2-de" });
+test("all locales omit other locales' values of fields that are not localized", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("not-localized") });
+  const { delivery } = createClients(baseURL);
+  const client = delivery.withAllLocales.withoutLinkResolution;
+
+  const [second, third] = await Promise.all(["second", "third"].map((id) => (
+    getJSON(baseURL, `${scope}/entries/${id}?locale=*`)
+  )));
+  assert.deepEqual(second.fields, {
+    title: { "en-US": "Second", de: "Zweiter" },
+    slug: { "en-US": "s2" },
+    rank: { "en-US": 1 },
+  });
+  assert.deepEqual(third.fields, { rank: { "en-US": 3 } });
+  assertContractEqual(second, await client.getEntry("second"), toJSON);
+
+  // The omitted link of the second entry is neither followed nor reported.
+  const query = { content_type: "article" };
+  const entries = await getJSON(baseURL, `${scope}/entries?content_type=article&locale=*`);
+  assert.deepEqual(entries.items.slice(1), [second, third]);
+  assert.deepEqual(entries.includes.Entry.map((item) => [item.sys.id, item.fields]), [
+    ["target", { name: { "en-US": "Target" }, summary: { "en-US": "Not translated" } }],
+  ]);
+  assert.equal(Object.hasOwn(entries, "errors"), false);
+  assertContractEqual(entries, await client.getEntries(query), toJSON);
+
+  const selected = await client.getEntries({ ...query, select: ["fields.slug"] });
+  assert.deepEqual(toJSON(selected.items).map((item) => item.fields), [
+    { slug: { "en-US": "s1" } }, { slug: { "en-US": "s2" } }, undefined,
+  ]);
 });
 
 test("all locales preserve stored maps and omit sys.locale", async (t) => {
@@ -188,6 +217,7 @@ test("all locales preserve stored maps and omit sys.locale", async (t) => {
   assert.equal(Object.hasOwn(asset.sys, "locale"), false);
   assert.deepEqual(entry.fields.title, { "en-US": "A tiny catalog", "en-GB": "A tiny catalogue" });
   assert.deepEqual(entry.fields.featured, { "en-US": true, "fr-CA": false });
+  assert.deepEqual(asset.fields.title, { "en-US": "Sample image", "en-GB": "Sample photograph" });
   assert.deepEqual(Object.keys(asset.fields.file), ["en-US"]);
   assertContractEqual(entry, await client.getEntry("intro"), toJSON);
   assertContractEqual(asset, await client.getAsset("intro"), toJSON);
