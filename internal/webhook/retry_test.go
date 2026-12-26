@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -47,18 +46,15 @@ func (r *receiver) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // startTest runs a dispatcher against an in-memory receiver. Inside a synctest
 // bubble, the dispatcher's delays use the bubble's virtual clock.
-func startTest(t *testing.T, target subscription, statuses ...int) (*Dispatcher, *receiver) {
+func startTest(t *testing.T, target seed.Webhook, statuses ...int) (*Dispatcher, *receiver) {
 	t.Helper()
-	db, err := store.Open(t.Context(), &seed.Seed{Space: "fixtures", Environment: "main"})
+	target.ID, target.Name, target.URL, target.Timeout = "test", "Test", "http://127.0.0.1:9000", DefaultTimeout
+	db, err := store.Open(t.Context(), &seed.Seed{Space: "fixtures", Environment: "main", Webhooks: []seed.Webhook{target}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	target.name = "test"
-	target.target = &url.URL{Scheme: "http", Host: "127.0.0.1:9000"}
-	target.topics = map[string]bool{testTopic: true}
-	target.timeout = defaultTimeout
 	received := &receiver{started: time.Now(), statuses: statuses}
-	dispatcher := start(t.Context(), db, Config{subscriptions: []subscription{target}}, &http.Client{Transport: received}, io.Discard)
+	dispatcher := start(t.Context(), db, &http.Client{Transport: received}, io.Discard)
 	t.Cleanup(func() {
 		dispatcher.Close()
 		if err := db.Close(); err != nil {
@@ -73,8 +69,11 @@ func enqueue(t *testing.T, db *store.Store, payload string) int64 {
 	var sequence int64
 	if err := db.Transact(t.Context(), func(tx *store.Tx) error {
 		key := store.Key{Scope: store.Scope{Space: "fixtures", Environment: "main"}, Kind: store.Entry, ID: "entry"}
-		var err error
-		sequence, err = tx.Enqueue(key, testTopic, json.RawMessage(payload))
+		targets, err := tx.Webhooks(key.Space)
+		if err != nil {
+			return err
+		}
+		sequence, err = tx.Enqueue(key, testTopic, json.RawMessage(payload), targets...)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -84,7 +83,7 @@ func enqueue(t *testing.T, db *store.Store, payload string) int64 {
 
 func TestContentfulPolicyRetriesWithoutHoldingBackLaterEvents(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		policy := subscription{retries: contentfulRetries, retryDelay: contentfulRetryDelay}
+		policy := seed.Webhook{Retries: contentfulRetries, RetryDelay: contentfulRetryDelay}
 		dispatcher, received := startTest(t, policy, 500, 204, 429, 200)
 		first := dispatcher.db.EventID(enqueue(t, dispatcher.db, `{"event":1}`))
 		synctest.Wait()
@@ -107,7 +106,7 @@ func TestContentfulPolicyRetriesWithoutHoldingBackLaterEvents(t *testing.T) {
 
 func TestDuplicatesHaveTheirOwnRetryAllowance(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		policy := subscription{retries: 1, retryDelay: time.Second, duplicates: 2}
+		policy := seed.Webhook{Retries: 1, RetryDelay: time.Second, Duplicates: 2}
 		dispatcher, _ := startTest(t, policy, 500, 200, 500, 200, 400)
 		sequence := enqueue(t, dispatcher.db, `{}`)
 		time.Sleep(time.Hour)
@@ -131,7 +130,7 @@ func TestDuplicatesHaveTheirOwnRetryAllowance(t *testing.T) {
 			{"failed", 400, true, false},
 		} {
 			want = append(want, store.Delivery{
-				Sequence: sequence, Subscription: "test", Attempt: i + 1, Duplicate: step.duplicate,
+				Sequence: sequence, WebhookID: "test", Attempt: i + 1, Duplicate: step.duplicate,
 				Outcome: step.outcome, HTTPStatus: step.status, Scheduled: step.scheduled,
 			})
 		}
@@ -152,7 +151,7 @@ func TestPausedWorkDiscardsScheduledRetriesOnlyOnSuccess(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				policy := subscription{retries: contentfulRetries, retryDelay: contentfulRetryDelay}
+				policy := seed.Webhook{Retries: contentfulRetries, RetryDelay: contentfulRetryDelay}
 				dispatcher, received := startTest(t, policy, 503)
 				enqueue(t, dispatcher.db, `{}`)
 				synctest.Wait()
@@ -186,7 +185,7 @@ func TestDeliverDistinguishesTimeoutsFromOtherErrors(t *testing.T) {
 		{errors.New("connection refused"), "failed"},
 	} {
 		client := &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) { return nil, tc.err })}
-		target := subscription{target: &url.URL{Scheme: "http", Host: "127.0.0.1:9000"}, timeout: defaultTimeout}
+		target := seed.Webhook{URL: "http://127.0.0.1:9000", Timeout: DefaultTimeout}
 		got := deliver(t.Context(), client, target, store.Event{}, "key")
 		if got.Outcome != tc.want || got.HTTPStatus != 0 || retryable(got) {
 			t.Errorf("deliver with %v = %+v, want a final %s", tc.err, got, tc.want)

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/store"
 )
 
@@ -23,7 +24,6 @@ import (
 type Dispatcher struct {
 	ctx    context.Context
 	db     *store.Store
-	config Config
 	client *http.Client
 	logger *log.Logger
 
@@ -34,23 +34,23 @@ type Dispatcher struct {
 	jobs   []job
 }
 
-// job is the next attempt to deliver one event to one subscription.
+// job is the next attempt to deliver one event to one webhook.
 type job struct {
 	due            time.Time
 	event          store.Event
-	subscription   subscription
+	target         seed.Webhook
 	attempt        int
 	duplicate      bool
 	retriesLeft    int
 	duplicatesLeft int
 }
 
-func Start(ctx context.Context, db *store.Store, config Config, stderr io.Writer) *Dispatcher {
-	return start(ctx, db, config, newHTTPClient(), stderr)
+func Start(ctx context.Context, db *store.Store, stderr io.Writer) *Dispatcher {
+	return start(ctx, db, newHTTPClient(), stderr)
 }
 
-func start(ctx context.Context, db *store.Store, config Config, client *http.Client, stderr io.Writer) *Dispatcher {
-	dispatcher := &Dispatcher{ctx: ctx, db: db, config: config, client: client, logger: log.New(stderr, "foliolet: ", 0)}
+func start(ctx context.Context, db *store.Store, client *http.Client, stderr io.Writer) *Dispatcher {
+	dispatcher := &Dispatcher{ctx: ctx, db: db, client: client, logger: log.New(stderr, "foliolet: ", 0)}
 	dispatcher.resume()
 	return dispatcher
 }
@@ -79,7 +79,7 @@ func (d *Dispatcher) Close() {
 }
 
 func (d *Dispatcher) resume() {
-	if len(d.config.subscriptions) == 0 || d.ctx.Err() != nil {
+	if d.ctx.Err() != nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(d.ctx)
@@ -133,13 +133,11 @@ func (d *Dispatcher) dispatch(ctx context.Context) {
 		}
 
 		now := time.Now()
-		for _, subscription := range d.config.subscriptions {
-			if subscription.topics[event.Topic] {
-				d.jobs = append(d.jobs, job{
-					due: now, event: event, subscription: subscription, attempt: 1,
-					retriesLeft: subscription.retries, duplicatesLeft: subscription.duplicates,
-				})
-			}
+		for _, target := range event.Targets {
+			d.jobs = append(d.jobs, job{
+				due: now, event: event, target: target, attempt: 1,
+				retriesLeft: target.Retries, duplicatesLeft: target.Duplicates,
+			})
 		}
 		d.after = event.Sequence
 	}
@@ -161,7 +159,7 @@ func (d *Dispatcher) earliestJob() int {
 func (d *Dispatcher) attempt(current job) {
 	// Pausing stops further attempts. The server context lets the active
 	// receiver finish and still cancels it during process shutdown.
-	result := deliver(d.ctx, d.client, current.subscription, current.event, d.db.EventID(current.event.Sequence))
+	result := deliver(d.ctx, d.client, current.target, current.event, d.db.EventID(current.event.Sequence))
 	result.Attempt, result.Duplicate = current.attempt, current.duplicate
 
 	following := current
@@ -172,14 +170,14 @@ func (d *Dispatcher) attempt(current job) {
 		following.due = time.Now()
 		following.duplicate = true
 		following.duplicatesLeft--
-		following.retriesLeft = current.subscription.retries
+		following.retriesLeft = current.target.Retries
 		result.Scheduled = true
 	case retryable(result) && current.retriesLeft > 0:
-		following.due = time.Now().Add(current.subscription.retryDelay)
+		following.due = time.Now().Add(current.target.RetryDelay)
 		following.retriesLeft--
 		result.Scheduled = true
 	}
-	recordDelivery(d.ctx, d.db, d.logger, result)
+	recordDelivery(d.ctx, d.db, d.logger, current.target.Name, result)
 	if result.Scheduled {
 		d.jobs = append(d.jobs, following)
 	}
@@ -203,7 +201,7 @@ func newHTTPClient() *http.Client {
 					return dialer.DialContext(ctx, network, address)
 				}
 				// Resolve localhost only to loopback on either address family.
-				local := net.Dialer{Timeout: defaultTimeout / 2}
+				local := net.Dialer{Timeout: DefaultTimeout / 2}
 				conn, err := local.DialContext(ctx, network, net.JoinHostPort("127.0.0.1", port))
 				if err == nil {
 					return conn, nil
@@ -225,11 +223,11 @@ func newHTTPClient() *http.Client {
 	}
 }
 
-func deliver(ctx context.Context, client *http.Client, subscription subscription, event store.Event, key string) store.Delivery {
-	result := store.Delivery{Sequence: event.Sequence, Subscription: subscription.name, Outcome: "failed"}
-	ctx, cancel := context.WithTimeout(ctx, subscription.timeout)
+func deliver(ctx context.Context, client *http.Client, target seed.Webhook, event store.Event, key string) store.Delivery {
+	result := store.Delivery{Sequence: event.Sequence, WebhookID: target.ID, Outcome: "failed"}
+	ctx, cancel := context.WithTimeout(ctx, target.Timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, subscription.target.String(), bytes.NewReader(event.Payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.URL, bytes.NewReader(event.Payload))
 	if err != nil {
 		return result
 	}
@@ -252,7 +250,7 @@ func deliver(ctx context.Context, client *http.Client, subscription subscription
 	return result
 }
 
-func recordDelivery(ctx context.Context, db *store.Store, logger *log.Logger, result store.Delivery) {
+func recordDelivery(ctx context.Context, db *store.Store, logger *log.Logger, name string, result store.Delivery) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -271,5 +269,5 @@ func recordDelivery(ctx context.Context, db *store.Store, logger *log.Logger, re
 	if result.Scheduled {
 		reason += ", retry scheduled"
 	}
-	logger.Printf("webhook %q event %d failed: %s", result.Subscription, result.Sequence, reason)
+	logger.Printf("webhook %q event %d failed: %s", name, result.Sequence, reason)
 }

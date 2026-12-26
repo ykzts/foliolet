@@ -81,12 +81,12 @@ func describeResource(scope store.Scope, kind store.Kind, resource seed.Resource
 	return resourceResponse{Sys: sys, Fields: resource.Draft}
 }
 
-type resourceCollection struct {
-	Sys   system             `json:"sys"`
-	Total int                `json:"total"`
-	Skip  int                `json:"skip"`
-	Limit int                `json:"limit"`
-	Items []resourceResponse `json:"items"`
+type collection[T any] struct {
+	Sys   system `json:"sys"`
+	Total int    `json:"total"`
+	Skip  int    `json:"skip"`
+	Limit int    `json:"limit"`
+	Items []T    `json:"items"`
 }
 
 type errorResponse struct {

@@ -7,8 +7,9 @@ import (
 	"github.com/ykzts/foliolet/internal/seed"
 )
 
-// Reset replaces resources and event history with the startup fixtures in a
-// single transaction. Callers must quiesce mutations and the dispatcher first.
+// Reset replaces resources, webhooks, and event history with the startup
+// fixtures in a single transaction. Callers must quiesce mutations and the
+// dispatcher first.
 func (s *Store) Reset(ctx context.Context, fixtures ...*seed.Seed) error {
 	return s.Transact(ctx, func(tx *Tx) error {
 		if err := tx.clearEvents(); err != nil {
@@ -25,7 +26,7 @@ func (s *Store) Reset(ctx context.Context, fixtures ...*seed.Seed) error {
 				return err
 			}
 		}
-		return nil
+		return tx.restoreWebhooks(fixtures)
 	})
 }
 

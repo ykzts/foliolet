@@ -21,7 +21,7 @@ func TestAssetWritesAcceptOnlyAvailableFileMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	handler := Handler(http.NotFoundHandler(), db, fixture.Environment)
+	handler := Handler(http.NotFoundHandler(), db, fixture.Environment, false)
 	file := func(properties string) string {
 		return `{"fields":{"file":{"en-US":{"url":"//example.invalid/a.png","fileName":"a.png","contentType":"image/png"` + properties + `}}}}`
 	}

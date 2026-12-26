@@ -24,7 +24,7 @@ func TestPublicationEventsRecordOnlyCommittedTransitions(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	handler := Handler(http.NotFoundHandler(), db, fixture.Environment)
+	handler := Handler(http.NotFoundHandler(), db, fixture.Environment, false)
 	const path = "/spaces/fixtures/environments/main/entries/"
 	call := func(method, path, version, body string, wantStatus int) {
 		t.Helper()

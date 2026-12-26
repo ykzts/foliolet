@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/ykzts/foliolet/internal/seed"
 )
 
 func TestConfigRequiresOptInForExternalDestinations(t *testing.T) {
@@ -43,12 +45,12 @@ func TestConfigRequiresOptInForExternalDestinations(t *testing.T) {
 func TestConfigSelectsDeliveryPolicy(t *testing.T) {
 	for _, tc := range []struct {
 		options string
-		want    *subscription
+		want    *seed.Webhook
 	}{
-		{``, &subscription{timeout: 2 * time.Second}},
-		{`,"retryPolicy":"none","timeoutMs":50`, &subscription{timeout: 50 * time.Millisecond}},
-		{`,"retryPolicy":"contentful"`, &subscription{timeout: 2 * time.Second, retries: 2, retryDelay: 30 * time.Second}},
-		{`,"retryPolicy":"contentful","retryDelayMs":0,"duplicates":1`, &subscription{timeout: 2 * time.Second, retries: 2, duplicates: 1}},
+		{``, &seed.Webhook{Timeout: 2 * time.Second}},
+		{`,"retryPolicy":"none","timeoutMs":50`, &seed.Webhook{Timeout: 50 * time.Millisecond}},
+		{`,"retryPolicy":"contentful"`, &seed.Webhook{Timeout: 2 * time.Second, Retries: 2, RetryDelay: 30 * time.Second}},
+		{`,"retryPolicy":"contentful","retryDelayMs":0,"duplicates":1`, &seed.Webhook{Timeout: 2 * time.Second, Retries: 2, Duplicates: 1}},
 		{`,"retryPolicy":"forever"`, nil},
 		{`,"retryDelayMs":10`, nil},
 		{`,"retryPolicy":"contentful","retryDelayMs":-1`, nil},
@@ -64,7 +66,7 @@ func TestConfigSelectsDeliveryPolicy(t *testing.T) {
 			if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 				t.Fatal(err)
 			}
-			config, err := Load(path, false)
+			webhooks, err := Load(path, false)
 			if tc.want == nil {
 				if err == nil {
 					t.Fatal("expected an invalid delivery policy")
@@ -74,9 +76,9 @@ func TestConfigSelectsDeliveryPolicy(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := config.subscriptions[0]
-			if got.timeout != tc.want.timeout || got.retries != tc.want.retries ||
-				got.retryDelay != tc.want.retryDelay || got.duplicates != tc.want.duplicates {
+			got := webhooks[0]
+			if got.Timeout != tc.want.Timeout || got.Retries != tc.want.Retries ||
+				got.RetryDelay != tc.want.RetryDelay || got.Duplicates != tc.want.Duplicates {
 				t.Errorf("policy = %+v, want %+v", got, *tc.want)
 			}
 		})

@@ -55,7 +55,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	databasePath := flags.String("database", "", "path to a SQLite file that keeps state across restarts")
 	resetDatabase := flags.Bool("reset-database", false, "replace the contents of the database file with the seed")
 	webhookFile := flags.String("webhooks", "", "JSON file of webhook subscriptions")
-	allowExternal := flags.Bool("allow-external-webhooks", false, "allow configured webhooks outside loopback")
+	allowExternal := flags.Bool("allow-external-webhooks", false, "allow webhooks outside loopback")
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			_, err = fmt.Fprintln(stdout, usage)
@@ -84,7 +84,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("--reset-database requires --database\n%s", usage)
 	}
 
-	var webhooks webhook.Config
+	var webhooks []seed.Webhook
 	if *webhookFile != "" {
 		var err error
 		webhooks, err = webhook.Load(*webhookFile, *allowExternal)
@@ -101,11 +101,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			if err != nil {
 				return server.Application{}, err
 			}
+			fixture.Webhooks = webhooks
 			database, err := openStore(ctx, *databasePath, *resetDatabase, fixture)
 			if err != nil {
 				return server.Application{}, err
 			}
-			return initialize(ctx, database, fixture, webhooks, stderr), nil
+			return initialize(ctx, database, fixture, *allowExternal, stderr), nil
 		},
 	})
 }
@@ -128,16 +129,16 @@ func openStore(ctx context.Context, path string, reset bool, fixture *seed.Seed)
 	return store.OpenFile(ctx, path, reset, fixture)
 }
 
-func initialize(ctx context.Context, database *store.Store, fixture *seed.Seed, webhooks webhook.Config, stderr io.Writer) server.Application {
+func initialize(ctx context.Context, database *store.Store, fixture *seed.Seed, allowExternalWebhooks bool, stderr io.Writer) server.Application {
 	mux := http.NewServeMux()
 	delivery.Register(mux, database, fixture.Environment)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	handler := management.Handler(mux, database, fixture.Environment)
-	dispatcher := webhook.Start(ctx, database, webhooks, stderr)
+	handler := management.Handler(mux, database, fixture.Environment, allowExternalWebhooks)
+	dispatcher := webhook.Start(ctx, database, stderr)
 	return server.Application{
-		Handler: control.Handler(handler, database, fixture, webhooks, dispatcher),
+		Handler: control.Handler(handler, database, fixture, dispatcher),
 		Close: func() error {
 			dispatcher.Close()
 			return database.Close()

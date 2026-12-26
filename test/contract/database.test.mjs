@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { request, startFoliolet } from "./harness.mjs";
+import { createClients, request, startFoliolet } from "./harness.mjs";
 
 const fixture = fileURLToPath(new URL("../../testdata/seeds/populated/", import.meta.url));
 const path = "/spaces/fixtures/environments/main/entries/intro";
@@ -157,4 +157,28 @@ test("reopening a database file does not resume webhook jobs", async (t) => {
   const current = await publish(server.baseURL);
   assert.equal((await inspect(server.baseURL, current, "?wait_ms=2000")).status, 200);
   assert.deepEqual(received, [pending, current]);
+});
+
+test("reopening a database file restores the configured webhooks", async (t) => {
+  const options = await workspace(t);
+  const configured = (name) => [{
+    name, url: "http://127.0.0.1:9000/", topics: ["ContentManagement.Entry.publish"],
+  }];
+  const list = async (baseURL) => (await createClients(baseURL).management.webhook.getMany({})).items;
+
+  let server = await startFoliolet(t, { ...options, webhooks: configured("first") });
+  await save(server.baseURL, "Kept edit");
+  const { webhook } = createClients(server.baseURL).management;
+  await webhook.create({}, { name: "managed", url: "http://127.0.0.1:9000/", topics: ["*.*"], filters: [] });
+  const [original] = await list(server.baseURL);
+  await webhook.update({ webhookDefinitionId: original.sys.id }, { ...original, active: false });
+  await server.stop();
+
+  server = await startFoliolet(t, { ...options, webhooks: configured("second") });
+  assert.equal((await readDraft(server.baseURL)).fields.title["en-US"], "Kept edit");
+  assert.deepEqual(await list(server.baseURL), [{ ...original, name: "second" }]);
+  await server.stop();
+
+  server = await startFoliolet(t, options);
+  assert.deepEqual(await list(server.baseURL), []);
 });

@@ -26,7 +26,7 @@ func TestOpenFileKeepsStateAndDiscardsEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.RecordDelivery(t.Context(), Delivery{Sequence: event.Sequence, Subscription: "retrying", Attempt: 1, Outcome: "failed", Scheduled: true}); err != nil {
+	if err := db.RecordDelivery(t.Context(), Delivery{Sequence: event.Sequence, WebhookID: "retrying", Attempt: 1, Outcome: "failed", Scheduled: true}); err != nil {
 		t.Fatal(err)
 	}
 	id := db.EventID(event.Sequence)
