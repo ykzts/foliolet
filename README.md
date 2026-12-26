@@ -475,3 +475,36 @@ and delivery history in a single transaction. It returns HTTP 204 on success.
 Previous event IDs then return HTTP 404. A concurrent mutation or reset can
 return HTTP 409. New mutations during a reset receive HTTP 503. Start a separate
 Foliolet process per parallel test worker.
+
+## Release a new version
+
+[Release Please](https://github.com/googleapis/release-please) keeps a release
+pull request open for unreleased `feat`, `fix`, `perf`, `deps`, `revert`, and
+breaking changes on `main`. It updates `CHANGELOG.md` and
+`.release-please-manifest.json`. Merge it to publish the release. Do not create
+tags or releases by hand.
+
+The first version is `v0.1.0`. Before `v1.0.0`, breaking changes increase the
+minor version, and all other changes, including features, increase the patch
+version. To choose the next version, include a `Release-As: 1.0.0` footer in the
+body of a pull request before merging it.
+
+Merging the release pull request creates the tag and a draft release. The
+workflow then builds that tag, pushes the image to GHCR, uploads the archives
+and `SHA256SUMS`, and publishes the draft.
+
+If publication fails, the release stays a draft. Rerun the failed jobs, or start
+the workflow again with the tag. It refuses a release that is already published.
+
+```sh
+gh workflow run release.yml --ref main -f tag=v0.1.0
+```
+
+If the tagged source cannot be built, merge a fix and release the next version.
+Then delete the abandoned draft.
+
+Release Please uses `GITHUB_TOKEN`, so no secret is needed. In the repository
+settings, under Actions > General, a maintainer must enable "Allow GitHub Actions
+to create and approve pull requests". GitHub does not start checks for changes
+made with that token, so the workflow starts CI and packaging on the release
+branch itself.
