@@ -1,0 +1,103 @@
+name: Packaging
+
+on:
+  pull_request:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+env:
+  PACKAGE_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.0' }}
+
+jobs:
+  package:
+    name: Package ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      TARGET_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build release archives and checksums
+        run: |
+          test "$(go env GOARCH)" = "$TARGET_ARCH"
+          for target_os in linux darwin windows; do
+            bash scripts/package-release.sh "$PACKAGE_VERSION" "$target_os" "$TARGET_ARCH" dist
+          done
+          cd dist
+          sha256sum -- *.tar.gz *.zip > "SHA256SUMS.$TARGET_ARCH"
+          sha256sum -c "SHA256SUMS.$TARGET_ARCH"
+      - name: Smoke-test standalone distribution
+        run: |
+          mkdir extracted
+          tar -xzf "dist/foliolet_${PACKAGE_VERSION}_linux_${TARGET_ARCH}.tar.gz" -C extracted
+          cmp LICENSE extracted/LICENSE
+          ./extracted/foliolet licenses | cmp extracted/THIRD_PARTY_NOTICES.txt -
+          bash scripts/smoke.sh ./extracted/foliolet testdata/seeds/populated
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c # v0.35.2
+      - name: Build and smoke-test container distribution
+        run: |
+          bash scripts/stage-image.sh "$PACKAGE_VERSION" dist image-context "$TARGET_ARCH"
+          docker buildx build --platform "linux/$TARGET_ARCH" --load --tag foliolet:packaging image-context
+          bash scripts/smoke-image.sh foliolet:packaging
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref_type == 'tag'
+        with:
+          name: release-archives-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-archives-*
+          merge-multiple: true
+          path: dist/
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c # v0.35.2
+      - name: Publish OCI image and release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (
+            cd dist
+            cat SHA256SUMS.amd64 SHA256SUMS.arm64 > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+          bash scripts/stage-image.sh "$PACKAGE_VERSION" dist image-context
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker buildx build --platform linux/amd64,linux/arm64 \
+            --tag "ghcr.io/${GITHUB_REPOSITORY,,}:$PACKAGE_VERSION" --push image-context
+          gh release create "$PACKAGE_VERSION" --verify-tag --generate-notes dist/*.tar.gz dist/*.zip dist/SHA256SUMS

@@ -20,7 +20,8 @@ import (
 	"github.com/ykzts/foliolet/internal/webhook"
 )
 
-const usage = "Usage: foliolet serve --seed <path> [--addr <host:port>] [--webhooks <file>] [--allow-external-webhooks]"
+const usage = `Usage: foliolet serve --seed <path> [--addr <host:port>] [--webhooks <file>] [--allow-external-webhooks]
+       foliolet licenses`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -35,6 +36,10 @@ func main() {
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		_, err := fmt.Fprintln(stdout, usage)
+		return err
+	}
+	if len(args) == 1 && args[0] == "licenses" {
+		_, err := io.WriteString(stdout, thirdPartyNotices)
 		return err
 	}
 	if len(args) == 0 || args[0] != "serve" {
