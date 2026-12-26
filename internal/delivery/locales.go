@@ -72,16 +72,20 @@ func selectLocale(catalog store.Catalog, requested string) (localeSelection, err
 	return selection, nil
 }
 
+// codes lists the locales that can provide the value of a field, in order.
+// Fields that the content type does not localize only use the default locale.
+func (locale localeSelection) codes(contentType, field string) []string {
+	if locale.notLocalized[fieldKey{contentType: contentType, field: field}] {
+		return []string{locale.defaultCode}
+	}
+	return locale.chain
+}
+
 // value resolves a single published field by presence. An explicit null, empty
 // string, zero, or false stops fallback just like any other stored translation.
-// Fields that the content type does not localize only use the default locale.
 func (locale localeSelection) value(data seed.Resource, field string) (json.RawMessage, bool) {
 	translations := data.Published.Fields[field]
-	if locale.notLocalized[fieldKey{contentType: data.ContentType, field: field}] {
-		value, exists := translations[locale.defaultCode]
-		return value, exists
-	}
-	for _, code := range locale.chain {
+	for _, code := range locale.codes(data.ContentType, field) {
 		if value, exists := translations[code]; exists {
 			return value, true
 		}
