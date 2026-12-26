@@ -94,3 +94,17 @@ See the [empty](testdata/seeds/empty/seed.json),
 [populated](testdata/seeds/populated/seed.json), and
 [unpublished edits](testdata/seeds/unpublished-edits/entries/intro.json)
 fixtures.
+
+## Management API
+
+The Management API serves seeded space, environment, and content type lookups
+and allows creation, reading, replacement, and deletion of entry drafts.
+The official Management SDK selects this API through its user-agent header.
+Raw HTTP clients can select it by sending
+`Accept: application/vnd.contentful.management.v1+json`.
+
+Supply `X-Contentful-Content-Type` to create an entry. A collection POST
+generates an ID, and a PUT to an unused entry ID uses that ID. Send the
+current `X-Contentful-Version` to replace an existing draft. A stale version
+returns `409 VersionMismatch`. Updating a draft preserves the published
+snapshot, and a published entry must be unpublished before deletion.

@@ -90,7 +90,9 @@ async function stopProcess(child, closed) {
   throw new Error("Foliolet required SIGKILL after the shutdown deadline");
 }
 
-export function createClients(baseURL, { space = "fixtures", environment = "main" } = {}) {
+export function createClients(baseURL, {
+  space = "fixtures", environment = "main", managementType = "plain",
+} = {}) {
   assert.equal(baseURL.protocol, "http:");
   assert.equal(baseURL.hostname, "127.0.0.1");
   const connection = {
@@ -107,7 +109,7 @@ export function createClients(baseURL, { space = "fixtures", environment = "main
     management: createManagementClient({
       ...connection, hostUpload: baseURL.host, accessToken: "offline-management-token",
     }, {
-      type: "plain", defaults: { spaceId: space, environmentId: environment },
+      type: managementType, defaults: { spaceId: space, environmentId: environment },
     }),
   };
 }

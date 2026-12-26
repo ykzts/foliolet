@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -34,6 +35,23 @@ const resourceColumns = `
 // Save creates or replaces a record within its scope and resource namespace.
 func (tx *Tx) Save(scope Scope, kind Kind, resource seed.Resource) error {
 	return tx.save(updateResource, scope, kind, resource)
+}
+
+func (tx *Tx) Delete(key Key) error {
+	result, err := tx.sql.ExecContext(tx.ctx, `
+		DELETE FROM resources WHERE space = ? AND environment = ? AND kind = ? AND id = ?`,
+		key.Space, key.Environment, key.Kind, key.ID)
+	if err != nil {
+		return fmt.Errorf("delete %s %q: %w", key.Kind, key.ID, err)
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("count deleted %s records: %w", key.Kind, err)
+	}
+	if count == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 func (tx *Tx) save(query string, scope Scope, kind Kind, resource seed.Resource) error {

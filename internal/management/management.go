@@ -1,0 +1,190 @@
+// Package management serves the entry-management subset of the Contentful CMA.
+package management
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/ykzts/foliolet/internal/seed"
+	"github.com/ykzts/foliolet/internal/store"
+)
+
+const mediaType = "application/vnd.contentful.management.v1+json"
+
+// Handler selects CMA for Management SDK requests or an explicit CMA media
+// type. Delivery shares the entry GET paths and handles other requests.
+func Handler(next http.Handler, database *store.Store, defaultEnvironment string) http.Handler {
+	api := management{database: database, defaultEnvironment: defaultEnvironment}
+	mux := http.NewServeMux()
+	const environment = "/spaces/{space}/environments/{environment}"
+	mux.HandleFunc("GET /spaces/{space}", api.lookupSpace)
+	mux.HandleFunc("GET "+environment, api.lookupEnvironment)
+	mux.HandleFunc("GET "+environment+"/content_types/{id}", api.lookupContentType)
+	mux.HandleFunc("GET "+environment+"/entries", api.listEntries)
+	mux.HandleFunc("GET "+environment+"/entries/{id}", api.getEntry)
+	mux.HandleFunc("POST "+environment+"/entries", api.writeEntry)
+	mux.HandleFunc("PUT "+environment+"/entries/{id}", api.writeEntry)
+	mux.HandleFunc("DELETE "+environment+"/entries/{id}", api.deleteEntry)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sdk := r.Header.Get("X-Contentful-User-Agent")
+		if strings.Contains(sdk, "sdk contentful-management.js/") ||
+			strings.Contains(sdk, "sdk contentful-management-plain.js/") ||
+			strings.Contains(r.Header.Get("Accept"), mediaType) ||
+			strings.Contains(r.Header.Get("Content-Type"), mediaType) {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+type management struct {
+	database           *store.Store
+	defaultEnvironment string
+}
+
+type action func(*store.Tx, store.Scope, store.Catalog) (int, any, error)
+
+func (api management) run(w http.ResponseWriter, r *http.Request, handle action) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeError(w, invalid("Malformed query parameters."))
+		return
+	}
+	for _, name := range slices.Sorted(maps.Keys(query)) {
+		if name != "access_token" {
+			writeError(w, invalid(fmt.Sprintf("Unsupported query option %q.", name)))
+			return
+		}
+	}
+	scope := store.Scope{Space: r.PathValue("space"), Environment: r.PathValue("environment")}
+	if scope.Environment == "" {
+		scope.Environment = api.defaultEnvironment
+	}
+
+	var status int
+	var payload any
+	err = api.database.Transact(r.Context(), func(tx *store.Tx) error {
+		catalog, err := tx.Catalog(scope)
+		if err != nil {
+			return err
+		}
+		status, payload, err = handle(tx, scope, catalog)
+		return err
+	})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, status, payload)
+}
+
+func (api management) lookupSpace(w http.ResponseWriter, r *http.Request) {
+	api.run(w, r, func(_ *store.Tx, scope store.Scope, _ store.Catalog) (int, any, error) {
+		return http.StatusOK, namedResource{
+			Sys: system{Type: "Space", ID: scope.Space, Version: 1}, Name: scope.Space,
+		}, nil
+	})
+}
+
+func (api management) lookupEnvironment(w http.ResponseWriter, r *http.Request) {
+	api.run(w, r, func(_ *store.Tx, scope store.Scope, _ store.Catalog) (int, any, error) {
+		return http.StatusOK, namedResource{
+			Sys:  system{Type: "Environment", ID: scope.Environment, Version: 1, Space: resourceLink("Space", scope.Space)},
+			Name: scope.Environment,
+		}, nil
+	})
+}
+
+func (api management) lookupContentType(w http.ResponseWriter, r *http.Request) {
+	api.run(w, r, func(_ *store.Tx, scope store.Scope, catalog store.Catalog) (int, any, error) {
+		id := r.PathValue("id")
+		for _, model := range catalog.ContentTypes {
+			if model.ID == id {
+				sys := scopedSystem(scope, "ContentType", id, 1)
+				return http.StatusOK, contentTypeResponse{
+					Sys: sys, Name: model.Name, Description: model.Description,
+					DisplayField: model.DisplayField, Fields: append([]seed.FieldDefinition{}, model.Fields...),
+				}, nil
+			}
+		}
+		return 0, nil, sql.ErrNoRows
+	})
+}
+
+func (api management) getEntry(w http.ResponseWriter, r *http.Request) {
+	api.run(w, r, func(tx *store.Tx, scope store.Scope, _ store.Catalog) (int, any, error) {
+		resource, err := tx.Get(entryKey(scope, r.PathValue("id")))
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, describeEntry(scope, resource), nil
+	})
+}
+
+func (api management) listEntries(w http.ResponseWriter, r *http.Request) {
+	api.run(w, r, func(tx *store.Tx, scope store.Scope, _ store.Catalog) (int, any, error) {
+		resources, err := tx.List(scope, store.Entry)
+		if err != nil {
+			return 0, nil, err
+		}
+		const limit = 100
+		items := make([]entryResponse, 0, min(limit, len(resources)))
+		for _, resource := range resources[:min(limit, len(resources))] {
+			items = append(items, describeEntry(scope, resource))
+		}
+		return http.StatusOK, entryCollection{
+			Sys: system{Type: "Array"}, Total: len(resources), Limit: limit, Items: items,
+		}, nil
+	})
+}
+
+func entryKey(scope store.Scope, id string) store.Key {
+	return store.Key{Scope: scope, Kind: store.Entry, ID: id}
+}
+
+type apiError struct {
+	status  int
+	kind    string
+	message string
+	details any
+}
+
+func (err *apiError) Error() string { return err.message }
+
+func invalid(message string) *apiError {
+	return &apiError{status: http.StatusBadRequest, kind: "BadRequest", message: message}
+}
+
+func conflict(message string) *apiError {
+	return &apiError{status: http.StatusConflict, kind: "Conflict", message: message}
+}
+
+func writeError(w http.ResponseWriter, err error) {
+	var response *apiError
+	if !errors.As(err, &response) {
+		if errors.Is(err, sql.ErrNoRows) {
+			response = &apiError{status: http.StatusNotFound, kind: "NotFound", message: "The resource could not be found."}
+		} else {
+			response = &apiError{status: http.StatusInternalServerError, kind: "ServerError", message: "The request could not be completed."}
+		}
+	}
+	writeJSON(w, response.status, errorResponse{
+		Sys: system{Type: "Error", ID: response.kind}, Message: response.message, Details: response.details,
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", mediaType)
+	w.WriteHeader(status)
+	if status != http.StatusNoContent {
+		_ = json.NewEncoder(w).Encode(payload)
+	}
+}

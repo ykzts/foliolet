@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/ykzts/foliolet/internal/delivery"
+	"github.com/ykzts/foliolet/internal/management"
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/server"
 	"github.com/ykzts/foliolet/internal/store"
@@ -80,5 +81,6 @@ func initialize(ctx context.Context, seedPath string) (server.Application, error
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	return server.Application{Handler: mux, Close: database.Close}, nil
+	handler := management.Handler(mux, database, fixture.Environment)
+	return server.Application{Handler: handler, Close: database.Close}, nil
 }

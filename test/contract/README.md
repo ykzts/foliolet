@@ -29,7 +29,7 @@ with an explicit projection when the raw and SDK representations differ.
 | Filtering and pagination | Localized field filters, ordering, totals, and page boundaries | Planned |
 | Locales | Explicit and default locales, per-field fallback, all locales, and unpublished translations | Implemented |
 | Links | Shared and cyclic links, resolution depth, locale selection, and SDK modifiers for unresolved links | Implemented |
-| Draft edits and conflicts | Save a draft, preserve the published value, and reject a stale version | Planned |
+| Management entries | Space, environment, and content type lookups; create, read, update, and delete drafts; reject stale writes | Implemented |
 | Publishing | Publish, unpublish, and observe changes through both SDKs | Planned |
 | Webhooks | Topic selection, payload, delivery outcome, and reset | Planned |
 
