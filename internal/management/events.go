@@ -4,14 +4,22 @@ import (
 	"encoding/json"
 
 	"github.com/ykzts/foliolet/internal/store"
+	"github.com/ykzts/foliolet/internal/webhook"
 )
 
+// enqueueEvent selects the matching webhooks in the transaction that commits the
+// event. Later changes to a webhook do not affect the event.
 func enqueueEvent(tx *store.Tx, key store.Key, action string, payload any) error {
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
-	_, err = tx.Enqueue(key, "ContentManagement."+string(key.Kind)+"."+action, data)
+	webhooks, err := tx.Webhooks(key.Space)
+	if err != nil {
+		return err
+	}
+	topic := string(key.Kind) + "." + action
+	_, err = tx.Enqueue(key, webhook.TopicPrefix+topic, data, webhook.Match(webhooks, key.Environment, topic)...)
 	return err
 }
 

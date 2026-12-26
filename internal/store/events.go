@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/ykzts/foliolet/internal/seed"
 )
 
 type Event struct {
@@ -14,22 +16,27 @@ type Event struct {
 	Key      Key
 	Topic    string
 	Payload  json.RawMessage
+	// Targets are the matching webhooks as they were when the event committed.
+	Targets []seed.Webhook
 }
 
 // NextEvent returns the next committed event after the supplied sequence.
 // If no event is available, the error wraps sql.ErrNoRows.
 func (s *Store) NextEvent(ctx context.Context, after int64) (Event, error) {
 	var event Event
-	var payload string
+	var payload, targets string
 	err := s.db.QueryRowContext(ctx, `
-		SELECT sequence, space, environment, kind, resource_id, topic, payload
+		SELECT sequence, space, environment, kind, resource_id, topic, payload, targets
 		FROM events WHERE sequence > ? ORDER BY sequence LIMIT 1`, after,
 	).Scan(&event.Sequence, &event.Key.Space, &event.Key.Environment, &event.Key.Kind,
-		&event.Key.ID, &event.Topic, &payload)
+		&event.Key.ID, &event.Topic, &payload, &targets)
 	if err != nil {
 		return Event{}, fmt.Errorf("read event after %d: %w", after, err)
 	}
 	event.Payload = json.RawMessage(payload)
+	if err := json.Unmarshal([]byte(targets), &event.Targets); err != nil {
+		return Event{}, fmt.Errorf("decode targets of event %d: %w", event.Sequence, err)
+	}
 	return event, nil
 }
 
@@ -40,23 +47,23 @@ func (s *Store) EventReady() <-chan struct{} {
 }
 
 // Delivery records the outcome of one dispatch attempt without request data.
-// Attempt counts from one for each event and subscription. Duplicate marks a
+// Attempt counts from one for each event and webhook. Duplicate marks a
 // deliberate replay after a success, including retries of that replay.
 type Delivery struct {
-	Sequence     int64
-	Subscription string
-	Attempt      int
-	Duplicate    bool
-	Outcome      string
-	HTTPStatus   int
+	Sequence   int64
+	WebhookID  string
+	Attempt    int
+	Duplicate  bool
+	Outcome    string
+	HTTPStatus int
 	// Scheduled reports that a further attempt follows this one.
 	Scheduled bool
 }
 
 func (s *Store) RecordDelivery(ctx context.Context, delivery Delivery) error {
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO deliveries (sequence, subscription, attempt, duplicate, outcome, http_status, scheduled)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, delivery.Sequence, delivery.Subscription, delivery.Attempt,
+		INSERT INTO deliveries (sequence, webhook_id, attempt, duplicate, outcome, http_status, scheduled)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, delivery.Sequence, delivery.WebhookID, delivery.Attempt,
 		delivery.Duplicate, delivery.Outcome, delivery.HTTPStatus, delivery.Scheduled)
 	if err != nil {
 		return fmt.Errorf("record delivery for event %d: %w", delivery.Sequence, err)
@@ -83,40 +90,44 @@ func (s *Store) ParseEventID(id string) (int64, bool) {
 	return sequence, err == nil && sequence > 0 && id == s.EventID(sequence)
 }
 
-// Deliveries reads the topic and completed attempts for an event in one
-// snapshot, ordered by attempt for each subscription. It omits the event payload and all request metadata.
-func (s *Store) Deliveries(ctx context.Context, sequence int64) (string, []Delivery, error) {
+// Deliveries reads the topic, targets, and completed attempts for an event in
+// one snapshot, ordered by attempt for each webhook. It omits the payload.
+func (s *Store) Deliveries(ctx context.Context, sequence int64) (Event, []Delivery, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT events.topic, deliveries.subscription, deliveries.attempt, deliveries.duplicate,
+		SELECT events.topic, events.targets, deliveries.webhook_id, deliveries.attempt, deliveries.duplicate,
 			deliveries.outcome, deliveries.http_status, deliveries.scheduled
 		FROM events LEFT JOIN deliveries USING (sequence)
-		WHERE events.sequence = ? ORDER BY deliveries.subscription, deliveries.attempt`, sequence)
+		WHERE events.sequence = ? ORDER BY deliveries.webhook_id, deliveries.attempt`, sequence)
 	if err != nil {
-		return "", nil, err
+		return Event{}, nil, err
 	}
 	defer rows.Close()
 
-	var topic string
+	event := Event{Sequence: sequence}
+	var targets string
 	var deliveries []Delivery
 	for rows.Next() {
-		var subscription, outcome *string
+		var webhook, outcome *string
 		var attempt, status *int
 		var duplicate, scheduled *bool
-		if err := rows.Scan(&topic, &subscription, &attempt, &duplicate, &outcome, &status, &scheduled); err != nil {
-			return "", nil, err
+		if err := rows.Scan(&event.Topic, &targets, &webhook, &attempt, &duplicate, &outcome, &status, &scheduled); err != nil {
+			return Event{}, nil, err
 		}
-		if subscription != nil {
+		if webhook != nil {
 			deliveries = append(deliveries, Delivery{
-				Sequence: sequence, Subscription: *subscription, Attempt: *attempt, Duplicate: *duplicate,
+				Sequence: sequence, WebhookID: *webhook, Attempt: *attempt, Duplicate: *duplicate,
 				Outcome: *outcome, HTTPStatus: *status, Scheduled: *scheduled,
 			})
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return "", nil, err
+		return Event{}, nil, err
 	}
-	if topic == "" {
-		return "", nil, sql.ErrNoRows
+	if event.Topic == "" {
+		return Event{}, nil, sql.ErrNoRows
 	}
-	return topic, deliveries, nil
+	if err := json.Unmarshal([]byte(targets), &event.Targets); err != nil {
+		return Event{}, nil, fmt.Errorf("decode targets of event %d: %w", sequence, err)
+	}
+	return event, deliveries, nil
 }

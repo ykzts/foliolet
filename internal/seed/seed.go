@@ -7,7 +7,8 @@ import (
 	"time"
 )
 
-// Seed is a validated startup fixture for one environment.
+// Seed is a validated startup fixture for one environment. Webhooks come from
+// the --webhooks file and are not part of the native fixture format.
 type Seed struct {
 	Space        string
 	Environment  string
@@ -15,6 +16,7 @@ type Seed struct {
 	ContentTypes []ContentType
 	Entries      []Resource
 	Assets       []Resource
+	Webhooks     []Webhook
 }
 
 type Locale struct {
@@ -82,6 +84,28 @@ type PublicationHistory struct {
 	Counter          int
 	Revision         int
 	FirstPublishedAt time.Time
+}
+
+// Webhook is a validated subscription of one space.
+type Webhook struct {
+	ID   string
+	Name string
+	URL  string
+	// Topics have the form "Entry.publish". Either part can be a wildcard.
+	Topics []string
+	// Filters are Contentful filter expressions that must all match. Without
+	// a list, only the master environment matches. An empty list matches all.
+	Filters   []json.RawMessage
+	Active    bool
+	Version   int
+	CreatedAt time.Time
+	UpdatedAt time.Time
+
+	// The remaining settings are specific to Foliolet.
+	Timeout    time.Duration
+	Retries    int
+	RetryDelay time.Duration
+	Duplicates int
 }
 
 type manifest struct {

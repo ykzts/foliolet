@@ -1,4 +1,5 @@
-// Package management serves the entry and asset subset of the Contentful CMA.
+// Package management serves the entry, asset, and webhook subset of the
+// Contentful CMA.
 package management
 
 import (
@@ -20,8 +21,8 @@ const mediaType = "application/vnd.contentful.management.v1+json"
 
 // Handler selects CMA for Management SDK requests or an explicit CMA media
 // type. Delivery shares the entry and asset GET paths and handles other requests.
-func Handler(next http.Handler, database *store.Store, defaultEnvironment string) http.Handler {
-	api := management{database: database, defaultEnvironment: defaultEnvironment}
+func Handler(next http.Handler, database *store.Store, defaultEnvironment string, allowExternalWebhooks bool) http.Handler {
+	api := management{database: database, defaultEnvironment: defaultEnvironment, allowExternalWebhooks: allowExternalWebhooks}
 	mux := http.NewServeMux()
 	const environment = "/spaces/{space}/environments/{environment}"
 	mux.HandleFunc("GET /spaces/{space}", api.lookupSpace)
@@ -43,6 +44,14 @@ func Handler(next http.Handler, database *store.Store, defaultEnvironment string
 		mux.HandleFunc("DELETE "+route.path+"/{id}/published", api.changePublication(route.kind))
 	}
 	mux.HandleFunc("PUT "+environment+"/assets/{id}/files/{locale}/process", rejectProcessing)
+	const definitions = "/spaces/{space}/webhook_definitions"
+	mux.HandleFunc("GET "+definitions, api.listWebhooks)
+	mux.HandleFunc("GET "+definitions+"/{id}", api.getWebhook)
+	mux.HandleFunc("POST "+definitions, api.writeWebhook)
+	mux.HandleFunc("PUT "+definitions+"/{id}", api.writeWebhook)
+	mux.HandleFunc("DELETE "+definitions+"/{id}", api.deleteWebhook)
+	mux.HandleFunc("/spaces/{space}/webhook_settings/{setting}", rejectWebhookSettings)
+	mux.HandleFunc("/spaces/{space}/webhooks/{id}/{report...}", rejectWebhookCalls)
 	for _, scope := range []string{"/spaces/{space}", environment} {
 		mux.HandleFunc(scope+"/uploads", rejectUpload)
 		mux.HandleFunc(scope+"/uploads/{id}", rejectUpload)
@@ -61,8 +70,9 @@ func Handler(next http.Handler, database *store.Store, defaultEnvironment string
 }
 
 type management struct {
-	database           *store.Store
-	defaultEnvironment string
+	database              *store.Store
+	defaultEnvironment    string
+	allowExternalWebhooks bool
 }
 
 type action func(*store.Tx, store.Scope, store.Catalog) (int, any, error)
@@ -163,7 +173,7 @@ func (api management) listResources(kind store.Kind) http.HandlerFunc {
 			for _, resource := range resources[:min(limit, len(resources))] {
 				items = append(items, describeResource(scope, kind, resource))
 			}
-			return http.StatusOK, resourceCollection{
+			return http.StatusOK, collection[resourceResponse]{
 				Sys: system{Type: "Array"}, Total: len(resources), Limit: limit, Items: items,
 			}, nil
 		})

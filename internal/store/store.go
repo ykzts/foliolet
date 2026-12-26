@@ -47,6 +47,14 @@ CREATE TABLE resources (
    first_published_at IS NOT NULL))
 ) STRICT, WITHOUT ROWID;
 
+CREATE TABLE webhooks (
+	position INTEGER PRIMARY KEY,
+	space TEXT NOT NULL,
+	id TEXT NOT NULL,
+	definition TEXT NOT NULL CHECK (json_valid(definition)),
+	UNIQUE (space, id)
+) STRICT;
+
 CREATE TABLE events (
 	sequence INTEGER PRIMARY KEY AUTOINCREMENT,
 	space TEXT NOT NULL,
@@ -55,18 +63,19 @@ CREATE TABLE events (
 	resource_id TEXT NOT NULL,
 	topic TEXT NOT NULL CHECK (topic <> ''),
 	payload TEXT NOT NULL CHECK (json_valid(payload)),
+	targets TEXT NOT NULL CHECK (json_valid(targets)),
 	FOREIGN KEY (space, environment) REFERENCES catalogs (space, environment)
 ) STRICT;
 
 CREATE TABLE deliveries (
 	sequence INTEGER NOT NULL,
-	subscription TEXT NOT NULL,
+	webhook_id TEXT NOT NULL,
 	attempt INTEGER NOT NULL CHECK (attempt >= 1),
 	duplicate INTEGER NOT NULL CHECK (duplicate IN (0, 1)),
 	outcome TEXT NOT NULL CHECK (outcome IN ('success', 'failed', 'timeout')),
 	http_status INTEGER NOT NULL,
 	scheduled INTEGER NOT NULL CHECK (scheduled IN (0, 1)),
-	PRIMARY KEY (sequence, subscription, attempt),
+	PRIMARY KEY (sequence, webhook_id, attempt),
 	FOREIGN KEY (sequence) REFERENCES events (sequence)
 ) STRICT, WITHOUT ROWID;
 `
@@ -195,6 +204,11 @@ func (tx *Tx) importSeed(data *seed.Seed) error {
 			}
 		}
 	}
+	for _, webhook := range data.Webhooks {
+		if err := tx.SaveWebhook(scope.Space, webhook); err != nil {
+			return fmt.Errorf("import SQLite seed: %w", err)
+		}
+	}
 	return nil
 }
 
@@ -217,12 +231,17 @@ func (tx *Tx) Catalog(scope Scope) (Catalog, error) {
 }
 
 // Enqueue records the event payload in the same transaction as the resource
-// write. Events keep their resource IDs even when the resource is deleted.
-func (tx *Tx) Enqueue(key Key, topic string, payload json.RawMessage) (int64, error) {
+// write. Events keep their resource IDs even when the resource is deleted, and
+// their targets even when those webhooks change afterwards.
+func (tx *Tx) Enqueue(key Key, topic string, payload json.RawMessage, targets ...seed.Webhook) (int64, error) {
+	recipients, err := json.Marshal(targets)
+	if err != nil {
+		return 0, fmt.Errorf("encode %s event targets for %q: %w", key.Kind, key.ID, err)
+	}
 	result, err := tx.sql.ExecContext(tx.ctx, `
-		INSERT INTO events (space, environment, kind, resource_id, topic, payload)
-		VALUES (?, ?, ?, ?, ?, ?)`,
-		key.Space, key.Environment, key.Kind, key.ID, topic, string(payload))
+		INSERT INTO events (space, environment, kind, resource_id, topic, payload, targets)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		key.Space, key.Environment, key.Kind, key.ID, topic, string(payload), string(recipients))
 	if err != nil {
 		return 0, fmt.Errorf("enqueue %s event for %q: %w", key.Kind, key.ID, err)
 	}

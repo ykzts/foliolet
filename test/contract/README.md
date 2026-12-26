@@ -35,6 +35,7 @@ with an explicit projection when the raw and SDK representations differ.
 | Publishing | Publish, edit, republish, unpublish, observe individual and linked entries, and reject invalid transitions | Implemented |
 | Webhooks | Topic selection, event payloads, committed Delivery reads, redirect restrictions, and failed receivers | Implemented |
 | Webhook retries | Recovery after 500 and 429, exhausted retries, a non-retryable 400, timeout, duplicate success, and reset between attempts | Implemented |
+| Webhook definitions | Registration, topic and environment matching, deactivation, stale updates, deletion, queued events, reset, and rejected features | Implemented |
 | Local controls | Event-specific wait, timeout, reset during delivery, and independent processes | Implemented |
 | Contentful export import | Native and imported Delivery and Management reads, reset, and inactive exported webhooks | Implemented |
 | Editorial workflow | Two edit, publish, Webhook, unpublish, and reset cycles using both SDKs | Implemented |
