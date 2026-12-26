@@ -329,6 +329,39 @@ test("field filters use the selected locale and typed published values", async (
   assert.deepEqual(present.items.map((item) => item.sys.id), ["beta"]);
 });
 
+test("default entry order uses the last publication and breaks ties by ID across pages", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("search") });
+  const { delivery, management } = createClients(baseURL);
+  const query = { content_type: "article", limit: 2 };
+  const ids = (page) => page.items.map(({ sys }) => sys.id);
+
+  const first = await delivery.getEntries(query);
+  const second = await delivery.getEntries({ ...query, skip: 2 });
+  assert.deepEqual(ids(first), ["gamma", "beta"]);
+  assert.deepEqual(ids(second), ["delta", "alpha"]);
+  assert.deepEqual([first.total, second.total], [4, 4]);
+  assert.deepEqual(ids(await delivery.getEntries({ ...query, order: ["sys.id"] })), ["alpha", "beta"]);
+
+  const params = { entryId: "alpha" };
+  const alpha = await management.entry.get(params);
+  alpha.fields.slug["en-US"] = "edited";
+  const draft = await management.entry.update(params, alpha);
+  assert.deepEqual(ids(await delivery.getEntries(query)), ["gamma", "beta"]);
+  assert.deepEqual(ids(await delivery.getEntries({ ...query, skip: 2 })), ["delta", "alpha"]);
+
+  await management.entry.publish(params, draft);
+  assert.deepEqual(ids(await delivery.getEntries(query)), ["alpha", "gamma"]);
+  assert.deepEqual(ids(await delivery.getEntries({ ...query, skip: 2 })), ["beta", "delta"]);
+});
+
+test("default asset order uses the last publication before pagination", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("search") });
+  const { delivery } = createClients(baseURL);
+  const page = await delivery.getAssets({ limit: 1 });
+  assert.deepEqual(page.items.map(({ sys }) => sys.id), ["zeta"]);
+  assert.equal(page.total, 2);
+});
+
 test("multi-key ordering is stable across pages and includes follow the returned page", async (t) => {
   const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("search") });
   const { delivery } = createClients(baseURL);
@@ -414,7 +447,7 @@ test("select returns only the chosen properties", async (t) => {
   const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("search") });
   const { delivery } = createClients(baseURL);
 
-  const ids = await delivery.getEntries({ content_type: "article", select: ["sys.id"] });
+  const ids = await delivery.getEntries({ content_type: "article", order: ["sys.id"], select: ["sys.id"] });
   assert.equal(ids.total, 4);
   assert.deepEqual(toJSON(ids.items), ["alpha", "beta", "delta", "gamma"].map((id) => ({
     sys: { id, type: "Entry" },
