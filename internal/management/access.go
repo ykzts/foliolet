@@ -13,10 +13,7 @@ import (
 // writes. A page that rebinds its own domain to this server is same-origin,
 // but its requests name that domain as the Host.
 func (api management) checkCaller(r *http.Request) error {
-	host := hostname(r.Host)
-	if !localName(host) && !slices.ContainsFunc(api.allowedHosts, func(allowed string) bool {
-		return strings.EqualFold(allowed, host)
-	}) {
+	if !AcceptsHost(r.Host, api.allowedHosts) {
 		return forbidden("The Management API does not accept this Host. Start Foliolet with --allow-host to allow it.")
 	}
 	origin := r.Header.Get("Origin")
@@ -31,8 +28,13 @@ func (api management) checkCaller(r *http.Request) error {
 	return nil
 }
 
-func hostname(host string) string {
-	return (&url.URL{Host: host}).Hostname()
+// AcceptsHost reports whether a Host header names this server in a way that a
+// web page cannot imitate with its own domain, or matches an allowed name.
+func AcceptsHost(header string, allowedHosts []string) bool {
+	host := (&url.URL{Host: header}).Hostname()
+	return localName(host) || slices.ContainsFunc(allowedHosts, func(allowed string) bool {
+		return strings.EqualFold(allowed, host)
+	})
 }
 
 // localName reports whether a Host cannot be a public domain controlled by
