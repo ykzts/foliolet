@@ -3,6 +3,7 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -47,7 +48,7 @@ CREATE TABLE resources (
 ) STRICT, WITHOUT ROWID;
 
 CREATE TABLE events (
-	sequence INTEGER PRIMARY KEY,
+	sequence INTEGER PRIMARY KEY AUTOINCREMENT,
 	space TEXT NOT NULL,
 	environment TEXT NOT NULL,
 	kind TEXT NOT NULL CHECK (kind IN ('Entry', 'Asset')),
@@ -91,14 +92,15 @@ type Catalog struct {
 }
 
 type Store struct {
-	db         *sql.DB
-	eventReady chan struct{}
+	db          *sql.DB
+	eventReady  chan struct{}
+	eventPrefix string
 }
 
 type Tx struct {
-	ctx      context.Context
-	sql      *sql.Tx
-	enqueued bool
+	ctx           context.Context
+	sql           *sql.Tx
+	eventSequence int64
 }
 
 // Open creates an isolated database with all supplied seed data imported in one
@@ -110,7 +112,7 @@ func Open(ctx context.Context, fixtures ...*seed.Seed) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	store := &Store{db: db, eventReady: make(chan struct{}, 1)}
+	store := &Store{db: db, eventReady: make(chan struct{}, 1), eventPrefix: rand.Text()}
 
 	if _, err := db.ExecContext(ctx, "PRAGMA foreign_keys = ON"); err != nil {
 		return nil, errors.Join(fmt.Errorf("enable SQLite foreign keys: %w", err), store.Close())
@@ -150,7 +152,7 @@ func (store *Store) Transact(ctx context.Context, work func(*Tx) error) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit SQLite transaction: %w", err)
 	}
-	if wrapped.enqueued {
+	if wrapped.eventSequence != 0 {
 		select {
 		case store.eventReady <- struct{}{}:
 		default:
@@ -225,6 +227,6 @@ func (tx *Tx) Enqueue(key Key, topic string, payload json.RawMessage) (int64, er
 	if err != nil {
 		return 0, fmt.Errorf("read enqueued event ID: %w", err)
 	}
-	tx.enqueued = true
+	tx.eventSequence = id
 	return id, nil
 }

@@ -85,3 +85,14 @@ func loopback(host string) bool {
 	ip, err := netip.ParseAddr(host)
 	return (err == nil && ip.Zone() == "" && ip.Unmap().IsLoopback()) || strings.EqualFold(host, "localhost")
 }
+
+// Subscribers lists the configured receivers for a topic without their URLs.
+func (config Config) Subscribers(topic string) []string {
+	var subscribers []string
+	for _, subscription := range config.subscriptions {
+		if subscription.topics[topic] {
+			subscribers = append(subscribers, subscription.name)
+		}
+	}
+	return subscribers
+}
