@@ -43,7 +43,8 @@
       "fields": {
         "title": {"en-US": "Second", "de": "Zweiter"},
         "slug": {"en-US": "s2", "de": "s2-de"},
-        "rank": {"en-US": 1, "de": 9}
+        "rank": {"en-US": 1, "de": 9},
+        "related": {"de": {"sys": {"type": "Link", "linkType": "Entry", "id": "missing"}}}
       }
     },
     {
@@ -60,7 +61,7 @@
       "contentType": "topic",
       "status": "published",
       "fields": {
-        "name": {"en-US": "Target"},
+        "name": {"en-US": "Target", "de": "Ziel"},
         "summary": {"en-US": "Not translated"}
       }
     }

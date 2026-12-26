@@ -164,8 +164,11 @@ Missing published translations follow the configured fallback chain per field.
 Entry fields that their content type does not mark as `localized` always return
 the default locale's value, even when the requested locale has no fallback.
 An explicit empty string, null, zero, or false is returned as supplied.
-`locale=*` returns the stored publication's locale maps. Asset reads return
-file metadata.
+`locale=*` returns the stored publication's locale maps. As
+[announced by Contentful](https://www.contentful.com/developers/api-changes/actively-omit-non-default-locales-values-of-unlocalized-fields/),
+an entry field that is not localized keeps only the default locale's value and
+is left out if it has none. Links in the omitted values are not resolved.
+Asset fields keep every stored locale. Asset reads return file metadata.
 
 Entry collections accept an exact `sys.id` filter, which the JavaScript SDK
 uses for `getEntry`. They include linked published resources one level deep by

@@ -25,10 +25,6 @@ type fieldKey struct {
 }
 
 func selectLocale(catalog store.Catalog, requested string) (localeSelection, error) {
-	if requested == "*" {
-		return localeSelection{all: true}, nil
-	}
-
 	fallbacks := make(map[string]string, len(catalog.Locales))
 	var defaultCode string
 	for _, locale := range catalog.Locales {
@@ -40,15 +36,8 @@ func selectLocale(catalog store.Catalog, requested string) (localeSelection, err
 	if defaultCode == "" {
 		return localeSelection{}, errors.New("catalog has no default locale")
 	}
-	code := requested
-	if code == "" {
-		code = defaultCode
-	}
-	if _, found := fallbacks[code]; !found {
-		return localeSelection{}, fmt.Errorf("%w %q", errUnknownLocale, code)
-	}
 
-	selection := localeSelection{code: code, defaultCode: defaultCode, notLocalized: make(map[fieldKey]bool)}
+	selection := localeSelection{defaultCode: defaultCode, notLocalized: make(map[fieldKey]bool)}
 	for _, model := range catalog.ContentTypes {
 		for _, field := range model.Fields {
 			if !field.Localized {
@@ -56,6 +45,19 @@ func selectLocale(catalog store.Catalog, requested string) (localeSelection, err
 			}
 		}
 	}
+	if requested == "*" {
+		selection.all = true
+		return selection, nil
+	}
+
+	code := requested
+	if code == "" {
+		code = defaultCode
+	}
+	if _, found := fallbacks[code]; !found {
+		return localeSelection{}, fmt.Errorf("%w %q", errUnknownLocale, code)
+	}
+	selection.code = code
 	visited := make(map[string]bool, len(catalog.Locales))
 	for current := code; current != ""; current = fallbacks[current] {
 		if visited[current] {
@@ -90,12 +92,27 @@ func (locale localeSelection) value(data seed.Resource, field string) (json.RawM
 func (locale localeSelection) fields(data seed.Resource) any {
 	fields := data.Published.Fields
 	if locale.all {
-		return fields
+		return locale.translations(data)
 	}
 	selected := make(map[string]json.RawMessage, len(fields))
 	for name := range fields {
 		if value, exists := locale.value(data, name); exists {
 			selected[name] = value
+		}
+	}
+	return selected
+}
+
+// translations returns the stored locale maps. Fields that the content type
+// does not localize keep only their default-locale value, and are left out
+// without one.
+func (locale localeSelection) translations(data seed.Resource) seed.Fields {
+	selected := make(seed.Fields, len(data.Published.Fields))
+	for name, translations := range data.Published.Fields {
+		if !locale.notLocalized[fieldKey{contentType: data.ContentType, field: name}] {
+			selected[name] = translations
+		} else if value, exists := translations[locale.defaultCode]; exists {
+			selected[name] = map[string]json.RawMessage{locale.defaultCode: value}
 		}
 	}
 	return selected
