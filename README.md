@@ -64,7 +64,8 @@ trusted CA bundle and set `SSL_CERT_FILE` to its path inside the container.
 
 ## Run locally
 
-Build with Go 1.25 or later and start the server with a seed directory.
+Use the Go version specified by the `go` directive in [go.mod](go.mod) or later.
+From the repository root, build Foliolet and start it with a seed directory.
 
 ```sh
 CGO_ENABLED=0 go build -o foliolet ./cmd/foliolet
@@ -124,8 +125,9 @@ again after a restart.
 
 ## Run the editorial example
 
-Run these commands from the repository root with Go 1.25 or later and the Node.js
-version in [test/contract/.node-version](test/contract/.node-version).
+Follow the [Go build prerequisite](#run-locally) and use the Node.js version
+in [test/contract/.node-version](test/contract/.node-version). Run these commands
+from the repository root.
 
 ```sh
 CGO_ENABLED=0 go build -o foliolet ./cmd/foliolet
