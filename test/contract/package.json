@@ -6,6 +6,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "compare": "node compare.mjs",
     "test": "node --test"
   },
   "devDependencies": {
