@@ -180,10 +180,11 @@ Set `select` to a comma-separated list of up to 100 properties to limit what
 the items of a collection contain. Use `sys` or `fields` for the whole object,
 or a single property such as `sys.id` or `fields.title`. Deeper paths such as
 `fields.title.en-US` are invalid. Entry collections also need `content_type`.
-An object with no selected property is left out. Only links in selected fields
-add resources to `includes`, and those resources are returned in full. Filters
-and `order` can use fields that are not selected. An unknown property returns
-`400 InvalidQuery`, and so does `metadata`, which Foliolet does not serve.
+`sys` or `fields` is left out of an item that has none of its selected
+properties. Only links in selected fields add resources to `includes`, and those
+resources are returned in full. Filters and `order` can use fields that are not
+selected. An unknown property returns `400 InvalidQuery`, and so does
+`metadata`, which Foliolet does not serve.
 As in [Contentful](https://www.contentful.com/developers/docs/references/content-delivery-api/search-parameters/),
 reads of a single entry or asset ignore `select`.
 

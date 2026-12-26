@@ -330,6 +330,9 @@ test("select returns only the chosen properties", async (t) => {
   assert.deepEqual((await getJSON(baseURL, `${path}&select=sys.contentType`)).items, [
     { sys: { contentType: whole.sys.contentType } },
   ]);
+  const sparse = `${scope}/entries?content_type=article&sys.id=alpha`;
+  assert.deepEqual((await getJSON(baseURL, `${sparse}&select=sys.id,fields.note`)).items, [{ sys: { id: "alpha" } }]);
+  assert.deepEqual((await getJSON(baseURL, `${sparse}&select=sys.locale&locale=*`)).items, [{}]);
   assert.deepEqual(
     await getJSON(baseURL, `${scope}/entries/beta?select=sys.id`),
     await getJSON(baseURL, `${scope}/entries/beta`),

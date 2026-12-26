@@ -34,10 +34,6 @@ func (set *propertySet) add(name string) {
 	set.names[name] = true
 }
 
-func (set propertySet) empty() bool {
-	return !set.all && len(set.names) == 0
-}
-
 // selection narrows the items of a collection. Included resources stay whole.
 type selection struct {
 	sys    propertySet
@@ -126,13 +122,10 @@ func (s *selection) apply(page collection) (any, error) {
 	}
 	result := selectedCollection{collection: page, Items: make([]selectedResource, 0, len(page.Items))}
 	for _, item := range page.Items {
-		var selected selectedResource
-		if !s.fields.empty() {
-			selected.Fields = item.Fields
-		}
+		selected := selectedResource{Fields: item.Fields}
 		if s.sys.all {
 			selected.Sys = item.Sys
-		} else if !s.sys.empty() {
+		} else if len(s.sys.names) > 0 {
 			data, err := json.Marshal(item.Sys)
 			if err != nil {
 				return nil, fmt.Errorf("encode sys for %q: %w", item.Sys.ID, err)
@@ -148,12 +141,16 @@ func (s *selection) apply(page collection) (any, error) {
 	return result, nil
 }
 
-func pick[Map ~map[string]Value, Value any](source Map, names map[string]bool) Map {
+// pick returns nil instead of an empty object so that the response omits it.
+func pick[Map ~map[string]Value, Value any](source Map, names map[string]bool) any {
 	picked := make(Map, len(names))
 	for name := range names {
 		if value, exists := source[name]; exists {
 			picked[name] = value
 		}
+	}
+	if len(picked) == 0 {
+		return nil
 	}
 	return picked
 }
