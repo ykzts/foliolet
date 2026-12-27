@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/99designs/gqlgen/graphql"
@@ -25,6 +26,34 @@ type graphRead struct {
 	library   *files.Library
 	assetBase string
 	locales   map[string]localeSelection
+}
+
+// graphLinkError describes a link that has no usable target. The type and field
+// are the GraphQL names from the schema.
+type graphLinkError struct {
+	code           string
+	typeName       string
+	field          string
+	linkType       string
+	linkID         string
+	linkingEntryID string
+	reason         string
+}
+
+func (err *graphLinkError) Error() string {
+	return fmt.Sprintf("Query execution error. Link to %s '%s' on field '%s' within type '%s' %s (linking entry '%s')",
+		strings.ToLower(err.linkType), err.linkID, err.field, err.typeName, err.reason, err.linkingEntryID)
+}
+
+// extensions follows the error format of the Contentful GraphQL Content API.
+func (err *graphLinkError) extensions() map[string]any {
+	return map[string]any{"contentful": map[string]any{
+		"code": err.code,
+		"details": map[string]any{
+			"type": err.typeName, "field": err.field, "linkType": err.linkType,
+			"linkId": err.linkID, "linkingEntryId": err.linkingEntryID,
+		},
+	}}
 }
 
 type graphNode struct {
@@ -61,18 +90,15 @@ func (read *graphRead) locale(field graphField, parent localeSelection) (localeS
 	return locale, nil
 }
 
-func (read *graphRead) node(kind store.Kind, id, contentType string, locale localeSelection) (any, error) {
-	data, err := read.tx.GetSnapshot(store.PublishedView, store.Key{Scope: read.scope, Kind: kind, ID: id})
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return nil, nil
-	case err != nil:
-		return nil, errGraphQLRead
-	case contentType != "" && data.ContentType != contentType:
-		return nil, nil
-	default:
-		return graphNode{data: data, locale: locale}, nil
+func (read *graphRead) published(kind store.Kind, id string) (data store.Snapshot, found bool, err error) {
+	data, err = read.tx.GetSnapshot(store.PublishedView, store.Key{Scope: read.scope, Kind: kind, ID: id})
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.Snapshot{}, false, nil
 	}
+	if err != nil {
+		return store.Snapshot{}, false, errGraphQLRead
+	}
+	return data, true, nil
 }
 
 func resolveGraphEntry(kind store.Kind, contentType string) func(graphField) (any, error) {
@@ -82,11 +108,17 @@ func resolveGraphEntry(kind store.Kind, contentType string) func(graphField) (an
 		if err != nil {
 			return nil, err
 		}
-		return read.node(kind, field.args["id"].(string), contentType, locale)
+		data, found, err := read.published(kind, field.args["id"].(string))
+		if err != nil || !found || data.ContentType != contentType {
+			return nil, err
+		}
+		return graphNode{data: data, locale: locale}, nil
 	}
 }
 
-func graphLinkField(name string, kind store.Kind, contentType string) graphResolve {
+// graphLinkField reports a link without a published target, or with a target
+// outside a non-empty list of content types. An unset field has no error.
+func graphLinkField(typeName, name string, kind store.Kind, contentTypes []string) graphResolve {
 	return func(field graphField) (any, error) {
 		read := field.read
 		parent := field.source.(graphNode)
@@ -100,7 +132,24 @@ func graphLinkField(name string, kind store.Kind, contentType string) graphResol
 			reference.Sys.LinkType != string(kind) || reference.Sys.ID == "" {
 			return nil, nil
 		}
-		return read.node(kind, reference.Sys.ID, contentType, locale)
+		data, found, err := read.published(kind, reference.Sys.ID)
+		if err != nil {
+			return nil, err
+		}
+		broken := graphLinkError{
+			typeName: typeName, field: graphName(name, false),
+			linkType: reference.Sys.LinkType, linkID: reference.Sys.ID, linkingEntryID: parent.data.ID,
+		}
+		if !found {
+			broken.code, broken.reason = "UNRESOLVABLE_LINK", "cannot be resolved"
+			return nil, &broken
+		}
+		if len(contentTypes) != 0 && !slices.Contains(contentTypes, data.ContentType) {
+			broken.code = "UNEXPECTED_LINKED_CONTENT_TYPE"
+			broken.reason = fmt.Sprintf("has content type '%s', expected '%s'", data.ContentType, strings.Join(contentTypes, "' or '"))
+			return nil, &broken
+		}
+		return graphNode{data: data, locale: locale}, nil
 	}
 }
 

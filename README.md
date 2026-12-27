@@ -494,8 +494,8 @@ curl -sS "$graphql" -H 'Content-Type: application/json' --data-binary @- <<'JSON
 JSON
 ```
 
-The detail query requests `second`, whose author link initially resolves to
-`null`.
+The detail query requests `second`, whose author does not exist yet. The response
+has the title, `null` for `author`, and an [error for the link](#partial-graphql-responses).
 
 ```sh
 curl -sS "$graphql/environments/main" -H 'Content-Type: application/json' --data-binary @- <<'JSON'
@@ -509,8 +509,9 @@ JSON
 
 Create and publish the missing author through Management, then rerun the
 detail query. The draft leaves `author` at `null` until publication, when
-`author.name` becomes `Ada`. The [reset control](#local-test-controls) restores
-the missing-link response. The commands use `jq` to extract the draft version.
+`author.name` becomes `Ada` and the error disappears. The
+[reset control](#local-test-controls) restores the missing-link response. The
+commands use `jq` to extract the draft version.
 
 ```sh
 author=http://127.0.0.1:8080/spaces/fixtures/environments/main/entries/missing
@@ -530,6 +531,48 @@ the same model.
 curl -sS --get "$graphql" --data-urlencode 'query={ article(id: "second") { unknownField } }'
 ```
 
+### Partial GraphQL responses
+
+A broken link does not fail the query. The response keeps status 200 and the
+available `data`, sets the link field to `null`, and adds one item to `errors` for
+each affected position. The detail query above returns this error.
+
+```json
+{
+  "message": "Query execution error. Link to entry 'missing' on field 'author' within type 'Article' cannot be resolved (linking entry 'second')",
+  "path": ["article", "author"],
+  "locations": [{"line": 1, "column": 66}],
+  "extensions": {
+    "contentful": {
+      "code": "UNRESOLVABLE_LINK",
+      "details": {
+        "type": "Article",
+        "field": "author",
+        "linkType": "Entry",
+        "linkId": "missing",
+        "linkingEntryId": "second"
+      }
+    }
+  }
+}
+```
+
+| Link field | `errors` item with the path of the field |
+| --- | --- |
+| Not set, or `null` in the selected locale | None |
+| Target missing or not published | `UNRESOLVABLE_LINK` |
+| Target published, but not one of the types in `linkContentType` | `UNEXPECTED_LINKED_CONTENT_TYPE` |
+
+To tell an unset field from a broken reference, look for an error whose `path`
+matches the `null` field. The path uses aliases and collection indexes, as in
+`["articleCollection", "items", 0, "author"]`, while `details.field` is always the
+name in the schema. Match on `code` and `details`, because the message can differ
+from Contentful's. Foliolet does not send Contentful's `requestId`. Clients that
+reject every response with `errors` need to accept partial data to read the rest.
+
+Root fields such as `article(id: "missing")` are lookups, not links. They return
+`null` without an error if the ID has no published entry of that type.
+
 ### Supported GraphQL subset
 
 - Each model ID gives an object type such as `Article` and root fields such
@@ -542,7 +585,8 @@ curl -sS --get "$graphql" --data-urlencode 'query={ article(id: "second") { unkn
   Asset links. Add `"validations": [{"linkContentType": ["author"]}]` to
   a Link field to expose one declared target type directly. Other Entry links
   use the `Entry` interface with `sys` and inline fragments for model fields.
-  Missing, unpublished, and wrong-type targets return `null`. Assets expose
+  Missing, unpublished, and wrong-type targets return `null` with an
+  [error](#partial-graphql-responses). Assets expose
   `sys.id`, `title`, `description`, and `url`, plus `asset` and `assetCollection`
   root fields. Asset URLs expand local paths and use HTTPS for protocol-relative
   URLs. Arrays, location, object, rich text, and cross-space references are
@@ -861,6 +905,7 @@ Foliolet does not enforce other rules, such as `unique`, `regexp`, `dateRange`, 
 `linkContentType`, or a supported rule on another type. For each of them, a
 warning at startup names the content type and the field. A malformed `size`,
 `range`, or `in` rule on a supported type stops the startup.
+[GraphQL](#partial-graphql-responses) checks `linkContentType` when it reads a link.
 
 Management reads of a content type return all rules as supplied, including those
 that are not enforced and the optional `message`. Error details do not contain the

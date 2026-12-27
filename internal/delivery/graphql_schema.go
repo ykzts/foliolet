@@ -72,7 +72,7 @@ func buildGraphQLSchema(models []seed.ContentType) (*graphSchema, error) {
 		fields := map[string]graphResolve{"sys": resolveGraphSys}
 		names := map[string]string{"sys": "the built-in sys field"}
 		for _, field := range model.Fields {
-			output, args, resolve := schema.modelField(field)
+			output, args, resolve := schema.modelField(name, field)
 			if resolve == nil {
 				continue
 			}
@@ -124,17 +124,19 @@ func graphName(id string, upper bool) string {
 	return strings.Join(words, "")
 }
 
-func (schema *graphSchema) modelField(field seed.FieldDefinition) (string, string, graphResolve) {
+func (schema *graphSchema) modelField(typeName string, field seed.FieldDefinition) (string, string, graphResolve) {
 	const locale = "locale: String"
 	const link = locale + ", preview: Boolean"
 	switch {
 	case field.Type == "Link" && field.LinkType == "Asset":
-		return "Asset", link, graphLinkField(field.ID, store.Asset, "")
+		return "Asset", link, graphLinkField(typeName, field.ID, store.Asset, nil)
 	case field.Type == "Link" && field.LinkType == "Entry":
-		if target := graphLinkTarget(field.Validations); schema.entryNames[target] != "" {
-			return schema.entryNames[target], link, graphLinkField(field.ID, store.Entry, target)
+		output := "Entry"
+		targets := graphLinkTargets(field.Validations)
+		if len(targets) == 1 && schema.entryNames[targets[0]] != "" {
+			output = schema.entryNames[targets[0]]
 		}
-		return "Entry", link, graphLinkField(field.ID, store.Entry, "")
+		return output, link, graphLinkField(typeName, field.ID, store.Entry, targets)
 	case field.Type == "Text":
 		return "String", locale, graphScalarField(field.ID, stringValue)
 	default:
@@ -146,19 +148,18 @@ func (schema *graphSchema) modelField(field seed.FieldDefinition) (string, strin
 	}
 }
 
-func graphLinkTarget(validations []json.RawMessage) string {
+// graphLinkTargets returns the content types that an entry link accepts. An
+// empty list accepts every content type.
+func graphLinkTargets(validations []json.RawMessage) []string {
 	for _, raw := range validations {
 		var validation struct {
 			Types []string `json:"linkContentType"`
 		}
 		if json.Unmarshal(raw, &validation) == nil && len(validation.Types) != 0 {
-			if len(validation.Types) == 1 {
-				return validation.Types[0]
-			}
-			break
+			return validation.Types
 		}
 	}
-	return ""
+	return nil
 }
 
 func graphScalarType(kind valueKind) string {
