@@ -474,6 +474,18 @@ curl -fsS -X PUT "$author/published" \
   -H "X-Contentful-Version: $version"
 ```
 
+Array fields of the same model list an article's tags, related articles and
+image gallery. The links to `missing` and to the draft leave `null` in their
+positions.
+
+```sh
+curl -sS "$graphql" -H 'Content-Type: application/json' --data-binary @- <<'JSON'
+{
+  "query": "{ article(id: \"intro\") { tags relatedCollection(limit: 4) { total items { title } } galleryCollection { items { title url } } } }"
+}
+JSON
+```
+
 An unknown field yields a GraphQL `errors` array. Try this selection against
 the same model.
 
@@ -496,8 +508,24 @@ curl -sS --get "$graphql" --data-urlencode 'query={ article(id: "second") { unkn
   Missing, unpublished, and wrong-type targets return `null`. Assets expose
   `sys.id`, `title`, `description`, and `url`, plus `asset` and `assetCollection`
   root fields. Asset URLs expand local paths and use HTTPS for protocol-relative
-  URLs. Arrays, location, object, rich text, and cross-space references are
-  omitted from the schema.
+  URLs. Location, object, rich text, and cross-space references are omitted
+  from the schema.
+- An array of symbols such as `tags` is a `[String]` that accepts `locale`. An
+  array of links such as `related` becomes `relatedCollection`, which accepts
+  `locale`, `preview`, `skip`, and `limit` with the same rules as the root
+  collections. Its type follows `linkContentType` in the `validations` of the
+  field's `items`. One type gives that type's collection, as in
+  `ArticleCollection`. Several types give a union, as in `ArticleSourcesItem`.
+  Without the validation, items use the `Entry` interface. Asset links use
+  `AssetCollection`.
+- Link collections keep the stored order and duplicate links. Targets that a
+  single link would return as `null` are `null` in `items` and count toward
+  `total`. An unset or `null` array gives an empty collection for links and
+  `null` for symbols. Link collections do not support `where` and `order`, and
+  root collections cannot be filtered or ordered by array fields.
+- One operation can resolve up to 100,000 fields, collection links, and symbols
+  in total. Beyond that it returns an error and no data. A `limit` on nested
+  collections keeps queries below it.
 - Collections accept equality filters for Symbol, Integer, Number, Boolean,
   Date, and `sys` as in `where: {sys: {id: "intro"}}`. Order by these same
   properties with enum values such as `title_ASC`, `rank_DESC`, and

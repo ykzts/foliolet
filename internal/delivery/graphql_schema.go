@@ -3,6 +3,7 @@ package delivery
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/vektah/gqlparser/v2"
@@ -55,6 +56,7 @@ func buildGraphQLSchema(models []seed.ContentType) (*graphSchema, error) {
 		}
 	`)
 	schema.addQueries(&types, &root, "asset", "Asset", store.Asset, seed.ContentType{})
+	schema.addCollection(&types, "EntryCollection", "Entry")
 	for _, model := range models {
 		name := graphName(model.ID, true)
 		if name == "" {
@@ -69,15 +71,22 @@ func buildGraphQLSchema(models []seed.ContentType) (*graphSchema, error) {
 			fmt.Fprintln(&types, string(description))
 		}
 		fmt.Fprintf(&types, "type %s implements Entry { sys: Sys!\n", name)
+		var extra strings.Builder
 		fields := map[string]graphResolve{"sys": resolveGraphSys}
 		names := map[string]string{"sys": "the built-in sys field"}
 		for _, field := range model.Fields {
 			output, args, resolve := schema.modelField(field)
+			fieldName := graphName(field.ID, false)
+			if field.Type == "Array" {
+				output, args, resolve = schema.arrayField(&extra, name, field)
+				if output != graphSymbolList {
+					fieldName += "Collection"
+				}
+			}
 			if resolve == nil {
 				continue
 			}
-			fieldName := graphName(field.ID, false)
-			if fieldName == "" {
+			if graphName(field.ID, false) == "" {
 				return nil, fmt.Errorf("field %q on %q does not produce a GraphQL name", field.ID, model.ID)
 			}
 			if original, used := names[fieldName]; used {
@@ -88,6 +97,7 @@ func buildGraphQLSchema(models []seed.ContentType) (*graphSchema, error) {
 			fmt.Fprintf(&types, "%s(%s): %s\n", fieldName, args, output)
 		}
 		types.WriteString("}\n")
+		types.WriteString(extra.String())
 		schema.resolvers[name] = fields
 
 		rootName := graphName(model.ID, false)
@@ -129,12 +139,12 @@ func (schema *graphSchema) modelField(field seed.FieldDefinition) (string, strin
 	const link = locale + ", preview: Boolean"
 	switch {
 	case field.Type == "Link" && field.LinkType == "Asset":
-		return "Asset", link, graphLinkField(field.ID, store.Asset, "")
+		return "Asset", link, graphLinkField(field.ID, store.Asset, nil)
 	case field.Type == "Link" && field.LinkType == "Entry":
-		if target := graphLinkTarget(field.Validations); schema.entryNames[target] != "" {
-			return schema.entryNames[target], link, graphLinkField(field.ID, store.Entry, target)
+		if targets := graphLinkTargets(field.Validations); len(targets) == 1 && schema.entryNames[targets[0]] != "" {
+			return schema.entryNames[targets[0]], link, graphLinkField(field.ID, store.Entry, targets)
 		}
-		return "Entry", link, graphLinkField(field.ID, store.Entry, "")
+		return "Entry", link, graphLinkField(field.ID, store.Entry, nil)
 	case field.Type == "Text":
 		return "String", locale, graphScalarField(field.ID, stringValue)
 	default:
@@ -146,19 +156,56 @@ func (schema *graphSchema) modelField(field seed.FieldDefinition) (string, strin
 	}
 }
 
-func graphLinkTarget(validations []json.RawMessage) string {
+const graphSymbolList = "[String]"
+
+// arrayField describes an array field of the owner type. Links use the
+// collection type of their only target type. Links to several types get a
+// union and a collection of their own, which arrayField adds to types.
+func (schema *graphSchema) arrayField(types *strings.Builder, owner string, field seed.FieldDefinition) (string, string, graphResolve) {
+	if field.Items == nil {
+		return "", "", nil
+	}
+	args := fmt.Sprintf("locale: String, preview: Boolean, skip: Int = 0, limit: Int = %d", collectionLimit)
+	switch {
+	case field.Items.Type == "Symbol":
+		return graphSymbolList, "locale: String", graphSymbolsField(field.ID)
+	case field.Items.Type == "Link" && field.Items.LinkType == "Asset":
+		return "AssetCollection", args, graphLinksField(field.ID, store.Asset, nil)
+	case field.Items.Type == "Link" && field.Items.LinkType == "Entry":
+		targets := graphLinkTargets(field.Items.Validations)
+		var names []string
+		for _, target := range targets {
+			if name := schema.entryNames[target]; name != "" && !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+		switch {
+		case len(names) == 0:
+			return "EntryCollection", args, graphLinksField(field.ID, store.Entry, nil)
+		case len(targets) == 1:
+			return names[0] + "Collection", args, graphLinksField(field.ID, store.Entry, targets)
+		}
+		prefix := owner + graphName(field.ID, true)
+		fmt.Fprintf(types, "union %sItem = %s\n", prefix, strings.Join(names, " | "))
+		schema.addCollection(types, prefix+"Collection", prefix+"Item")
+		return prefix + "Collection", args, graphLinksField(field.ID, store.Entry, targets)
+	default:
+		return "", "", nil
+	}
+}
+
+// graphLinkTargets lists the content types that a link accepts, or none if it
+// accepts every type.
+func graphLinkTargets(validations []json.RawMessage) []string {
 	for _, raw := range validations {
 		var validation struct {
 			Types []string `json:"linkContentType"`
 		}
 		if json.Unmarshal(raw, &validation) == nil && len(validation.Types) != 0 {
-			if len(validation.Types) == 1 {
-				return validation.Types[0]
-			}
-			break
+			return validation.Types
 		}
 	}
-	return ""
+	return nil
 }
 
 func graphScalarType(kind valueKind) string {
@@ -182,7 +229,7 @@ func (schema *graphSchema) addQueries(types, root *strings.Builder, name, item s
 	fmt.Fprintf(root, "%s(id: String!, locale: String, preview: Boolean): %s\n", name, item)
 	fmt.Fprintf(root, "%sCollection(locale: String, preview: Boolean, where: %sFilter, order: [%sOrder!], skip: Int = 0, limit: Int = %d): %sCollection\n",
 		name, item, item, collectionLimit, item)
-	fmt.Fprintf(types, "type %sCollection { total: Int!, skip: Int!, limit: Int!, items: [%s]! }\n", item, item)
+	schema.addCollection(types, item+"Collection", item)
 
 	var order strings.Builder
 	order.WriteString("sys_id_ASC sys_id_DESC\n")
@@ -200,7 +247,11 @@ func (schema *graphSchema) addQueries(types, root *strings.Builder, name, item s
 
 	schema.resolvers["Query"][name] = resolveGraphEntry(kind, model.ID)
 	schema.resolvers["Query"][name+"Collection"] = resolveGraphCollection(kind, model)
-	schema.resolvers[item+"Collection"] = map[string]graphResolve{
+}
+
+func (schema *graphSchema) addCollection(types *strings.Builder, name, item string) {
+	fmt.Fprintf(types, "type %s { total: Int!, skip: Int!, limit: Int!, items: [%s]! }\n", name, item)
+	schema.resolvers[name] = map[string]graphResolve{
 		"total": func(field graphField) (any, error) { return field.source.(graphCollection).total, nil },
 		"skip":  func(field graphField) (any, error) { return field.source.(graphCollection).skip, nil },
 		"limit": func(field graphField) (any, error) { return field.source.(graphCollection).limit, nil },

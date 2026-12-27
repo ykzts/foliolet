@@ -67,12 +67,9 @@ func (execution *graphExecution) object(typeName string, source any, selections 
 	result := make(map[string]any, len(fields))
 	for _, field := range fields {
 		fieldPath := append(slices.Clone(path), ast.PathName(field.Alias))
-		if execution.remaining == 0 {
-			execution.remaining = -1
-			execution.errors = append(execution.errors, gqlerror.ErrorPathf(fieldPath, "GraphQL operation exceeded its field limit"))
+		if !execution.spend(1, fieldPath) {
 			return nil
 		}
-		execution.remaining--
 		if field.Name == "__typename" {
 			result[field.Alias] = typeName
 			continue
@@ -99,7 +96,32 @@ func (execution *graphExecution) object(typeName string, source any, selections 
 	return result
 }
 
+// spend charges resolved fields, followed collection links and scalar list
+// items against the limit of the operation. A negative remainder aborts it.
+func (execution *graphExecution) spend(cost int, path ast.Path) bool {
+	if execution.remaining < 0 {
+		return false
+	}
+	if execution.remaining < cost {
+		execution.remaining = -1
+		execution.errors = append(execution.errors, gqlerror.ErrorPathf(path, "GraphQL operation exceeded its field limit"))
+		return false
+	}
+	execution.remaining -= cost
+	return true
+}
+
 func (execution *graphExecution) complete(typ *ast.Type, value any, selections ast.SelectionSet, path ast.Path) any {
+	if link, ok := value.(graphLink); ok {
+		if !execution.spend(1, path) {
+			return nil
+		}
+		var err error
+		if value, err = execution.read.node(link.kind, link.id, link.contentTypes, link.locale); err != nil {
+			execution.errors = append(execution.errors, gqlerror.WrapPath(path, err))
+			return nil
+		}
+	}
 	if value == nil {
 		return nil
 	}
@@ -108,6 +130,9 @@ func (execution *graphExecution) complete(typ *ast.Type, value any, selections a
 		return nil
 	}
 	if typ.Elem != nil {
+		if len(selections) == 0 && !execution.spend(reflected.Len(), path) {
+			return nil
+		}
 		list := make([]any, reflected.Len())
 		for i := range list {
 			itemPath := append(slices.Clone(path), ast.PathIndex(i))
@@ -130,7 +155,7 @@ func (execution *graphExecution) complete(typ *ast.Type, value any, selections a
 	if len(selections) == 0 {
 		return value
 	}
-	if name == "Entry" {
+	if definition := execution.schema.document.Types[name]; definition.IsAbstractType() {
 		name = execution.schema.entryNames[value.(graphNode).data.ContentType]
 	}
 	object := execution.object(name, value, selections, path)
