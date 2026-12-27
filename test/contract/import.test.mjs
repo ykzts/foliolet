@@ -68,11 +68,11 @@ test("newer draft values reach Delivery only through the published export", asyn
   assert.equal((await request(management.baseURL, path)).status, 404);
   const draft = await (await request(management.baseURL, path, { headers: cma })).json();
   assert.equal(draft.fields.title["en-US"], "Unpublished rewrite");
-  assert.match(management.readStderr(), /warning: .*"edited": version 7 has changes after published version 4/);
+  assert.match(await management.stopAndReadStderr(), /warning: .*"edited": version 7 has changes after published version 4/);
 
   const published = await (await request(delivery.baseURL, path)).json();
   assert.equal(published.fields.title, "Published original");
-  assert.equal(delivery.readStderr(), "");
+  assert.equal(await delivery.stopAndReadStderr(), "");
 });
 
 test("exported webhooks and asset URLs receive no requests", async (t) => {
@@ -109,10 +109,9 @@ test("exported webhooks and asset URLs receive no requests", async (t) => {
 });
 
 test("files downloaded by contentful-export are served through the Delivery SDK", async (t) => {
-  const { baseURL, readStderr } = await startFoliolet(t, {
+  const { baseURL, stopAndReadStderr } = await startFoliolet(t, {
     importFile: testdata("exports/delivery.json"), assetFiles: testdata("exports"),
   });
-  assert.equal(readStderr(), "");
   const { delivery } = createClients(baseURL);
   const asset = await delivery.getAsset("cover");
   const { url } = asset.fields.file;
@@ -123,6 +122,7 @@ test("files downloaded by contentful-export are served through the Delivery SDK"
   assert.equal(response.headers.get("content-type"), "image/png");
   const content = await readFile(testdata("exports/images.example.invalid/fixtures/cover.png"));
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), content);
+  assert.equal(await stopAndReadStderr(), "");
 });
 
 test("downloaded files are matched per locale, and unusable ones keep the exported URL", async (t) => {
@@ -194,17 +194,17 @@ test("downloaded files are matched per locale, and unusable ones keep the export
   assert.equal(urls.partial["en-GB"], partial["en-GB"]);
   assert.deepEqual(urls.unavailable, unavailable);
   assert.deepEqual(urls.outside, outside);
+  assert.equal((await request(server.baseURL, "/files/unlisted.txt")).status, 404);
+  const stderr = await server.stopAndReadStderr();
   for (const [id, locale, reason] of [
     ["partial", "en-GB", "the file is empty"], ["unavailable", "en-US", "no such file"],
     ["unavailable", "en-GB", "escapes"], ["outside", "en-US", "no such file"],
   ]) {
-    assert.match(server.readStderr(), new RegExp(`warning: .*"${id}": locale "${locale}": .*${reason}.*; the exported URL is kept`));
+    assert.match(stderr, new RegExp(`warning: .*"${id}": locale "${locale}": .*${reason}.*; the exported URL is kept`));
   }
-  assert.equal(server.readStderr().match(/warning: .*assets/g).length, 4);
-  assert.equal((await request(server.baseURL, "/files/unlisted.txt")).status, 404);
+  assert.equal(stderr.match(/warning: .*assets/g).length, 4);
 
   // The database keeps the references for the same export and files.
-  await server.stop();
   server = await startFoliolet(t, options);
   assert.equal(await text((await read(server)).escaped["en-US"]), "english");
   await server.stop();

@@ -70,7 +70,7 @@ test("webhooks deliver selected committed transitions and record unavailable rec
     }
   });
 
-  const { baseURL, readStderr } = await startFoliolet(t, {
+  const { baseURL, stopAndReadStderr } = await startFoliolet(t, {
     seedDirectory,
     webhooks: [
       { name: "all", url: receiver.url, topics: actions.map(topic) },
@@ -122,7 +122,8 @@ test("webhooks deliver selected committed transitions and record unavailable rec
   assert.ok(keys.every(Boolean));
   assert.equal(new Set(keys).size, received.length);
   assert.equal(selective[0].headers["x-contentful-idempotency-key"], keys[2]);
-  assert.match(readStderr(), /webhook "unavailable" event \d+ failed: request error/);
-  assert.match(readStderr(), /webhook "redirect" event \d+ failed: HTTP 307/);
-  assert.doesNotMatch(readStderr(), /private-value/);
+  const stderr = await stopAndReadStderr();
+  assert.match(stderr, /webhook "unavailable" event \d+ failed: request error/);
+  assert.match(stderr, /webhook "redirect" event \d+ failed: HTTP 307/);
+  assert.doesNotMatch(stderr, /private-value/);
 });

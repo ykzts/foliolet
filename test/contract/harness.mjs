@@ -105,7 +105,13 @@ export async function startFoliolet(t, {
       throw new Error(`Foliolet did not report readiness: ${stderr}`);
     }),
   ]);
-  return { baseURL, previewURL, stop, readStderr: () => stderr };
+  // Stderr is a separate pipe, so its lines can arrive after readiness. It is
+  // complete only once the process has stopped.
+  const stopAndReadStderr = async () => {
+    await stop();
+    return stderr;
+  };
+  return { baseURL, previewURL, stop, stopAndReadStderr };
 }
 
 async function stopProcess(child, closed) {

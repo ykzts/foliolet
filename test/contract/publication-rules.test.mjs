@@ -120,8 +120,7 @@ const sequence = ({ event }) => Number(event.split("-").at(-1));
 
 for (const [name, model] of Object.entries(models)) {
   test(`unique values are compared with published entries from the ${name} model`, async (t) => {
-    const { readStderr, save, publish, unpublish, reject } = await start(t, model);
-    assert.equal(readStderr(), "");
+    const { stopAndReadStderr, save, publish, unpublish, reject } = await start(t, model);
 
     // The seeded draft uses a published slug.
     const [conflict] = await reject("teaser", [["unique", at("slug", "en-US")]]);
@@ -152,6 +151,7 @@ for (const [name, model] of Object.entries(models)) {
     await reject("teaser", [["unique", at("slug", "en-US")]]);
     await save("teaser", { slug: { "en-US": "first", de: "erster" }, rank: { "en-US": 1 } });
     await publish("teaser");
+    assert.equal(await stopAndReadStderr(), "");
   });
 
   test(`expressions and linked content types are checked for the ${name} model`, async (t) => {
@@ -201,13 +201,13 @@ test("one of several competing publications can use a unique value", async (t) =
 
 test("an unsupported expression is reported at startup and not enforced", async (t) => {
   const fields = [{ id: "slug", type: "Symbol", validations: [{ regexp: { pattern: "^(?!admin)" } }] }];
-  const { readStderr, publish } = await start(t, {
+  const { stopAndReadStderr, publish } = await start(t, {
     ...models.native,
     content: {
       ...models.native.content, contentTypes: [{ id: "article", fields }],
       entries: [{ id: "admin", contentType: "article", fields: { slug: { "en-US": "admin" } } }],
     },
   });
-  assert.match(readStderr(), /field "slug": validation "regexp" has an unsupported expression: \/\^\(\?!admin\)\/: lookahead .*; publishing does not enforce it\n$/);
   await publish("admin");
+  assert.match(await stopAndReadStderr(), /field "slug": validation "regexp" has an unsupported expression: \/\^\(\?!admin\)\/: lookahead .*; publishing does not enforce it\n$/);
 });
