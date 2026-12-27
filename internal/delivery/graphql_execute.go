@@ -81,7 +81,13 @@ func (execution *graphExecution) object(typeName string, source any, selections 
 		args := field.ArgumentMap(execution.operation.Variables)
 		value, err := execution.resolve(typeName, field.Name, graphField{read: execution.read, source: source, args: args})
 		if err != nil {
-			execution.errors = append(execution.errors, gqlerror.WrapPath(fieldPath, err))
+			reported := gqlerror.WrapPath(fieldPath, err)
+			var broken *graphLinkError
+			if errors.As(err, &broken) {
+				reported.Locations = []gqlerror.Location{{Line: field.Position.Line, Column: field.Position.Column}}
+				reported.Extensions = broken.extensions()
+			}
+			execution.errors = append(execution.errors, reported)
 		} else {
 			value = execution.complete(field.Definition.Type, value, field.Selections, fieldPath)
 		}
