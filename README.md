@@ -107,7 +107,7 @@ usable do change it. Startup fails and leaves the file unchanged in these cases.
 | File | With `--reset-database` |
 | --- | --- |
 | Created from a seed with different content, space, or environment | Replaced with the current seed |
-| Created with another schema version | Replaced with the current seed |
+| Created with [another schema version](#upgrade-with-a-database-file) | Replaced with the current seed |
 | Not created by Foliolet | Startup still fails |
 | In use by another process | Startup still fails |
 
@@ -115,9 +115,11 @@ The digest includes the [validations](#custom-validations) of the content types.
 A file created from an export by a version that ignored them therefore needs
 `--reset-database` once.
 
-Add `--reset-database` to a single start to discard the stored state. The
-[reset control](#local-test-controls) also replaces the contents of the file
-with the startup seed.
+Add `--reset-database` to a single start to discard the stored state and
+initialize the file from the seed again. This deletes all stored drafts and
+publications and invalidates [sync tokens](#synchronization). It cannot be
+undone. The [reset control](#local-test-controls) also replaces the contents of
+the file with the startup seed.
 
 Webhook jobs and delivery history last for one process. Queued events,
 scheduled retries, and remaining duplicates are dropped when the process stops
@@ -129,6 +131,48 @@ Webhook definitions also last for one process. Every start uses the current
 `--webhooks` file, which can differ from the previous one, and discards the
 definitions and changes made through the Management API. Run setup scripts
 again after a restart.
+
+### Upgrade with a database file
+
+A release opens only files with its own schema version, even if the seed is the
+same. Foliolet does not migrate files between schema versions.
+
+| Release | Schema version |
+| --- | --- |
+| `v0.1.0` to `v0.1.2` | 2 |
+| `v0.1.3` | 3 |
+
+This affects you only if you pass `--database` with a file from a release with
+another schema version. Without `--database`, every process starts from the seed
+in memory, so there is no file to upgrade.
+
+If the versions differ, startup fails with an error like this and leaves the
+file unchanged.
+
+```text
+the database uses schema version 2, but this build requires version 3; use a matching build or pass --reset-database to replace its contents
+```
+
+Do not follow the `--reset-database` hint if you need the stored edits. It
+replaces them with the seed. Choose one of these options instead.
+
+- To use the new release, keep the original file and pass a path that does not
+  exist yet. The new file starts from the seed and does not contain your edits.
+
+  ```sh
+  ./foliolet serve --seed testdata/seeds/populated --database foliolet-v0.1.3.db
+  ```
+
+- To continue with the stored edits, run the original file with the binary or
+  image of a release that has the same schema version. Pass the same seed as
+  before.
+
+  ```sh
+  /path/to/foliolet-v0.1.2 serve --seed testdata/seeds/populated --database foliolet.db
+  ```
+
+Both files can exist side by side. To copy a file, stop the process that uses it
+first.
 
 ## Run the editorial example
 
@@ -256,6 +300,11 @@ Arrays of links, Asset links, paths through multiple links, and ordering by
 linked properties return `400 InvalidQuery`. Reference matching works with
 `include=0` and with selections that omit the link. The collection's `total`
 counts the matches before paging.
+
+A stored Integer can have any JSON notation of a number without a fraction, so
+`1`, `1.0`, and `1e0` are the same value in filters and sort orders. Responses
+return the stored notation unchanged. Integers in queries are plain digits with
+an optional sign.
 
 Dates in fields and queries are ISO 8601 and can omit the time, the seconds, or
 the zone, as in `2024-01-01`, `2024-01-01T10:00`, and `2024-01-01T10:00+09:00`.
@@ -446,8 +495,8 @@ curl -sS "$graphql" -H 'Content-Type: application/json' --data-binary @- <<'JSON
 JSON
 ```
 
-The detail query requests `second`, whose author link initially resolves to
-`null`.
+The detail query requests `second`, whose author does not exist yet. The response
+has the title, `null` for `author`, and an [error for the link](#partial-graphql-responses).
 
 ```sh
 curl -sS "$graphql/environments/main" -H 'Content-Type: application/json' --data-binary @- <<'JSON'
@@ -461,8 +510,9 @@ JSON
 
 Create and publish the missing author through Management, then rerun the
 detail query. The draft leaves `author` at `null` until publication, when
-`author.name` becomes `Ada`. The [reset control](#local-test-controls) restores
-the missing-link response. The commands use `jq` to extract the draft version.
+`author.name` becomes `Ada` and the error disappears. The
+[reset control](#local-test-controls) restores the missing-link response. The
+commands use `jq` to extract the draft version.
 
 ```sh
 author=http://127.0.0.1:8080/spaces/fixtures/environments/main/entries/missing
@@ -481,6 +531,48 @@ the same model.
 ```sh
 curl -sS --get "$graphql" --data-urlencode 'query={ article(id: "second") { unknownField } }'
 ```
+
+### Partial GraphQL responses
+
+A broken link does not fail the query. The response keeps status 200 and the
+available `data`, sets the link field to `null`, and adds one item to `errors` for
+each affected position. The detail query above returns this error.
+
+```json
+{
+  "message": "Query execution error. Link to entry 'missing' on field 'author' within type 'Article' cannot be resolved (linking entry 'second')",
+  "path": ["article", "author"],
+  "locations": [{"line": 1, "column": 66}],
+  "extensions": {
+    "contentful": {
+      "code": "UNRESOLVABLE_LINK",
+      "details": {
+        "type": "Article",
+        "field": "author",
+        "linkType": "Entry",
+        "linkId": "missing",
+        "linkingEntryId": "second"
+      }
+    }
+  }
+}
+```
+
+| Link field | `errors` item with the path of the field |
+| --- | --- |
+| Not set, or `null` in the selected locale | None |
+| Target missing or not published, unless [`preview`](#graphql-previews) selects its draft | `UNRESOLVABLE_LINK` |
+| Target found, but not one of the types in `linkContentType` | `UNEXPECTED_LINKED_CONTENT_TYPE` |
+
+To tell an unset field from a broken reference, look for an error whose `path`
+matches the `null` field. The path uses aliases and collection indexes, as in
+`["articleCollection", "items", 0, "author"]`, while `details.field` is always the
+name in the schema. Match on `code` and `details`, because the message can differ
+from Contentful's. Foliolet does not send Contentful's `requestId`. Clients that
+reject every response with `errors` need to accept partial data to read the rest.
+
+Root fields such as `article(id: "missing")` are lookups, not links. They return
+`null` without an error if the selected view has no entry of that type and ID.
 
 ### GraphQL previews
 
@@ -517,7 +609,9 @@ async function articlePage(id, preview) {
     body: JSON.stringify({ query: document, variables: { id, preview } }),
   });
   const { data, errors } = await response.json();
-  if (errors) throw new Error(errors[0].message);
+  // Broken links have this extension. The rest of the data is still usable.
+  const failure = errors?.find((error) => !error.extensions?.contentful);
+  if (failure) throw new Error(failure.message);
   return data;
 }
 
@@ -529,6 +623,9 @@ async function articlePage(id, preview) {
   `author` above follows `$preview`, `liveAuthor` is always the publication, and
   `published` does not use drafts. All selections of a request read the same state
   of the database.
+- A link whose target is not in the selected view returns `null` with an
+  [error](#partial-graphql-responses). `liveAuthor` therefore reports an author
+  that was never published.
 - Locale fallback, filters, ordering, `total`, links, and assets use the view that
   their field selects. The default order of drafts is that of their last change.
 - The address authorizes drafts, not the token. On the Delivery address, which any
@@ -550,10 +647,11 @@ async function articlePage(id, preview) {
   a Link field to expose one declared target type directly. Other Entry links
   use the `Entry` interface with `sys` and inline fragments for model fields.
   Missing and wrong-type targets, and unpublished ones without `preview`, return
-  `null`. Assets expose `sys.id`, `title`, `description`, and `url`, plus `asset`
-  and `assetCollection` root fields. Asset URLs expand local paths and use HTTPS
-  for protocol-relative URLs. Arrays, location, object, rich text, and cross-space
-  references are omitted from the schema.
+  `null` with an [error](#partial-graphql-responses). Assets expose `sys.id`,
+  `title`, `description`, and `url`, plus `asset` and `assetCollection` root
+  fields. Asset URLs expand local paths and use HTTPS for protocol-relative URLs.
+  Arrays, location, object, rich text, and cross-space references are omitted from
+  the schema.
 - Collections accept equality filters for Symbol, Integer, Number, Boolean,
   Date, and `sys` as in `where: {sys: {id: "intro"}}`. Order by these same
   properties with enum values such as `title_ASC`, `rank_DESC`, and
@@ -870,6 +968,7 @@ Foliolet does not enforce other rules, such as `unique`, `regexp`, `dateRange`, 
 `linkContentType`, or a supported rule on another type. For each of them, a
 warning at startup names the content type and the field. A malformed `size`,
 `range`, or `in` rule on a supported type stops the startup.
+[GraphQL](#partial-graphql-responses) checks `linkContentType` when it reads a link.
 
 Management reads of a content type return all rules as supplied, including those
 that are not enforced and the optional `message`. Error details do not contain the
@@ -1139,8 +1238,9 @@ docker run --rm --read-only -p 127.0.0.1:9090:9090 \
 [Release Please](https://github.com/googleapis/release-please) keeps a release
 pull request open for unreleased `feat`, `fix`, `perf`, `deps`, `revert`, and
 breaking changes on `main`. It updates `CHANGELOG.md` and
-`.release-please-manifest.json`. Merge it to publish the release. Do not create
-tags or releases by hand.
+`.release-please-manifest.json`. Complete the
+[release checklist](#release-checklist), then merge it to publish the release.
+Do not create tags or releases by hand.
 
 The first version is `v0.1.0`. Before `v1.0.0`, breaking changes increase the
 minor version, and all other changes, including features, increase the patch
@@ -1166,3 +1266,28 @@ settings, under Actions > General, a maintainer must enable "Allow GitHub Action
 to create and approve pull requests". GitHub does not start checks for changes
 made with that token, so the workflow starts CI and packaging on the release
 branch itself.
+
+### Release checklist
+
+Check these points before merging the release pull request.
+
+- [ ] CI and packaging pass on the release branch.
+- [ ] The schema versions of the previous release and `main` are compared.
+
+  ```sh
+  git fetch --tags origin main
+  git grep 'schemaVersion =' v0.1.3 origin/main -- internal/store/file.go
+  ```
+
+- [ ] A disposable database file that the previous release created and that
+  contains a local edit is opened with the new build and the same seed. The edit
+  is still there, or startup fails and leaves the file unchanged.
+- [ ] If the new build rejects the file, the release notes in the pull request
+  have a breaking change that links to the
+  [upgrade options](#upgrade-with-a-database-file), and the table there lists the
+  new schema version.
+
+Release Please creates this note from a `BREAKING CHANGE:` footer in the body of
+the pull request that changed the format. If the footer is missing, add a
+[commit override](https://github.com/googleapis/release-please#how-can-i-fix-release-notes)
+to that merged pull request and run Release Please again.

@@ -25,6 +25,22 @@ async function data(...args) {
   return response.data;
 }
 
+function linkError(path, field, linkId, {
+  code = "UNRESOLVABLE_LINK", linkType = "Entry", linkingEntryId = "second",
+} = {}) {
+  return { path, code, details: { type: "Article", field, linkType, linkId, linkingEntryId } };
+}
+
+// Compares everything except the wording and the exact position in the document.
+function assertLinkErrors(errors, expected) {
+  assert.deepEqual(errors?.map(({ path, extensions }) => ({ path, ...extensions.contentful })), expected);
+  for (const { message, locations, extensions } of errors) {
+    assert.ok(message.includes(extensions.contentful.details.linkId), message);
+    assert.equal(locations.length, 1);
+    assert.ok(locations[0].line > 0 && locations[0].column > 0);
+  }
+}
+
 test("GraphQL lists and follows published links using the Delivery locale and search rules", async (t) => {
   const { baseURL } = await startFoliolet(t, { seedDirectory });
   const list = `
@@ -73,9 +89,12 @@ test("GraphQL lists and follows published links using the Delivery locale and se
   });
   const response = await request(baseURL, `${graphPath}/environments/main?${params}`);
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), {
-    data: { article: { title: "Second", author: null, reference: null } },
-  });
+  const partial = await response.json();
+  assert.deepEqual(partial.data, { article: { title: "Second", author: null, reference: null } });
+  assertLinkErrors(partial.errors, [
+    linkError(["article", "author"], "author", "missing"),
+    linkError(["article", "reference"], "reference", "draft-writer"),
+  ]);
 
   assert.deepEqual(await data(baseURL, `{
     regional: articleCollection(locale: "en-GB", where: {title: "Colour", releaseDate: "2024-01-01"}) {
@@ -91,6 +110,84 @@ test("GraphQL lists and follows published links using the Delivery locale and se
     pastEnd: { total: 2, items: [] },
     wrongType: null, draft: null,
   });
+});
+
+test("GraphQL reports broken links next to the available data", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory });
+  const { management } = createClients(baseURL, { managementType: "legacy" });
+  const environment = await (await management.getSpace("fixtures")).getEnvironment("main");
+  const link = (linkType, id) => ({ "en-US": { sys: { type: "Link", linkType, id } } });
+
+  const broken = await environment.createEntryWithId("article", "third", {
+    fields: {
+      title: { "en-US": "Third" },
+      author: link("Entry", "intro"),
+      reference: { "en-US": null },
+      hero: link("Asset", "banner"),
+    },
+  });
+  await broken.publish();
+
+  const document = `{
+    articleCollection(order: sys_id_ASC) {
+      items {
+        title
+        writer: author { name }
+        again: author { __typename }
+        reference { sys { id } }
+        hero { title }
+      }
+    }
+  }`;
+  const intro = {
+    title: "Color", writer: { name: "Ada" }, again: { __typename: "Author" },
+    reference: { sys: { id: "writer" } }, hero: { title: "Cover" },
+  };
+  const empty = { writer: null, again: null, reference: null, hero: null };
+  const at = (index, field) => ["articleCollection", "items", index, field];
+  const wrongType = { code: "UNEXPECTED_LINKED_CONTENT_TYPE", linkingEntryId: "third" };
+  const thirdErrors = [
+    linkError(at(2, "writer"), "author", "intro", wrongType),
+    linkError(at(2, "again"), "author", "intro", wrongType),
+  ];
+
+  const before = await query(baseURL, document);
+  assert.deepEqual(before.data.articleCollection.items, [
+    intro, { title: "Second", ...empty }, { title: "Third", ...empty },
+  ]);
+  // The second article has no hero, and the third has a null reference.
+  assertLinkErrors(before.errors, [
+    linkError(at(1, "writer"), "author", "missing"),
+    linkError(at(1, "again"), "author", "missing"),
+    linkError(at(1, "reference"), "reference", "draft-writer"),
+    ...thirdErrors,
+    linkError(at(2, "hero"), "hero", "banner", { linkType: "Asset", linkingEntryId: "third" }),
+  ]);
+  assert.match(before.errors[3].message, /'article'.*'author'/);
+
+  const missing = await environment.createEntryWithId("author", "missing", {
+    fields: { name: { "en-US": "Grace" } },
+  });
+  await missing.publish();
+  await (await environment.getEntry("draft-writer")).publish();
+  const banner = await environment.createAssetWithId("banner", {
+    fields: {
+      title: { "en-US": "Banner" },
+      file: { "en-US": { url: "//example.invalid/banner.png", fileName: "banner.png", contentType: "image/png" } },
+    },
+  });
+  await banner.publish();
+
+  const after = await query(baseURL, document);
+  assert.deepEqual(after.data.articleCollection.items, [
+    intro,
+    {
+      title: "Second", writer: { name: "Grace" }, again: { __typename: "Author" },
+      reference: { sys: { id: "draft-writer" } }, hero: null,
+    },
+    { title: "Third", ...empty, hero: { title: "Banner" } },
+  ]);
+  assertLinkErrors(after.errors, thirdErrors);
 });
 
 test("GraphQL validates requests and exposes the supported schema through introspection", async (t) => {
@@ -163,7 +260,7 @@ test("GraphQL reads publication changes and reset at the same point as Delivery"
   const environment = await (await management.getSpace("fixtures")).getEnvironment("main");
 
   async function check(expected) {
-    const result = await data(baseURL, `query State($id: String!) {
+    const { data: result, errors } = await query(baseURL, `query State($id: String!) {
       author(id: $id) { name }
       authorCollection(where: { sys: { id: $id } }) { total items { name } }
       article(id: "second") { author { name } }
@@ -173,6 +270,11 @@ test("GraphQL reads publication changes and reset at the same point as Delivery"
     assert.deepEqual(result, {
       author, authorCollection: { total: names.length, items: names }, article: { author },
     });
+    if (expected === null) {
+      assertLinkErrors(errors, [linkError(["article", "author"], "author", "missing")]);
+    } else {
+      assert.equal(errors, undefined);
+    }
     const entries = await delivery.getEntries({ "sys.id": "missing" });
     assert.deepEqual(entries.items.map((item) => item.fields), names);
   }
@@ -246,8 +348,14 @@ test("GraphQL preview selects drafts and passes the selection to links", async (
     draft: null, published, second: { reference: null },
     asset: { title: "Cover" }, assetCollection: { total: 1, items: [{ title: "Cover" }] },
   };
+  // The article "second" is always published here, but links to a draft.
+  const read = async (base, variables) => {
+    const { data: result, errors } = await query(base, document, variables);
+    assertLinkErrors(errors, [linkError(["second", "reference"], "reference", "draft-writer")]);
+    return result;
+  };
   // The drafts lost their translations, so they fall back to the default locale.
-  assert.deepEqual(await data(previewURL, document, { preview: true }), {
+  assert.deepEqual(await read(previewURL, { preview: true }), {
     article: {
       title: "Color draft", author: { name: "Ada draft" }, reference: { name: "Ada draft" }, hero: { title: "Cover draft" },
       publishedAuthor: { name: "Ada GB" }, publishedHero: { title: "Cover" },
@@ -258,18 +366,22 @@ test("GraphQL preview selects drafts and passes the selection to links", async (
   });
   for (const base of [baseURL, previewURL]) {
     for (const variables of [{ preview: false }, { preview: null }, {}]) {
-      assert.deepEqual(await data(base, document, variables), publishedView, JSON.stringify(variables));
+      assert.deepEqual(await read(base, variables), publishedView, JSON.stringify(variables));
     }
   }
 
   // A link of a published entry can lead to a draft, and that of a draft to a publication.
-  assert.deepEqual(await data(previewURL, `{
+  const overrides = await query(previewURL, `{
     second: article(id: "second") { reference(preview: true) { sys { id } } }
     draft: article(id: "draft", preview: true) { reference(preview: false) { sys { id } } author(preview: false) { name } }
-  }`), {
+  }`);
+  assert.deepEqual(overrides.data, {
     second: { reference: { sys: { id: "draft-writer" } } },
     draft: { reference: null, author: { name: "Ada" } },
   });
+  assertLinkErrors(overrides.errors, [
+    linkError(["draft", "reference"], "reference", "draft-writer", { linkingEntryId: "draft" }),
+  ]);
 
   const page = (total, ...ids) => ({ total, items: ids.map((id) => ({ sys: { id } })) });
   assert.deepEqual(await data(previewURL, `{
@@ -368,19 +480,23 @@ test("GraphQL preview follows drafts through publish, unpublish and reset withou
   const params = { entryId: "missing" };
 
   async function check(published, draft) {
-    const view = (name) => ({
-      author: name === null ? null : { name },
-      list: { total: name === null ? 0 : 1 },
-      article: { author: name === null ? null : { name } },
-    });
     const document = `query State($preview: Boolean!) {
       author(id: "missing", preview: $preview) { name }
       list: authorCollection(where: { sys: { id: "missing" } }, preview: $preview) { total }
       article(id: "second", preview: $preview) { author { name } }
     }`;
-    assert.deepEqual(await data(previewURL, document, { preview: true }), view(draft));
-    assert.deepEqual(await data(previewURL, document, { preview: false }), view(published));
-    assert.deepEqual(await data(baseURL, document, { preview: false }), view(published));
+    for (const [base, preview, name] of [
+      [previewURL, true, draft], [previewURL, false, published], [baseURL, false, published],
+    ]) {
+      const { data: result, errors } = await query(base, document, { preview });
+      const author = name === null ? null : { name };
+      assert.deepEqual(result, { author, list: { total: author ? 1 : 0 }, article: { author } });
+      if (author) {
+        assert.equal(errors, undefined);
+      } else {
+        assertLinkErrors(errors, [linkError(["article", "author"], "author", "missing")]);
+      }
+    }
   }
 
   await check(null, null);
@@ -418,9 +534,12 @@ test("GraphQL preview returns local files with its own address", async (t) => {
   const { baseURL, previewURL } = await startFoliolet(t, { seedDirectory, preview: true });
   const { management } = createClients(baseURL);
   await management.asset.unpublish({ assetId: "card" });
-  const { article } = await data(previewURL, `{
+  const { data: { article }, errors } = await query(previewURL, `{
     article(id: "cards") { image { url } draft: image(preview: true) { url } }
   }`);
+  assertLinkErrors(errors, [
+    linkError(["article", "image"], "image", "card", { linkType: "Asset", linkingEntryId: "cards" }),
+  ]);
   assert.equal(article.image, null);
   const address = new URL(article.draft.url);
   assert.equal(address.origin, previewURL.origin);

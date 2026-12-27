@@ -1,15 +1,12 @@
 package management
 
 import (
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
-	"math"
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/ykzts/foliolet/internal/seed"
@@ -183,11 +180,11 @@ func checkConstraints(path []any, value json.RawMessage, constraints []seed.Cons
 				problems = append(problems, outsideLimits("size", "Size", path, value, constraint.Min, constraint.Max))
 			}
 		case "range":
-			if isNumber(value) && !withinLimits(string(value), constraint) {
+			if seed.IsNumber(value) && !withinLimits(string(value), constraint) {
 				problems = append(problems, outsideLimits("range", "Value", path, value, constraint.Min, constraint.Max))
 			}
 		case "in":
-			if (isString(value) || isNumber(value)) && !slices.ContainsFunc(constraint.Allowed, func(allowed json.RawMessage) bool {
+			if (isString(value) || seed.IsNumber(value)) && !slices.ContainsFunc(constraint.Allowed, func(allowed json.RawMessage) bool {
 				return equalScalars(value, allowed)
 			}) {
 				problems = append(problems, unexpectedValue(path, value, constraint.Allowed...))
@@ -208,15 +205,15 @@ func sizeOf(value json.RawMessage) (size int, ok bool) {
 }
 
 func withinLimits(literal string, constraint seed.Constraint) bool {
-	number := parseDecimal(literal)
-	return (constraint.Min == nil || number.compare(parseDecimal(string(constraint.Min))) >= 0) &&
-		(constraint.Max == nil || number.compare(parseDecimal(string(constraint.Max))) <= 0)
+	number := seed.ParseDecimal(literal)
+	return (constraint.Min == nil || number.Compare(seed.ParseDecimal(string(constraint.Min))) >= 0) &&
+		(constraint.Max == nil || number.Compare(seed.ParseDecimal(string(constraint.Max))) <= 0)
 }
 
 // equalScalars compares strings by content and numbers by value.
 func equalScalars(a, b json.RawMessage) bool {
-	if isNumber(a) && isNumber(b) {
-		return parseDecimal(string(a)) == parseDecimal(string(b))
+	if seed.IsNumber(a) && seed.IsNumber(b) {
+		return seed.ParseDecimal(string(a)) == seed.ParseDecimal(string(b))
 	}
 	return isString(a) && isString(b) && asString(a) == asString(b)
 }
@@ -268,60 +265,17 @@ func checkText(path []any, value json.RawMessage, fieldType string, limit int) [
 }
 
 func checkNumber(path []any, value json.RawMessage, fieldType string) []validationError {
-	if !isNumber(value) {
+	if !seed.IsNumber(value) {
 		return []validationError{typeMismatch(path, "value", fieldType, value)}
 	}
-	number := parseDecimal(string(value))
-	if fieldType == "Integer" && len(number.digits) > number.point {
+	number := seed.ParseDecimal(string(value))
+	if fieldType == "Integer" && !number.IsInteger() {
 		return []validationError{typeMismatch(path, "value", fieldType, value)}
 	}
-	if number.exceeds(maxNumber) {
+	if number.Exceeds(maxNumber) {
 		return []validationError{outOfRange(path, value, maxNumber)}
 	}
 	return nil
-}
-
-// decimal is the value sign * 0.<digits> * 10^point without leading or trailing
-// zeros in digits. All properties of zero are empty. Converting to a float64
-// would round values near a limit.
-type decimal struct {
-	sign   int
-	digits string
-	point  int
-}
-
-// parseDecimal expects the literal of a JSON number.
-func parseDecimal(literal string) decimal {
-	mantissa, exponent, _ := strings.Cut(strings.ToLower(strings.TrimPrefix(literal, "-")), "e")
-	whole, fraction, _ := strings.Cut(mantissa, ".")
-	// Atoi returns 0 without an exponent and the nearest int for a huge one.
-	// The clamp prevents an overflow below.
-	point, _ := strconv.Atoi(exponent)
-	point = min(max(point, math.MinInt32/2), math.MaxInt32/2) + len(whole)
-
-	digits := strings.TrimLeft(whole+fraction, "0")
-	if digits == "" {
-		return decimal{}
-	}
-	point -= len(whole+fraction) - len(digits)
-	sign := 1
-	if strings.HasPrefix(literal, "-") {
-		sign = -1
-	}
-	return decimal{sign: sign, digits: strings.TrimRight(digits, "0"), point: point}
-}
-
-func (number decimal) compare(other decimal) int {
-	if number.sign != other.sign {
-		return cmp.Compare(number.sign, other.sign)
-	}
-	return number.sign * cmp.Or(cmp.Compare(number.point, other.point), cmp.Compare(number.digits, other.digits))
-}
-
-// exceeds reports whether the magnitude is above the limit.
-func (number decimal) exceeds(limit int) bool {
-	number.sign *= number.sign
-	return number.compare(parseDecimal(strconv.Itoa(limit))) > 0
 }
 
 func checkLocation(path []any, value json.RawMessage) []validationError {
@@ -337,9 +291,9 @@ func checkLocation(path []any, value json.RawMessage) []validationError {
 		coordinate, found := location[axis.name]
 		if !found {
 			problems = append(problems, missingProperty(path, axis.name))
-		} else if !isNumber(coordinate) {
+		} else if !seed.IsNumber(coordinate) {
 			problems = append(problems, typeMismatch(within(path, axis.name), axis.name, "Number", coordinate))
-		} else if parseDecimal(string(coordinate)).exceeds(axis.limit) {
+		} else if seed.ParseDecimal(string(coordinate)).Exceeds(axis.limit) {
 			problems = append(problems, outOfRange(within(path, axis.name), coordinate, axis.limit))
 		}
 	}
@@ -477,8 +431,4 @@ func asString(value json.RawMessage) string {
 	var text string
 	_ = json.Unmarshal(value, &text)
 	return text
-}
-
-func isNumber(value json.RawMessage) bool {
-	return len(value) > 0 && (value[0] == '-' || (value[0] >= '0' && value[0] <= '9'))
 }

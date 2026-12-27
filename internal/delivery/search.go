@@ -326,9 +326,18 @@ func (field typedField) readArray(candidate store.Candidate) ([]scalar, bool) {
 	return items, true
 }
 
+// readScalar reads a JSON value. Unlike the operands of a query, an Integer can
+// have any JSON notation without a fraction, such as 1.0 or 1.5e1.
 func readScalar(kind valueKind, raw json.RawMessage) (scalar, bool) {
 	if string(raw) == "null" {
 		return scalar{}, false
+	}
+	if kind == integerValue {
+		if !seed.IsNumber(raw) {
+			return scalar{}, false
+		}
+		integer, ok := seed.ParseDecimal(string(raw)).Int64()
+		return scalar{integer: integer}, ok
 	}
 	input := string(raw)
 	if kind == stringValue || kind == dateValue {

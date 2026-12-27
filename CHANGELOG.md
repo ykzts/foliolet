@@ -2,6 +2,21 @@
 
 ## [0.1.3](https://github.com/ykzts/foliolet/compare/v0.1.2...v0.1.3) (2026-12-26)
 
+> [!WARNING]
+> **Database files from v0.1.2 and earlier cannot be opened by v0.1.3.** The
+> schema version changed from 2 to 3 for synchronization. This affects you only
+> if you use `--database` with an existing file. Without `--database`, state is
+> kept in memory and every process starts from the seed.
+>
+> Startup fails and leaves the old file unchanged. Keep that file, and either
+> pass a new path to `--database` to start again from the seed, or keep using
+> v0.1.2 with the old file to continue with its contents.
+>
+> **Do not pass `--reset-database` if you need your local edits.** It initializes
+> the file from the seed again, deletes all stored drafts and publications, and
+> invalidates sync tokens. See
+> [Upgrade with a database file](https://github.com/ykzts/foliolet/blob/main/README.md#upgrade-with-a-database-file).
+
 
 ### Features
 
