@@ -1,11 +1,15 @@
 // Values that differ between any two services even when they behave the same.
-const timestamps = new Set(["createdAt", "updatedAt", "publishedAt", "firstPublishedAt"]);
+const timestamps = new Set([
+  "createdAt", "updatedAt", "publishedAt", "firstPublishedAt", "deletedAt",
+]);
 // Contentful adds these to resources. Foliolet has no users and does not serve
 // tags, locale-based publishing states, or resource names.
 const unserved = new Set([
-  "createdBy", "updatedBy", "publishedBy", "fieldStatus", "automationTags", "urn",
+  "createdBy", "updatedBy", "publishedBy", "deletedBy", "fieldStatus", "automationTags", "urn",
 ]);
 const timestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+// Names of rules and error codes are part of the API and never contain content.
+const identifierPattern = /^[A-Za-z_]{1,64}$/;
 const absent = Symbol("absent");
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -14,7 +18,8 @@ const hasOnlyEmptyLists = (value) => isObject(value) &&
 
 /**
  * Compares two outcomes of one operation. An outcome has a status, an error ID
- * for failures, and the body of a success. The result lists the differences
+ * for failures, and the body of a success. A rejected draft or publication also
+ * has its problems, and a GraphQL response its errors. The result lists the differences
  * without any remote string that is not part of the local outcome or of
  * knownStrings, so that it can be logged.
  */
@@ -27,8 +32,18 @@ export function compareOutcomes(local, remote, knownStrings = []) {
   });
 
   if (local.status !== remote.status || local.error !== remote.error) {
+    differences.push({ path: "outcome", local: summarize(local), remote: summarize(remote) });
+  }
+  if (local.errors && remote.errors) {
+    diff(normalizeErrors(local.errors, known), normalizeErrors(remote.errors, known), "errors", report);
+  } else if (local.error && remote.error && (local.problems || remote.problems)) {
+    diff(
+      normalizeProblems(local.problems ?? [], known), normalizeProblems(remote.problems ?? [], known),
+      "problems", report,
+    );
+  } else if (differences.length) {
     // The bodies of a success and a failure have nothing in common to compare.
-    return [{ path: "outcome", local: summarize(local), remote: summarize(remote) }];
+    return differences;
   }
   diff(local.mediaType ?? absent, remote.mediaType ?? absent, "mediaType", report);
   diff(normalize(local.body), normalize(remote.body), "body", report);
@@ -44,7 +59,10 @@ export function collectStrings(value, strings = new Set()) {
   return strings;
 }
 
-/** Normalizes a resource or a collection of resources, but no field values. */
+/**
+ * Normalizes a resource or a collection of resources, but no field values
+ * except for the linked entries that the SDK puts there.
+ */
 export function normalize(body) {
   if (!isObject(body)) return body;
   const result = {};
@@ -53,11 +71,66 @@ export function normalize(body) {
       result.sys = normalizeSystem(value);
     } else if (name === "items" && Array.isArray(value)) {
       result.items = value.map(normalize);
+    } else if (name === "includes" && isObject(value)) {
+      // The order of linked resources has no meaning.
+      result.includes = mapValues(value, (linked) => (
+        Array.isArray(linked) ? linked.map(normalize).sort(byID) : linked
+      ));
+    } else if (name === "fields" && isObject(value)) {
+      result.fields = mapValues(value, (field) => (
+        // With all locales, a field holds one value for each of them.
+        isObject(field) && !field.sys ? mapValues(field, normalizeLinked) : normalizeLinked(field)
+      ));
     } else if (name !== "metadata" || !hasOnlyEmptyLists(value)) {
       result[name] = value;
     }
   }
   return result;
+}
+
+const normalizeLinked = (value) => (
+  value?.sys?.type === "Entry" && value.fields ? normalize(value) : value
+);
+const mapValues = (object, change) => Object.fromEntries(
+  Object.entries(object).map(([name, value]) => [name, change(value)]),
+);
+const compareText = (a, b) => (a < b ? -1 : Number(a > b));
+const byID = (a, b) => compareText(String(a?.sys?.id), String(b?.sys?.id));
+
+/** Lists GraphQL errors by position and code. Messages are not part of the comparison. */
+function normalizeErrors(errors, known) {
+  return errors.map((error) => ({
+    path: error?.path ?? absent,
+    locations: error?.locations?.map((location) => [location?.line, location?.column]) ?? absent,
+    code: identify(error?.extensions?.contentful?.code, known),
+  })).sort((a, b) => compareText(errorKey(a), errorKey(b)));
+}
+
+const errorKey = ({ path, locations, code }) => JSON.stringify([path, locations, code].map(
+  (value) => (value === absent ? null : value),
+));
+
+/** Maps the path and rule of each problem to the limits or values that the rule expects. */
+function normalizeProblems(problems, known) {
+  return Object.fromEntries(problems.map((problem) => {
+    const path = Array.isArray(problem?.path) ? problem.path : [];
+    const place = path.map((part) => (
+      typeof part === "number" || known.has(part) ? part : "<other string>"
+    )).join(".");
+    const rule = identify(problem?.name, known);
+    const { type, min, max, expected } = problem ?? {};
+    return [`${place || "entry"} (${rule === absent ? "no rule" : rule})`, {
+      type: identify(type, known), min: min ?? absent, max: max ?? absent, expected: expected ?? absent,
+    }];
+  }));
+}
+
+/** Makes an identifier printable, because it cannot contain unrelated content. */
+function identify(value, known) {
+  if (value === undefined || value === null) return absent;
+  if (typeof value !== "string" || !identifierPattern.test(value)) return "<other string>";
+  known.add(value);
+  return value;
 }
 
 function normalizeSystem(sys) {
@@ -116,7 +189,7 @@ function describe(value, known) {
     return known.has(value) || value === "<timestamp>" ? JSON.stringify(value) : "<other string>";
   }
   if (Array.isArray(value)) {
-    return value.every((item) => typeof item === "string")
+    return value.every((item) => typeof item === "string" || typeof item === "number")
       ? `[${value.map((item) => describe(item, known)).join(", ")}]`
       : `<list of ${value.length}>`;
   }

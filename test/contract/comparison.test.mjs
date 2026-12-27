@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:net";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { compareOutcomes, formatDifferences } from "./comparison/comparator.mjs";
-import { deliveryToken, managementToken, startFakeContentful } from "./comparison/fake-contentful.mjs";
-import { deliveryVariable, main, managementVariable } from "./comparison/run.mjs";
-import { planResources } from "./comparison/scenarios.mjs";
+import { deliveryToken, managementToken, previewToken, startFakeContentful } from "./comparison/fake-contentful.mjs";
+import {
+  deliveryVariable, main, managementVariable, previewVariable, webhookPortVariable, webhookURLVariable,
+} from "./comparison/run.mjs";
+import { groups, planResources } from "./comparison/scenarios.mjs";
 
 const link = (linkType, id) => ({ sys: { type: "Link", linkType, id } });
 
@@ -80,6 +85,67 @@ test("comparator leaves field values alone and keeps unknown remote values out o
   assert.equal(reused[0].remote, '"Bravo"');
 });
 
+test("comparator matches problems and GraphQL errors by position, not by message", () => {
+  const problem = (name, path, rest) => ({ name, path: ["fields", ...path], details: "Local details", ...rest });
+  const rejected = (...problems) => ({ status: 422, mediaType: "application/json", error: "ValidationFailed", problems });
+  const size = problem("size", ["tags", "en-US"], { max: 2 });
+  const choice = problem("in", ["tags", "en-US", 1], { expected: ["go", "web"] });
+  const known = ["fields", "tags", "en-US"];
+  assert.deepEqual(compareOutcomes(rejected(size, choice), rejected(
+    { ...choice, details: "Other details", value: "private" }, { ...size, details: "Other details", value: ["private"] },
+  ), known), []);
+  assert.deepEqual(compareOutcomes(rejected(size, choice), rejected(
+    { ...size, max: 3 }, { ...choice, path: ["fields", "private field"] },
+  ), known), [
+    { path: "problems.fields.<other string> (in)", local: "absent", remote: "<object>" },
+    { path: "problems.fields.tags.en-US (size).max", local: "2", remote: "3" },
+    { path: "problems.fields.tags.en-US.1 (in)", local: "<object>", remote: "absent" },
+  ]);
+  assert.deepEqual(compareOutcomes(rejected(size), { ...rejected(), problems: undefined }, known), [
+    { path: "problems.fields.tags.en-US (size)", local: "<object>", remote: "absent" },
+  ]);
+
+  const failed = (data, ...errors) => ({ status: 200, mediaType: "application/json", body: { data }, errors });
+  const unresolved = { message: "Local message", path: ["entry", "related"], locations: [{ line: 2, column: 3 }] };
+  const coded = (error, code) => ({ ...error, message: "private message", extensions: { contentful: { code } } });
+  const data = { entry: { title: "Alpha", related: null } };
+  assert.deepEqual(compareOutcomes(
+    failed(data, unresolved, { path: ["other"] }), failed(data, { path: ["other"] }, { ...unresolved, message: "Other" }),
+  ), []);
+  assert.deepEqual(compareOutcomes(failed(data, unresolved), failed(
+    { entry: { title: "Alpha", related: { title: "private title" } } }, coded(unresolved, "UNRESOLVABLE_LINK"),
+  )), [
+    { path: "errors[0].code", local: "absent", remote: '"UNRESOLVABLE_LINK"' },
+    { path: "body.data.entry.related", local: "null", remote: "<object>" },
+  ]);
+  assert.deepEqual(compareOutcomes(failed(data), { ...failed(undefined, coded({}, "a private code")), status: 400 }), [
+    { path: "outcome", local: "200", remote: "400" },
+    { path: "errors.length", local: "0", remote: "1" },
+    { path: "body.data", local: "<object>", remote: "absent" },
+  ]);
+});
+
+test("comparator normalizes linked entries but keeps their values", () => {
+  const linked = (title, sys) => ({
+    ...page({ ...entry("a", "Alpha"), fields: { related: entry("b", title, sys) } }),
+  });
+  const later = { createdAt: "2026-05-04T03:02:01.000Z", updatedAt: "2026-05-04T03:02:02.000Z", createdBy: link("User", "a") };
+  assert.deepEqual(compareOutcomes(linked("Bravo"), linked("Bravo", later)), []);
+  assert.deepEqual(compareOutcomes(linked("Bravo"), linked("Alpha", later)), [
+    { path: "body.items[a].fields.related.fields.title", local: '"Bravo"', remote: "<other string>" },
+  ]);
+  const localized = (sys) => page({ ...entry("a", "Alpha"), fields: { related: { "en-US": entry("b", "Bravo", sys) } } });
+  assert.deepEqual(compareOutcomes(localized(), localized(later)), []);
+  const included = (...entries) => {
+    const outcome = page(entry("a", "Alpha"));
+    return { ...outcome, body: { ...outcome.body, includes: { Entry: entries } } };
+  };
+  assert.deepEqual(compareOutcomes(
+    included(entry("b", "Bravo"), entry("c", "Charlie")),
+    included(entry("c", "Charlie", later), entry("b", "Bravo", later)),
+  ), []);
+});
+
 const run = "foliolet-compare-0123456789abcdef";
 const scope = { space: "synthetic", environment: "disposable" };
 const english = {
@@ -89,29 +155,51 @@ const english = {
 const german = { ...english, code: "de", name: "German", default: false, fallbackCode: "en-US" };
 const timing = { settleAfterWrite: 200, settle: 0, interval: 5, pause: 1 };
 
-async function compareWithFake(t, options = {}, overrides = {}) {
+/** Without scenarios, the command line and the variables are those of a run before the groups existed. */
+async function compareWithFake(t, { scenarios, ...options } = {}, { env = {}, ...overrides } = {}) {
   const contentful = await startFakeContentful(t, {
-    ...scope, locales: [english, german], contentTypes: planResources(run).contentTypes, ...options,
+    ...scope, locales: [english, german], contentTypes: planResources(run, scenarios).contentTypes, ...options,
   });
+  const port = scenarios?.includes("webhooks") ? await findPort() : undefined;
   const lines = [];
   const code = await main({
-    args: [`--allow-remote-writes=${scope.space}/${scope.environment}`],
+    args: [
+      `--allow-remote-writes=${scope.space}/${scope.environment}`,
+      ...(scenarios ? [`--scenarios=${scenarios}`] : []),
+    ],
     env: {
       [managementVariable]: managementToken, [deliveryVariable]: deliveryToken,
-      FOLIOLET_BIN: process.env.FOLIOLET_BIN,
+      ...(scenarios?.includes("preview") && { [previewVariable]: previewToken }),
+      ...(port && {
+        [webhookURLVariable]: `http://127.0.0.1:${port}/synthetic-tunnel`, [webhookPortVariable]: String(port),
+      }),
+      FOLIOLET_BIN: process.env.FOLIOLET_BIN, ...env,
     },
     endpoints: contentful.endpoints, print: (text) => lines.push(text), run, timing, ...overrides,
   });
   const output = lines.join("\n");
-  for (const secret of [managementToken, deliveryToken, "Bearer", "synthetic-account", "synthetic-request"]) {
+  for (const secret of [
+    managementToken, deliveryToken, previewToken, "synthetic-tunnel", "Bearer", "synthetic-account",
+    "synthetic-request", "private",
+  ]) {
     assert.ok(!output.includes(secret), `the output does not contain ${secret}`);
   }
   return { ...contentful, code, output };
 }
 
+async function findPort() {
+  const server = createServer().listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address();
+  server.close();
+  await once(server, "close");
+  return port;
+}
+
 async function assertCleaned({ state, listEntries }, localeCount = 2) {
   assert.deepEqual(await listEntries(), []);
   assert.equal(state.contentTypes.size, 0);
+  assert.equal(state.webhooks.size, 0);
   assert.equal(state.locales.length, localeCount);
 }
 
@@ -214,6 +302,219 @@ test("a failed or interrupted run deletes what it created", async (t) => {
   });
 });
 
+const additional = [...groups.keys()].filter((name) => name !== "entries");
+
+test("each scenario group passes on its own and leaves nothing behind", async (t) => {
+  for (const name of additional) {
+    await t.test(name, async (t) => {
+      const result = await compareWithFake(t, { scenarios: [name] });
+      assert.match(result.output, /^Run \S+\nCompared [^\n]+: 0 mismatches$/);
+      assert.equal(result.code, 0);
+      assert.ok(result.state.writes.every((write) => write.includes(`${run}-${name}-`) ||
+        (name === "webhooks" && write.endsWith(`/spaces/synthetic/webhook_definitions/${run}`))), "every write names a resource of the group");
+      await assertCleaned(result);
+    });
+  }
+});
+
+test("all scenario groups run together", async (t) => {
+  const result = await compareWithFake(t, { scenarios: [...groups.keys()] });
+  assert.equal(result.code, 0, result.output);
+  assert.match(result.output, /^Run \S+\nCompared \d+ raw responses, \d+ SDK results, and \d+ Webhook deliveries: 0 mismatches$/);
+  await assertCleaned(result);
+});
+
+const reportsOf = (output) => output.split("\n").filter((line) => line.startsWith("MISMATCH "));
+
+test("each scenario group reports different behavior", async (t) => {
+  const quiet = { ...timing, settle: 100 };
+  const cases = {
+    "preview serves the publication": ["preview", {
+      change({ token, path }, response) {
+        if (token !== previewToken || !path.endsWith("-alpha") || !response.body.fields) return response;
+        return { ...response, body: { ...response.body, fields: { ...response.body.fields, rank: 1 } } };
+      },
+    }, [
+      "raw: preview, Preview entry after an edit",
+      "raw: preview, Preview entry after publishing the edit",
+      "raw: preview, Preview entry after unpublishing",
+    ], /body\.fields\.rank\n {4}Foliolet: {3}2\n {4}Contentful: 1/],
+    "sync leaves out deletions": ["sync", {
+      change({ path }, response) {
+        if (!path.endsWith("/sync") || !response.body.items) return response;
+        const items = response.body.items.filter(({ sys }) => sys.type !== "DeletedEntry");
+        return { ...response, body: { ...response.body, items } };
+      },
+    }, ["raw", "sdk"].flatMap((view) => [
+      `${view}: sync, delta after unpublishing one entry and publishing another`,
+      `${view}: sync, delta without changes`,
+      `${view}: sync, delta after the recovery`,
+    ]), /body\.items order/],
+    "sync rejects a token differently": ["sync", {
+      change: ({ search }, response) => (
+        search.includes("invalid") ? { ...response, status: 404, body: { sys: { type: "Error", id: "NotFound" } } } : response
+      ),
+    }, ["raw: sync, invalid token", "sdk: sync, invalid token"], /400 InvalidQuery\n {4}Contentful: 404 NotFound/],
+    "sync ignores the page limit": ["sync", {
+      async change({ path, search }, response) {
+        if (!path.endsWith("/sync") || !search.includes("limit=2")) return response;
+        return { ...response, body: { ...response.body, items: [...response.body.items, ...response.body.items] } };
+      },
+    }, ["raw: sync, initial, several pages of one content type"], /paging\.withinLimit\n {4}Foliolet: {3}true\n {4}Contentful: false/],
+    "graphql reports unresolved links": ["graphql", {
+      change({ path, body }, response) {
+        if (!path.startsWith("/content/") || body.variables?.id !== `${run}-graphql-raw-charlie`) return response;
+        if (response.body.data.entry?.related !== null) return response;
+        return { ...response, body: { ...response.body, errors: [...(response.body.errors ?? []), {
+          message: "private message", path: ["entry", "related"], extensions: { contentful: { code: "OTHER_CODE" } },
+        }] } };
+      },
+    }, ["raw: graphql, entry with an unresolved link"], /errors\.length\n {4}Foliolet: {3}\d\n {4}Contentful: \d/],
+    "graphql returns other data": ["graphql", {
+      change({ path, body }, response) {
+        if (!path.startsWith("/content/") || !body.query.includes("query Page")) return response;
+        if (!response.body.data) return response;
+        const { entries } = response.body.data;
+        return { ...response, body: { data: { entries: { ...entries, total: 7 } } } };
+      },
+    }, ["raw: graphql, list, filter and paging"], /body\.data\.entries\.total\n {4}Foliolet: {3}2\n {4}Contentful: 7/],
+    "validation names other paths": ["validation", {
+      change({ method }, response) {
+        const problems = response.body?.details?.errors;
+        if (method !== "PUT" || !problems || response.body.sys.id !== "ValidationFailed") return response;
+        const errors = problems.map(({ path, ...rest }) => ({ ...rest, path: path.slice(0, 2) }));
+        return { ...response, body: { ...response.body, details: { errors } } };
+      },
+    }, ["raw", "sdk"].flatMap((view) => [
+      `${view}: validation, publish values outside the limits`,
+      `${view}: validation, publish without a required value`,
+    ]), /problems\.fields\.rank \(range\)\n {4}Foliolet: {3}absent\n {4}Contentful: <object>/],
+    "validation loses the snapshot": ["validation", {
+      change: (() => {
+        let rejected = false;
+        return ({ method, path, token }, response) => {
+          if (method === "PUT") rejected = response.body.sys.id === "ValidationFailed";
+          return rejected && token === deliveryToken && path.endsWith("-alpha")
+            ? { status: 404, body: { sys: { type: "Error", id: "NotFound" } } } : response;
+        };
+      })(),
+    }, [
+      "raw: validation, snapshot after values outside the limits",
+      "raw: validation, snapshot after a missing required value",
+    ], /outcome\n {4}Foliolet: {3}200\n {4}Contentful: 404 NotFound/],
+    "validation counts versions differently": ["validation", {
+      change({ method, token }, response) {
+        const { sys, fields } = response.body ?? {};
+        if (method !== "GET" || token !== managementToken || sys?.publishedVersion !== sys?.version - 1 ||
+          fields?.title?.["en-US"] !== "Alpha corrected") return response;
+        return { ...response, body: { ...response.body, sys: { ...sys, version: sys.version + 1 } } };
+      },
+    }, [
+      "raw: validation, draft after the corrected publication",
+      "sdk: validation, draft after the corrected publication",
+    ], /body\.sys\.version\n/],
+    "webhooks differ in topic, payload, and number": ["webhooks", {
+      async relay({ headers, body }, deliver) {
+        const topic = headers["x-contentful-topic"];
+        if (topic.endsWith(".delete")) return;
+        if (topic.endsWith(".unpublish")) body = { ...body, sys: { ...body.sys, type: "Entry" } };
+        if (topic.endsWith(".save")) headers = { ...headers, "x-contentful-topic": "ContentManagement.Entry.auto_save" };
+        await deliver({ headers, body });
+        if (topic.endsWith(".create")) await deliver({ headers: { ...headers, "x-contentful-idempotency-key": body.sys.id }, body });
+      },
+    }, [
+      "webhook: webhooks, delivery, save alpha", "webhook: webhooks, delivery, unpublish alpha",
+      "webhook: webhooks, delivery, delete alpha", "webhook: webhooks, delivery, create alpha (2)",
+      "webhook: webhooks, delivery, auto_save alpha", "webhook: webhooks, delivery, create bravo (2)",
+    ], /outcome\n {4}Foliolet: {3}delivered\n {4}Contentful: not delivered/],
+  };
+  for (const [name, [scenario, options, expected, detail]] of Object.entries(cases)) {
+    await t.test(name, async (t) => {
+      const result = await compareWithFake(t, { scenarios: [scenario], ...options }, { timing: quiet });
+      assert.deepEqual(reportsOf(result.output).sort(), expected.map((report) => `MISMATCH ${report}`).sort());
+      assert.match(result.output, detail);
+      assert.equal(result.code, 1);
+      await assertCleaned(result);
+    });
+  }
+});
+
+test("a synchronization ignores unrelated content, also with cyclic links", async (t) => {
+  const unrelated = [["private-a", "private-b"], ["private-b", "private-a"]].map(([id, target]) => ({
+    ...entry(id, "private text"), fields: { related: { "en-US": link("Entry", target) } },
+  }));
+  let added = 0;
+  const result = await compareWithFake(t, {
+    scenarios: ["sync"],
+    change({ path, search }, response) {
+      if (!path.endsWith("/sync") || !search.includes("limit=1000")) return response;
+      added++;
+      return { ...response, body: { ...response.body, items: [...unrelated, ...response.body.items] } };
+    },
+  });
+  assert.equal(result.code, 0, result.output);
+  assert.ok(added > 0);
+  await assertCleaned(result);
+});
+
+test("Webhook deliveries can be late, repeated, out of order, or unrelated", async (t) => {
+  const held = [];
+  const result = await compareWithFake(t, {
+    scenarios: ["webhooks"],
+    async relay(event, deliver) {
+      const unrelated = { ...event.body, sys: { ...event.body.sys, id: "private-entry" } };
+      await deliver({ headers: { ...event.headers, "x-contentful-idempotency-key": "private" }, body: unrelated });
+      held.push(event);
+      if (held.length < 7) return;
+      await delay(30);
+      for (const late of held.toReversed()) {
+        await deliver(late);
+        await deliver(late);
+      }
+    },
+  }, { timing: { ...timing, settleAfterWrite: 5000 } });
+  assert.equal(result.code, 0, result.output);
+  await assertCleaned(result);
+});
+
+test("each scenario group deletes its resources after a failure or an interruption", async (t) => {
+  for (const name of additional) {
+    const isPublication = ({ method, path }) => method === "PUT" && path.endsWith("-alpha/published");
+    await t.test(`${name}, server error`, async (t) => {
+      const result = await compareWithFake(t, {
+        scenarios: [name],
+        change: (request, response) => (isPublication(request) ? { status: 500, body: {} } : response),
+      });
+      assert.equal(result.code, 2);
+      assert.match(result.output, /Contentful could not complete a request \(500\)\.$/);
+      await assertCleaned(result);
+    });
+    await t.test(`${name}, signal`, async (t) => {
+      const controller = new AbortController();
+      const result = await compareWithFake(t, {
+        scenarios: [name],
+        change(request, response) {
+          if (isPublication(request)) controller.abort();
+          return response;
+        },
+      }, { signal: controller.signal });
+      assert.equal(result.code, 2);
+      assert.match(result.output, /The comparison was interrupted\.$/);
+      await assertCleaned(result);
+    });
+  }
+  await t.test("webhooks, incomplete cleanup", async (t) => {
+    const result = await compareWithFake(t, {
+      scenarios: ["webhooks"],
+      change: ({ method, path }, response) => (
+        method === "DELETE" && path.includes("/webhook_definitions/") ? { status: 500, body: {} } : response
+      ),
+    });
+    assert.equal(result.code, 2);
+    assert.match(result.output, new RegExp(`Could not delete Webhook ${run}\\. Delete it by hand\\.$`));
+  });
+});
+
 test("remote writes need permission and a suitable environment", async (t) => {
   await t.test("options and variables", async () => {
     const variables = { [managementVariable]: managementToken, [deliveryVariable]: deliveryToken, FOLIOLET_BIN: "foliolet" };
@@ -224,6 +525,17 @@ test("remote writes need permission and a suitable environment", async (t) => {
       [{ args: ["--allow-remote-writes=disposable"], env: variables }, /^Remote writes need explicit permission/],
       [{ args: ["--allow-remote-writes=synthetic/.."], env: variables }, /^Remote writes need explicit permission/],
       [{ args: [...args, "--unknown"], env: variables }, /^Unknown or incomplete option/],
+      [{ args: [...args, "--scenarios=entries,other"], env: variables }, /^Unknown scenario group/],
+      [{ args: [...args, "--scenarios="], env: variables }, /^Unknown scenario group/],
+      [{ args: [...args, "--scenarios=preview"], env: variables }, new RegExp(`^Set ${previewVariable}\\.$`)],
+      [{ args: [...args, "--scenarios=webhooks"], env: variables }, new RegExp(`^Set ${webhookURLVariable}\\.$`)],
+      ...[
+        [{ [webhookURLVariable]: "https://receiver.example" }, `^Set ${webhookPortVariable}\\.$`],
+        [{ [webhookURLVariable]: "https://user:private@receiver.example", [webhookPortVariable]: "9000" }, "must be an HTTP URL"],
+        [{ [webhookURLVariable]: "https://receiver.example", [webhookPortVariable]: "0" }, "must be a port number"],
+      ].map(([receiver, message]) => [
+        { args: [...args, "--scenarios=webhooks"], env: { ...variables, ...receiver } }, new RegExp(message),
+      ]),
       ...Object.keys(variables).map((name) => [
         { args, env: { ...variables, [name]: undefined } }, new RegExp(`^Set ${name}\\.$`),
       ]),
@@ -242,9 +554,12 @@ test("remote writes need permission and a suitable environment", async (t) => {
     ["alias target", { environmentSys: { aliases: [link("Environment", "master")] } }, {}, /^Refusing to write/],
     ["alias", { environmentSys: { aliasedEnvironment: link("Environment", "release") } }, {}, /^Refusing to write/],
     ["master", { environment: "master" }, { args: ["--allow-remote-writes=synthetic/master"] }, /^Refusing to write/],
-    ["rejected token", {}, { env: {
-      [managementVariable]: managementToken, [deliveryVariable]: "other-token", FOLIOLET_BIN: "foliolet",
-    } }, /denied access to an operation \(401\)\.$/],
+    ["rejected token", {}, { env: { [deliveryVariable]: "other-token" } },
+      /denied access to an operation \(401\)\.$/],
+    ["rejected preview token", { scenarios: ["preview"] }, { env: { [previewVariable]: "other-token" } },
+      /denied access to an operation \(401\)\.$/],
+    ["unreachable receiver", { scenarios: ["webhooks"] }, { env: { [webhookURLVariable]: "http://127.0.0.1:1" } },
+      /^The Webhook receiver URL did not forward a test request to port \d+\.$/],
   ]) {
     await t.test(name, async (t) => {
       const result = await compareWithFake(t, options, overrides);
