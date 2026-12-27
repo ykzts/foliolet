@@ -157,7 +157,7 @@ environment `main`.
 | Area | Local support |
 | --- | --- |
 | Delivery | Published entries, asset metadata and local asset files, locale fallback, includes, filters, field selection, pagination and synchronization |
-| GraphQL | Published entry and asset queries, linked resources, filters, ordering and pagination |
+| GraphQL | Published entry and asset queries, drafts on the preview address, linked resources, filters, ordering and pagination |
 | Preview | Drafts of the same resources on a separate address, if enabled |
 | Management | Seeded catalog lookups, entry and asset metadata drafts, version checks, publish and unpublish |
 | Webhooks | Entry and asset subscriptions from a file or the Management API, optional retries and duplicates, and outcome checks |
@@ -399,7 +399,8 @@ docker run --rm --read-only -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 \
 
 The paths and the query options are those of the [Delivery API](#delivery-api),
 except for [synchronization](#synchronization), which Preview does not support.
-Links, locale fallback, filters, ordering, and paging use the drafts.
+Links, locale fallback, filters, ordering, and paging use the drafts. The same
+address also answers [GraphQL queries for drafts](#graphql-previews).
 
 | | Delivery | Preview |
 | --- | --- | --- |
@@ -481,6 +482,61 @@ the same model.
 curl -sS --get "$graphql" --data-urlencode 'query={ article(id: "second") { unknownField } }'
 ```
 
+### GraphQL previews
+
+Start Foliolet with [`--preview-addr`](#preview-api) and send draft queries to
+that address, on the same GraphQL paths. There, `preview: true` on a resource or
+a collection selects the latest drafts, including those of unpublished
+resources. Without the argument, a query reads the published data, as it does on
+the Delivery address.
+
+```sh
+./foliolet serve --seed testdata/seeds/graphql --preview-addr 127.0.0.1:8081
+```
+
+A frontend can use one query for both cases. It only changes the address and a
+variable.
+
+```js
+const document = `
+  query ArticlePage($id: String!, $preview: Boolean!) {
+    article(id: $id, preview: $preview) {
+      title
+      author { name }
+      liveAuthor: author(preview: false) { name }
+    }
+    published: articleCollection(order: rank_DESC, limit: 3) { items { title } }
+  }
+`;
+
+async function articlePage(id, preview) {
+  const host = preview ? "127.0.0.1:8081" : "127.0.0.1:8080";
+  const response = await fetch(`http://${host}/content/v1/spaces/fixtures`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query: document, variables: { id, preview } }),
+  });
+  const { data, errors } = await response.json();
+  if (errors) throw new Error(errors[0].message);
+  return data;
+}
+
+(await articlePage("draft", false)).article; // null
+(await articlePage("draft", true)).article.title; // "Draft"
+```
+
+- Linked resources inherit `preview` from the closest field that sets it.
+  `author` above follows `$preview`, `liveAuthor` is always the publication, and
+  `published` does not use drafts. All selections of a request read the same state
+  of the database.
+- Locale fallback, filters, ordering, `total`, links, and assets use the view that
+  their field selects. The default order of drafts is that of their last change.
+- The address authorizes drafts, not the token. On the Delivery address, which any
+  site can read, a field with `preview: true` is `null` and returns a GraphQL
+  error. The preview address accepts the same hosts and web pages as the REST
+  Preview API and returns `403` to others.
+- Queries do not publish anything, change versions, or send Webhooks.
+
 ### Supported GraphQL subset
 
 - Each model ID gives an object type such as `Article` and root fields such
@@ -493,11 +549,11 @@ curl -sS --get "$graphql" --data-urlencode 'query={ article(id: "second") { unkn
   Asset links. Add `"validations": [{"linkContentType": ["author"]}]` to
   a Link field to expose one declared target type directly. Other Entry links
   use the `Entry` interface with `sys` and inline fragments for model fields.
-  Missing, unpublished, and wrong-type targets return `null`. Assets expose
-  `sys.id`, `title`, `description`, and `url`, plus `asset` and `assetCollection`
-  root fields. Asset URLs expand local paths and use HTTPS for protocol-relative
-  URLs. Arrays, location, object, rich text, and cross-space references are
-  omitted from the schema.
+  Missing and wrong-type targets, and unpublished ones without `preview`, return
+  `null`. Assets expose `sys.id`, `title`, `description`, and `url`, plus `asset`
+  and `assetCollection` root fields. Asset URLs expand local paths and use HTTPS
+  for protocol-relative URLs. Arrays, location, object, rich text, and cross-space
+  references are omitted from the schema.
 - Collections accept equality filters for Symbol, Integer, Number, Boolean,
   Date, and `sys` as in `where: {sys: {id: "intro"}}`. Order by these same
   properties with enum values such as `title_ASC`, `rank_DESC`, and
@@ -506,9 +562,11 @@ curl -sS --get "$graphql" --data-urlencode 'query={ article(id: "second") { unkn
   matches before pagination.
 - `locale` cascades from the root through linked resources and can be set on
   individual fields. Delivery's default locale and fallback rules apply,
-  including for filters and sort keys. Only published snapshots are visible.
-  `preview: true`, mutations, and subscriptions return GraphQL errors.
-  To read drafts, use the REST [Preview API](#preview-api).
+  including for filters and sort keys. Mutations and subscriptions return GraphQL
+  errors.
+- `preview` can be set on resources, collections, and links, but
+  `preview: true` requires the [preview address](#graphql-previews). A `preview`
+  URL parameter other than `false` returns `400`.
 
 ## Native seed format
 

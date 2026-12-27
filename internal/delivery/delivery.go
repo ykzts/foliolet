@@ -34,17 +34,18 @@ func Register(mux *http.ServeMux, database *store.Store, library *files.Library,
 	}
 }
 
-// PreviewHandler serves the drafts on the same entry and asset paths. It must
-// not share a listener with Register, because the clients of that one can be on
-// any site.
+// PreviewHandler serves the drafts on the same entry and asset paths, and lets
+// GraphQL queries select them. It must not share a listener with Register or
+// RegisterGraphQL, because the clients of those can be on any site.
 // Hosts that could be public domains must be listed in allowedHosts.
-func PreviewHandler(database *store.Store, library *files.Library, defaultEnvironment string, allowedHosts ...string) http.Handler {
+func PreviewHandler(database *store.Store, library *files.Library, fixture *seed.Seed, allowedHosts ...string) http.Handler {
 	api := delivery{
-		database: database, library: library, defaultEnvironment: defaultEnvironment, view: store.PreviewView,
+		database: database, library: library, defaultEnvironment: fixture.Environment, view: store.PreviewView,
 	}
 	mux := http.NewServeMux()
 	library.Register(mux)
 	api.register(mux, requestOrigin)
+	registerGraphQL(mux, database, library, fixture, requestOrigin, true)
 	return limitPreview(mux, allowedHosts)
 }
 

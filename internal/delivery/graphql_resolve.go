@@ -14,22 +14,25 @@ import (
 )
 
 var (
-	errGraphQLPreview = errors.New("GraphQL preview is unsupported")
-	errGraphQLRead    = errors.New("The published resource could not be read")
+	errGraphQLPreview = errors.New("GraphQL preview requires the preview address. Start Foliolet with --preview-addr and send the query there")
+	errGraphQLRead    = errors.New("The resource could not be read")
 )
 
 type graphRead struct {
-	tx        *store.Tx
-	scope     store.Scope
-	catalog   store.Catalog
-	library   *files.Library
-	assetBase string
-	locales   map[string]localeSelection
+	tx           *store.Tx
+	scope        store.Scope
+	catalog      store.Catalog
+	library      *files.Library
+	assetBase    string
+	locales      map[string]localeSelection
+	allowPreview bool
 }
 
+// graphNode keeps the selections that its links inherit.
 type graphNode struct {
 	data   store.Snapshot
 	locale localeSelection
+	view   store.View
 }
 
 type graphCollection struct {
@@ -40,9 +43,6 @@ type graphCollection struct {
 }
 
 func (read *graphRead) locale(field graphField, parent localeSelection) (localeSelection, error) {
-	if preview, _ := field.args["preview"].(bool); preview {
-		return localeSelection{}, errGraphQLPreview
-	}
 	code, explicit := field.args["locale"].(string)
 	if explicit && (code == "" || code == "*") {
 		return localeSelection{}, errors.New("GraphQL locale must name a configured locale")
@@ -61,8 +61,22 @@ func (read *graphRead) locale(field graphField, parent localeSelection) (localeS
 	return locale, nil
 }
 
-func (read *graphRead) node(kind store.Kind, id, contentType string, locale localeSelection) (any, error) {
-	data, err := read.tx.GetSnapshot(store.PublishedView, store.Key{Scope: read.scope, Kind: kind, ID: id})
+func (read *graphRead) view(field graphField, parent store.View) (store.View, error) {
+	preview, explicit := field.args["preview"].(bool)
+	switch {
+	case !explicit:
+		return parent, nil
+	case !preview:
+		return store.PublishedView, nil
+	case !read.allowPreview:
+		return store.PublishedView, errGraphQLPreview
+	default:
+		return store.PreviewView, nil
+	}
+}
+
+func (read *graphRead) node(kind store.Kind, id, contentType string, view store.View, locale localeSelection) (any, error) {
+	data, err := read.tx.GetSnapshot(view, store.Key{Scope: read.scope, Kind: kind, ID: id})
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, nil
@@ -71,18 +85,22 @@ func (read *graphRead) node(kind store.Kind, id, contentType string, locale loca
 	case contentType != "" && data.ContentType != contentType:
 		return nil, nil
 	default:
-		return graphNode{data: data, locale: locale}, nil
+		return graphNode{data: data, locale: locale, view: view}, nil
 	}
 }
 
 func resolveGraphEntry(kind store.Kind, contentType string) func(graphField) (any, error) {
 	return func(field graphField) (any, error) {
 		read := field.read
+		view, err := read.view(field, store.PublishedView)
+		if err != nil {
+			return nil, err
+		}
 		locale, err := read.locale(field, localeSelection{})
 		if err != nil {
 			return nil, err
 		}
-		return read.node(kind, field.args["id"].(string), contentType, locale)
+		return read.node(kind, field.args["id"].(string), contentType, view, locale)
 	}
 }
 
@@ -90,6 +108,10 @@ func graphLinkField(name string, kind store.Kind, contentType string) graphResol
 	return func(field graphField) (any, error) {
 		read := field.read
 		parent := field.source.(graphNode)
+		view, err := read.view(field, parent.view)
+		if err != nil {
+			return nil, err
+		}
 		locale, err := read.locale(field, parent.locale)
 		if err != nil {
 			return nil, err
@@ -100,7 +122,7 @@ func graphLinkField(name string, kind store.Kind, contentType string) graphResol
 			reference.Sys.LinkType != string(kind) || reference.Sys.ID == "" {
 			return nil, nil
 		}
-		return read.node(kind, reference.Sys.ID, contentType, locale)
+		return read.node(kind, reference.Sys.ID, contentType, view, locale)
 	}
 }
 
@@ -162,6 +184,10 @@ func resolveGraphAssetURL(field graphField) (any, error) {
 func resolveGraphCollection(kind store.Kind, model seed.ContentType) func(graphField) (any, error) {
 	return func(field graphField) (any, error) {
 		read := field.read
+		view, err := read.view(field, store.PublishedView)
+		if err != nil {
+			return nil, err
+		}
 		locale, err := read.locale(field, localeSelection{})
 		if err != nil {
 			return nil, err
@@ -170,7 +196,7 @@ func resolveGraphCollection(kind store.Kind, model seed.ContentType) func(graphF
 		if err != nil {
 			return nil, err
 		}
-		resources, total, err := searchSnapshots(read.tx, store.PublishedView, read.scope, kind, query, read.catalog, locale)
+		resources, total, err := searchSnapshots(read.tx, view, read.scope, kind, query, read.catalog, locale)
 		if errors.Is(err, errInvalidSearch) {
 			return nil, err
 		}
@@ -179,7 +205,7 @@ func resolveGraphCollection(kind store.Kind, model seed.ContentType) func(graphF
 		}
 		items := make([]graphNode, 0, len(resources))
 		for _, data := range resources {
-			items = append(items, graphNode{data: data, locale: locale})
+			items = append(items, graphNode{data: data, locale: locale, view: view})
 		}
 		return graphCollection{total: total, skip: query.skip, limit: query.limit, items: items}, nil
 	}

@@ -208,7 +208,7 @@ func initialize(ctx context.Context, database *store.Store, library *files.Libra
 	dispatcher := webhook.Start(ctx, database, stderr)
 	return server.Application{
 		Handler: control.Handler(handler, database, fixture, dispatcher, allowExternalControls, allowedHosts...),
-		Preview: delivery.PreviewHandler(database, library, fixture.Environment, allowedHosts...),
+		Preview: delivery.PreviewHandler(database, library, fixture, allowedHosts...),
 		Close: func() error {
 			dispatcher.Close()
 			return errors.Join(database.Close(), library.Close())
