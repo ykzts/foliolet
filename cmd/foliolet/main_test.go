@@ -20,6 +20,8 @@ func TestServeRejectsInvalidStateOptions(t *testing.T) {
 		{"empty database", []string{"--seed", "a", "--database", ""}, "--database must have a nonempty value"},
 		{"empty preview address", []string{"--seed", "a", "--preview-addr", ""}, "--preview-addr must have a nonempty value"},
 		{"reset without a database", []string{"--seed", "a", "--reset-database"}, "--reset-database requires --database"},
+		{"upgrade without a database", []string{"--seed", "a", "--upgrade-database"}, "--upgrade-database requires --database"},
+		{"upgrade and reset", []string{"--seed", "a", "--database", "b", "--upgrade-database", "--reset-database"}, "--upgrade-database and --reset-database cannot be used together"},
 		{"allowed host with a port", []string{"--seed", "a", "--allow-host", "foliolet.example:8080"}, "without a scheme, port, or wildcard"},
 		{"missing asset files of an import", []string{"--import", "a", "--asset-files", "testdata/missing"}, "open the directory of asset files"},
 		{"empty asset files of an import", []string{"--import", "a", "--asset-files", ""}, "--asset-files must have a nonempty value"},

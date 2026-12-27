@@ -9,7 +9,8 @@ import (
 	"github.com/ykzts/foliolet/internal/store"
 )
 
-// graphRichText is a document in the locale that its linked resources inherit.
+// graphRichText is a document with the locale and view that its linked
+// resources inherit.
 type graphRichText struct {
 	parent   graphNode
 	typeName string
@@ -59,14 +60,14 @@ func graphRichTextField(id, typeName string) graphResolve {
 			return nil, nil
 		}
 		return graphRichText{
-			parent:   graphNode{data: node.data, locale: locale},
+			parent:   graphNode{data: node.data, locale: locale, view: node.view},
 			typeName: typeName, field: graphName(id, false), raw: raw, document: document,
 		}, nil
 	}
 }
 
 // graphRichTextLinks resolves the targets of one node type. A target that is
-// missing or unpublished leaves null in its position and reports an error.
+// not in the selected view leaves null in its position and reports an error.
 func graphRichTextLinks(nodeType string, kind store.Kind) graphResolve {
 	return func(field graphField) (any, error) {
 		text := field.source.(graphRichText)
@@ -74,7 +75,7 @@ func graphRichTextLinks(nodeType string, kind store.Kind) graphResolve {
 		items := make([]graphDeferred, len(ids))
 		for i, id := range ids {
 			items[i] = func() (any, error) {
-				data, found, err := field.read.published(kind, id)
+				data, found, err := field.read.snapshot(text.parent.view, kind, id)
 				if err != nil {
 					return nil, err
 				}
@@ -85,7 +86,7 @@ func graphRichTextLinks(nodeType string, kind store.Kind) graphResolve {
 						linkType: string(kind), linkID: id, linkingEntryID: text.parent.data.ID,
 					}
 				}
-				return graphNode{data: data, locale: text.parent.locale}, nil
+				return graphNode{data: data, locale: text.parent.locale, view: text.parent.view}, nil
 			}
 		}
 		return items, nil

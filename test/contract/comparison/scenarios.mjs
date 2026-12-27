@@ -1,29 +1,51 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { callRemote, createRawClient, createSDKClient } from "./clients.mjs";
+import { OperationalError, callRemote, createRawClient, createSDKClient } from "./clients.mjs";
 import { collectStrings, compareOutcomes } from "./comparator.mjs";
+import { graphql } from "./groups/graphql.mjs";
+import { preview } from "./groups/preview.mjs";
+import { sync } from "./groups/sync.mjs";
+import { validation } from "./groups/validation.mjs";
+import { webhooks } from "./groups/webhooks.mjs";
 
-const views = [
-  { view: "raw", createClient: createRawClient },
-  { view: "sdk", createClient: createSDKClient },
-];
+const views = { raw: createRawClient, sdk: createSDKClient };
 const entryNames = ["alpha", "bravo", "charlie", "delta", "echo"];
 
+const entries = {
+  name: "entries",
+  views: ["raw", "sdk"],
+  entryNames,
+  contentTypeFields: () => [
+    { id: "title", name: "Title", type: "Symbol", localized: true, required: false },
+    { id: "summary", name: "Summary", type: "Text", localized: true, required: false },
+    { id: "rank", name: "Rank", type: "Integer", localized: false, required: false },
+  ],
+  createFields: entryFields,
+  compare: compareEntries,
+};
+
+/**
+ * The scenario groups by name. Each uses its own content type and entries for
+ * every view, so a run can select any of them.
+ */
+export const groups = new Map(
+  [entries, preview, sync, graphql, validation, webhooks].map((group) => [group.name, group]),
+);
+
 /** The synthetic resources of a run. Each view uses its own content type. */
-export function planResources(run) {
-  const plans = views.map(({ view, createClient }) => ({
-    view,
-    createClient,
-    contentType: {
-      id: `${run}-${view}`,
-      name: `Foliolet comparison ${view}`,
-      displayField: "title",
-      fields: [
-        { id: "title", name: "Title", type: "Symbol", localized: true, required: false },
-        { id: "summary", name: "Summary", type: "Text", localized: true, required: false },
-        { id: "rank", name: "Rank", type: "Integer", localized: false, required: false },
-      ],
-    },
-    ids: Object.fromEntries(entryNames.map((name) => [name, `${run}-${view}-${name}`])),
+export function planResources(run, selected = ["entries"]) {
+  const plans = selected.map((name) => groups.get(name)).flatMap((group) => group.views.map((view) => {
+    const id = group === entries ? `${run}-${view}` : `${run}-${group.name}-${view}`;
+    return {
+      group,
+      view,
+      contentType: {
+        id,
+        name: `Foliolet comparison ${group === entries ? "" : `${group.name} `}${view}`,
+        displayField: "title",
+        fields: group.contentTypeFields(id),
+      },
+      ids: Object.fromEntries(group.entryNames.map((name) => [name, `${id}-${name}`])),
+    };
   }));
   return {
     plans,
@@ -33,15 +55,17 @@ export function planResources(run) {
 }
 
 /** Runs every scenario in lockstep against both services. */
-export async function runScenarios({ local, remote, plans, plan, timing, signal, onResult }) {
-  for (const { view, createClient, contentType, ids } of plans) {
-    const fields = entryFields(plan);
+export async function runScenarios({ local, remote, plans, plan, receiver, timing, signal, onResult }) {
+  for (const { group, view, contentType, ids } of plans) {
+    const fields = group.createFields(plan, ids);
     const known = collectStrings([fields, ids, contentType, plan]);
     const pair = createPair({
-      local: createClient(local), remote: createClient(remote), known, timing, signal,
-      onResult: (result) => onResult({ view, ...result }),
+      local: views[view](local), remote: views[view](remote), known, timing, signal,
+      onResult: ({ name, ...result }) => onResult({
+        view, name: group === entries ? name : `${group.name}, ${name}`, ...result,
+      }),
     });
-    await compareEntries(pair, { type: contentType.id, ids, fields, plan });
+    await group.compare(pair, { type: contentType.id, ids, fields, plan, receiver });
   }
 }
 
@@ -137,9 +161,12 @@ async function compareEntries({ read, readDraft, write }, { type, ids, fields, p
  */
 function createPair({ local, remote, known, timing, signal, onResult }) {
   const versions = { local: new Map(), remote: new Map() };
-  let unsettled = false;
+  let lastWrite = Date.now();
 
-  /** Compares a Management operation. Contentful applies it immediately. */
+  /**
+   * Compares a Management operation. Contentful applies it immediately. Returns
+   * whether the local service accepted it.
+   */
   async function manage(name, id, operation, options) {
     signal?.throwIfAborted();
     const expected = await operation(local, versions.local.get(id));
@@ -150,28 +177,29 @@ function createPair({ local, remote, known, timing, signal, onResult }) {
       if (body?.sys?.version) versions[side].set(id, body.sys.version);
     }
     onResult({ name, differences: compareOutcomes(expected, actual, known) });
+    return !expected.error;
   }
 
   async function write(name, id, operation) {
-    unsettled = true;
-    await manage(name, id, operation);
+    const accepted = await manage(name, id, operation);
+    lastWrite = Date.now();
+    return accepted;
   }
 
   const readDraft = (name, id) => manage(name, id, (client) => client.readDraft(id), { read: true });
 
   /**
-   * Compares a Delivery read. Publications reach the Delivery API with a delay,
-   * so a difference counts only if it persists.
+   * Compares a read of published content. Publications reach the read APIs with
+   * a delay, so a difference counts only if it persists.
    */
   async function read(name, operation) {
     signal?.throwIfAborted();
     const expected = await operation(local);
-    const deadline = Date.now() + (unsettled ? timing.settleAfterWrite : timing.settle);
+    const deadline = Math.max(Date.now() + timing.settle, lastWrite + timing.settleAfterWrite);
     for (;;) {
       const actual = await callRemote(() => operation(remote), { read: true, pause: timing.pause });
       const differences = compareOutcomes(expected, actual, known);
       if (!differences.length || Date.now() >= deadline) {
-        unsettled = false;
         onResult({ name, differences });
         return;
       }
@@ -179,5 +207,35 @@ function createPair({ local, remote, known, timing, signal, onResult }) {
     }
   }
 
-  return { read, readDraft, write };
+  /**
+   * Compares Webhook deliveries, which arrive at any time and in any order.
+   * Waits until both services delivered the expected number of events without a
+   * difference, and then a little longer for events that should not exist.
+   */
+  async function receive(receiver, ids, expected) {
+    const deadline = Date.now() + timing.settleAfterWrite;
+    let total;
+    let changed;
+    for (;;) {
+      signal?.throwIfAborted();
+      const results = receiver.pair(ids).map(({ name, local, remote }) => (
+        { name, differences: compareOutcomes(local, remote, known) }
+      ));
+      if (receiver.count() !== total) {
+        total = receiver.count();
+        changed = Date.now();
+      }
+      const complete = results.length >= expected && results.every(({ differences }) => !differences.length);
+      if ((complete && Date.now() - changed >= timing.settle) || Date.now() >= deadline) {
+        for (const result of results) onResult({ ...result, view: "webhook" });
+        if (results.length < expected) {
+          throw new OperationalError(`Neither service delivered ${expected - results.length} of ${expected} events.`);
+        }
+        return;
+      }
+      await delay(timing.interval, undefined, { signal });
+    }
+  }
+
+  return { read, readDraft, write, receive };
 }

@@ -80,9 +80,9 @@ func TestOpenFileReportsMismatchesWithoutChangingTheFile(t *testing.T) {
 			}
 			closeStore(t, db)
 
-			checkRejected(t, path, false, tc.diagnostic, tc.fixtures...)
+			checkRejected(t, path, FileOptions{}, tc.diagnostic, tc.fixtures...)
 			if !tc.resettable {
-				checkRejected(t, path, true, tc.diagnostic, tc.fixtures...)
+				checkRejected(t, path, FileOptions{Reset: true}, tc.diagnostic, tc.fixtures...)
 				return
 			}
 			db = openFile(t, path, true, tc.fixtures...)
@@ -97,8 +97,8 @@ func TestOpenFileReportsMismatchesWithoutChangingTheFile(t *testing.T) {
 		if err := os.WriteFile(path, []byte(`{"version": 1}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		checkRejected(t, path, false, "file is not a database", fixture)
-		checkRejected(t, path, true, "file is not a database", fixture)
+		checkRejected(t, path, FileOptions{}, "file is not a database", fixture)
+		checkRejected(t, path, FileOptions{Reset: true}, "file is not a database", fixture)
 	})
 }
 
@@ -115,7 +115,7 @@ func TestResetKeepsTheSeedIdentityOfTheFile(t *testing.T) {
 	}
 	closeStore(t, db)
 
-	checkRejected(t, path, false, "different seed", changed)
+	checkRejected(t, path, FileOptions{}, "different seed", changed)
 	db = openFile(t, path, false, fixture)
 	checkResourceAndEvents(t, db, entryKey(fixture), fixture.Entries[0], 0)
 	closeStore(t, db)
@@ -124,7 +124,7 @@ func TestResetKeepsTheSeedIdentityOfTheFile(t *testing.T) {
 func TestFailedBootstrapIsRetried(t *testing.T) {
 	fixture := loadFixture(t, "unpublished-edits")
 	path := filepath.Join(t.TempDir(), "state.db")
-	if db, err := OpenFile(t.Context(), path, false, fixture, fixture); err == nil {
+	if db, err := OpenFile(t.Context(), path, FileOptions{}, fixture, fixture); err == nil {
 		db.Close()
 		t.Fatal("expected conflicting fixtures to fail")
 	}
@@ -142,7 +142,7 @@ func TestOpenFileIsExclusive(t *testing.T) {
 	// Reopening an unedited database must take the lock as well.
 	db = openFile(t, path, false, fixture)
 	for _, reset := range []bool{false, true} {
-		checkRejected(t, path, reset, "in use by another process", fixture)
+		checkRejected(t, path, FileOptions{Reset: reset}, "in use by another process", fixture)
 	}
 
 	// Canceled requests must not release the lock or lose a committed write.
@@ -159,7 +159,7 @@ func TestOpenFileIsExclusive(t *testing.T) {
 	if err := db.Transact(ctx, func(*Tx) error { return nil }); !errors.Is(err, context.Canceled) {
 		t.Errorf("transaction after cancellation returned %v", err)
 	}
-	checkRejected(t, path, true, "in use by another process", fixture)
+	checkRejected(t, path, FileOptions{Reset: true}, "in use by another process", fixture)
 	checkResourceAndEvents(t, db, key, edited, 0)
 	closeStore(t, db)
 	closeStore(t, openFile(t, path, false, fixture))
@@ -193,7 +193,7 @@ func editEntry(t *testing.T, db *Store, fixture *seed.Seed) seed.Resource {
 
 func openFile(t *testing.T, path string, reset bool, fixtures ...*seed.Seed) *Store {
 	t.Helper()
-	db, err := OpenFile(t.Context(), path, reset, fixtures...)
+	db, err := OpenFile(t.Context(), path, FileOptions{Reset: reset}, fixtures...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,26 +208,26 @@ func closeStore(t *testing.T, db *Store) {
 	}
 }
 
-func checkRejected(t *testing.T, path string, reset bool, diagnostic string, fixtures ...*seed.Seed) {
+func checkRejected(t *testing.T, path string, options FileOptions, diagnostic string, fixtures ...*seed.Seed) {
 	t.Helper()
 	before, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := OpenFile(t.Context(), path, reset, fixtures...)
+	db, err := OpenFile(t.Context(), path, options, fixtures...)
 	if err == nil {
 		db.Close()
-		t.Fatalf("OpenFile(reset=%t) succeeded, want diagnostic %q", reset, diagnostic)
+		t.Fatalf("OpenFile(%+v) succeeded, want diagnostic %q", options, diagnostic)
 	}
 	if !strings.Contains(err.Error(), diagnostic) || !strings.Contains(err.Error(), filepath.Base(path)) {
-		t.Errorf("OpenFile(reset=%t) = %v, want diagnostic %q", reset, err, diagnostic)
+		t.Errorf("OpenFile(%+v) = %v, want diagnostic %q", options, err, diagnostic)
 	}
 	after, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(before, after) {
-		t.Errorf("OpenFile(reset=%t) changed the file", reset)
+		t.Errorf("OpenFile(%+v) changed the file", options)
 	}
 }
 

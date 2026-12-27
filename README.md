@@ -111,9 +111,12 @@ usable do change it. Startup fails and leaves the file unchanged in these cases.
 | Not created by Foliolet | Startup still fails |
 | In use by another process | Startup still fails |
 
+To keep the contents of a file from v0.1.2 or earlier,
+[upgrade it](#upgrade-with-a-database-file) instead.
+
 The digest includes the [validations](#custom-validations) of the content types.
 A file created from an export by a version that ignored them therefore needs
-`--reset-database` once.
+`--reset-database` once, or the export without them.
 
 Add `--reset-database` to a single start to discard the stored state and
 initialize the file from the seed again. This deletes all stored drafts and
@@ -135,7 +138,7 @@ again after a restart.
 ### Upgrade with a database file
 
 A release opens only files with its own schema version, even if the seed is the
-same. Foliolet does not migrate files between schema versions.
+same.
 
 | Release | Schema version |
 | --- | --- |
@@ -150,29 +153,56 @@ If the versions differ, startup fails with an error like this and leaves the
 file unchanged.
 
 ```text
-the database uses schema version 2, but this build requires version 3; use a matching build or pass --reset-database to replace its contents
+the database uses schema version 2, but this build requires version 3; back up the file and pass --upgrade-database to keep its contents, or pass --reset-database to replace them
 ```
 
-Do not follow the `--reset-database` hint if you need the stored edits. It
-replaces them with the seed. Choose one of these options instead.
+Releases after `v0.1.3` can upgrade a file from schema version 2 to 3. `v0.1.3`
+itself cannot, and no other schema version can be upgraded.
 
-- To use the new release, keep the original file and pass a path that does not
-  exist yet. The new file starts from the seed and does not contain your edits.
+1. Stop the process that uses the file.
+2. Back up the file. If the last process was killed, `foliolet.db-journal` can
+   exist next to it. Copy it as well, to `foliolet-backup.db-journal`.
 
-  ```sh
-  ./foliolet serve --seed testdata/seeds/populated --database foliolet-v0.1.3.db
-  ```
+   ```sh
+   cp foliolet.db foliolet-backup.db
+   ```
 
+3. Add `--upgrade-database` to a single start with the original seed or export.
+
+   ```sh
+   ./foliolet serve --seed testdata/seeds/populated --database foliolet.db --upgrade-database
+   ```
+
+The upgrade keeps drafts, published versions, version numbers, and publication
+history. The first synchronization returns the published entries and assets.
+Resources that were unpublished before the upgrade are not reported as deleted.
+As on every start, Webhook definitions come from `--webhooks`, and the event and
+delivery history is cleared.
+
+Later starts need no option. `--upgrade-database` has no effect on a file that is
+already upgraded, and creates a file that does not exist.
+
+The upgrade is a single transaction. If it fails or the process is killed, the
+file keeps its previous contents. Start again with the same command, or run the
+file with the earlier release. Earlier releases reject an upgraded file, so
+restore the backup to go back after a successful upgrade.
+
+If the seed digest does not match, startup fails and names the space and
+environment. Foliolet does not merge a changed seed with the stored edits, so
+restore the original seed. `v0.1.2` and earlier ignored the `validations` of an
+export. To keep edits based on such an export, remove every `validations`
+property of its content types from a copy, and pass that copy on this and every
+later start. The validations are then not enforced.
+
+If you do not upgrade the file, choose one of these options.
+
+- To start again from the seed, keep the original file and pass a path that does
+  not exist yet. The new file does not contain your edits.
 - To continue with the stored edits, run the original file with the binary or
   image of a release that has the same schema version. Pass the same seed as
   before.
-
-  ```sh
-  /path/to/foliolet-v0.1.2 serve --seed testdata/seeds/populated --database foliolet.db
-  ```
-
-Both files can exist side by side. To copy a file, stop the process that uses it
-first.
+- To discard the stored edits, pass `--reset-database`. It replaces the contents
+  of the file with the seed and cannot be combined with `--upgrade-database`.
 
 ## Run the editorial example
 
@@ -201,7 +231,7 @@ environment `main`.
 | Area | Local support |
 | --- | --- |
 | Delivery | Published entries, asset metadata and local asset files, locale fallback, includes, filters, field selection, pagination and synchronization |
-| GraphQL | Published entry and asset queries, linked resources, Rich Text, filters, ordering and pagination |
+| GraphQL | Published entry and asset queries, drafts on the preview address, linked resources, Rich Text, filters, ordering and pagination |
 | Preview | Drafts of the same resources on a separate address, if enabled |
 | Management | Seeded catalog lookups, entry and asset metadata drafts, version checks, publish and unpublish |
 | Webhooks | Entry and asset subscriptions from a file or the Management API, optional retries and duplicates, and outcome checks |
@@ -448,7 +478,8 @@ docker run --rm --read-only -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 \
 
 The paths and the query options are those of the [Delivery API](#delivery-api),
 except for [synchronization](#synchronization), which Preview does not support.
-Links, locale fallback, filters, ordering, and paging use the drafts.
+Links, locale fallback, filters, ordering, and paging use the drafts. The same
+address also answers [GraphQL queries for drafts](#graphql-previews).
 
 | | Delivery | Preview |
 | --- | --- | --- |
@@ -560,8 +591,8 @@ each affected position. The detail query above returns this error.
 | Link field | `errors` item with the path of the field |
 | --- | --- |
 | Not set, or `null` in the selected locale | None |
-| Target missing or not published | `UNRESOLVABLE_LINK` |
-| Target published, but not one of the types in `linkContentType` | `UNEXPECTED_LINKED_CONTENT_TYPE` |
+| Target missing or not published, unless [`preview`](#graphql-previews) selects its draft | `UNRESOLVABLE_LINK` |
+| Target found, but not one of the types in `linkContentType` | `UNEXPECTED_LINKED_CONTENT_TYPE` |
 
 To tell an unset field from a broken reference, look for an error whose `path`
 matches the `null` field. The path uses aliases and collection indexes, as in
@@ -571,7 +602,67 @@ from Contentful's. Foliolet does not send Contentful's `requestId`. Clients that
 reject every response with `errors` need to accept partial data to read the rest.
 
 Root fields such as `article(id: "missing")` are lookups, not links. They return
-`null` without an error if the ID has no published entry of that type.
+`null` without an error if the selected view has no entry of that type and ID.
+
+### GraphQL previews
+
+Start Foliolet with [`--preview-addr`](#preview-api) and send draft queries to
+that address, on the same GraphQL paths. There, `preview: true` on a resource or
+a collection selects the latest drafts, including those of unpublished
+resources. Without the argument, a query reads the published data, as it does on
+the Delivery address.
+
+```sh
+./foliolet serve --seed testdata/seeds/graphql --preview-addr 127.0.0.1:8081
+```
+
+A frontend can use one query for both cases. It only changes the address and a
+variable.
+
+```js
+const document = `
+  query ArticlePage($id: String!, $preview: Boolean!) {
+    article(id: $id, preview: $preview) {
+      title
+      author { name }
+      liveAuthor: author(preview: false) { name }
+    }
+    published: articleCollection(order: rank_DESC, limit: 3) { items { title } }
+  }
+`;
+
+async function articlePage(id, preview) {
+  const host = preview ? "127.0.0.1:8081" : "127.0.0.1:8080";
+  const response = await fetch(`http://${host}/content/v1/spaces/fixtures`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query: document, variables: { id, preview } }),
+  });
+  const { data, errors } = await response.json();
+  // Broken links have this extension. The rest of the data is still usable.
+  const failure = errors?.find((error) => !error.extensions?.contentful);
+  if (failure) throw new Error(failure.message);
+  return data;
+}
+
+(await articlePage("draft", false)).article; // null
+(await articlePage("draft", true)).article.title; // "Draft"
+```
+
+- Linked resources inherit `preview` from the closest field that sets it.
+  `author` above follows `$preview`, `liveAuthor` is always the publication, and
+  `published` does not use drafts. All selections of a request read the same state
+  of the database.
+- A link whose target is not in the selected view returns `null` with an
+  [error](#partial-graphql-responses). `liveAuthor` therefore reports an author
+  that was never published.
+- Locale fallback, filters, ordering, `total`, links, and assets use the view that
+  their field selects. The default order of drafts is that of their last change.
+- The address authorizes drafts, not the token. On the Delivery address, which any
+  site can read, a field with `preview: true` is `null` and returns a GraphQL
+  error. The preview address accepts the same hosts and web pages as the REST
+  Preview API and returns `403` to others.
+- Queries do not publish anything, change versions, or send Webhooks.
 
 ### Rich Text
 
@@ -638,15 +729,17 @@ console.log(documentToHtmlString(json, {
 | `assets.block` | `embedded-asset-block` |
 
 Each list follows document order and contains a target once, even if several
-nodes of that type refer to it. A missing or unpublished target is `null` in its
-position and adds an `UNRESOLVABLE_LINK` [error](#partial-graphql-responses)
-whose `path` ends with that position. The seed's `missing` author is such a
-target. Queries for `json` alone do not resolve links and report no such errors.
+nodes of that type refer to it. A target that is not in the view selected by
+[`preview`](#graphql-previews) is `null` in its position and adds an
+`UNRESOLVABLE_LINK` [error](#partial-graphql-responses) whose `path` ends with
+that position. The seed's `missing` author is such a target. Queries for `json`
+alone do not resolve links and report no such errors.
 
-The `locale` of the field selects the document and carries over to its targets.
-Entries always use the `Entry` interface, also if the field restricts the
-allowed content types. Each field generates types such as `ArticleContent` and
-`ArticleContentLinks`, which count as names of the schema for collisions.
+The `locale` of the field selects the document and carries over to its targets,
+as does the `preview` selection of the entry. Entries always use the `Entry`
+interface, also if the field restricts the allowed content types. Each field
+generates types such as `ArticleContent` and `ArticleContentLinks`, which count
+as names of the schema for collisions.
 
 The cross-space nodes `embedded-resource-block`, `embedded-resource-inline`, and
 `resource-hyperlink` appear only in `json`. There is no `links.resources`. Rich
@@ -664,12 +757,11 @@ Text fields cannot be used in `where` or `order`.
   Asset links. Add `"validations": [{"linkContentType": ["author"]}]` to
   a Link field to expose one declared target type directly. Other Entry links
   use the `Entry` interface with `sys` and inline fragments for model fields.
-  Missing, unpublished, and wrong-type targets return `null` with an
-  [error](#partial-graphql-responses). Assets expose
-  `sys.id`, `title`, `description`, and `url`, plus `asset` and `assetCollection`
-  root fields. Asset URLs expand local paths and use HTTPS for protocol-relative
-  URLs. Arrays, location, object, and cross-space references are omitted from
-  the schema.
+  Missing and wrong-type targets, and unpublished ones without `preview`, return
+  `null` with an [error](#partial-graphql-responses). Assets expose `sys.id`,
+  `title`, `description`, and `url`, plus `asset` and `assetCollection` root
+  fields. Asset URLs expand local paths and use HTTPS for protocol-relative URLs.
+  Arrays, location, object, and cross-space references are omitted from the schema.
 - Rich Text fields expose the document and its targets as described in
   [Rich Text](#rich-text).
 - Collections accept equality filters for Symbol, Integer, Number, Boolean,
@@ -680,9 +772,11 @@ Text fields cannot be used in `where` or `order`.
   matches before pagination.
 - `locale` cascades from the root through linked resources and can be set on
   individual fields. Delivery's default locale and fallback rules apply,
-  including for filters and sort keys. Only published snapshots are visible.
-  `preview: true`, mutations, and subscriptions return GraphQL errors.
-  To read drafts, use the REST [Preview API](#preview-api).
+  including for filters and sort keys. Mutations and subscriptions return GraphQL
+  errors.
+- `preview` can be set on resources, collections, and links, but
+  `preview: true` requires the [preview address](#graphql-previews). A `preview`
+  URL parameter other than `false` returns `400`.
 
 ## Native seed format
 
@@ -942,7 +1036,9 @@ Drafts can leave out required fields. A null translation counts as missing.
 | `Array` | List of values that match `items` |
 
 A well-formed link can refer to a missing or draft resource, also when
-publishing. Delivery reports such a link as `notResolvable`.
+publishing. Delivery reports such a link as `notResolvable`. Only a
+[`linkContentType` rule](#linked-content-types) restricts the entries that a link
+can refer to.
 
 Undeclared parts of a minimal seed are not checked. A content type without
 `fields` accepts every field, and a field without a `type` or with a type that is
@@ -971,6 +1067,9 @@ The rules are the same for native seeds and imported exports.
 | `size` | `Symbol`, `Text`, `Array` | From `min` to `max` characters or array elements |
 | `range` | `Integer`, `Number` | From `min` to `max` |
 | `in` | `Symbol`, `Text`, `Integer`, `Number` | One of the listed values |
+| `regexp` | `Symbol`, `Text` | String with a match for the [`pattern`](#regular-expressions) and `flags` |
+| `unique` | `Symbol`, `Integer`, `Number`, but not in `items` | Value that [no other published entry has](#unique-values) |
+| `linkContentType` | `Link` to an entry | Link to an entry of one of the [listed content types](#linked-content-types) |
 
 Both limits are inclusive, and either can be omitted or null. The types apply to
 the field or, for rules in `items`, to each array element.
@@ -979,18 +1078,71 @@ Publishing checks every supplied value in every locale. Drafts can be saved with
 values that break a rule. Missing and null values pass, so add
 `"required": true` if a field needs a value. An empty string is a value of size 0.
 A rejected publication keeps the version and the published snapshot. The items of
-`details.errors` have the rule as their `name` and contain the `min` and `max` or
-the `expected` values.
+`details.errors` have the rule as their `name` and contain the `min` and `max`,
+the `expected` values, or the `conflicting` entries.
 
-Foliolet does not enforce other rules, such as `unique`, `regexp`, `dateRange`, and
-`linkContentType`, or a supported rule on another type. For each of them, a
-warning at startup names the content type and the field. A malformed `size`,
-`range`, or `in` rule on a supported type stops the startup.
-[GraphQL](#partial-graphql-responses) checks `linkContentType` when it reads a link.
+Foliolet does not enforce other rules, such as `prohibitRegexp`, `dateRange`, and
+`nodes`, or a supported rule on another type. For each of them, a warning at
+startup names the content type and the field. The same applies to a regular
+expression that is not supported. Any other malformed rule from the table stops
+the startup if it is on a supported type.
 
 Management reads of a content type return all rules as supplied, including those
 that are not enforced and the optional `message`. Error details do not contain the
 `message`.
+
+#### Unique values
+
+`{"unique": true}` compares a value with the published snapshots of all other
+entries of the same content type, in the same field and locale. Strings must be
+equal including case, and numbers by value. The same value can appear in another
+content type, field, or locale.
+
+A draft does not reserve its value. The published value of an entry stays in use
+until the entry is published with another value or unpublished. An entry can
+always be published again with its own value. If several entries compete for a
+value, the first publication succeeds. Entries that already share a value in a
+seed or an export stay published, but publishing one of them again fails.
+Contentful documents the check on publication within a content type. The
+separate check of each locale follows the
+[slug editor](https://github.com/contentful/field-editors) of its web app.
+
+#### Regular expressions
+
+The `pattern` uses JavaScript syntax and can match any part of the value. Add `^`
+and `$` to check the whole value. `flags` can be omitted or null.
+
+| Flags | Effect |
+| --- | --- |
+| `i`, `m`, `s` | As in JavaScript, except for the line ends below |
+| `u` | Allows `\u{…}` and `\p{…}` |
+| `g` | None |
+| Others | Not supported |
+
+Like [Contentful](https://www.contentful.com/help/fields/available-validations/regular-expression/),
+Foliolet matches with an RE2 engine. The differences to JavaScript are:
+
+- Matching always uses code points and Unicode case folding, as with the flag `u`.
+  `\b` and `\w` only recognize ASCII letters, digits, and `_`.
+- With the flag `m`, only a line feed ends a line for `^` and `$`.
+- Lookaheads, lookbehinds, backreferences, inline flags, and repeat counts above
+  1000 are not supported.
+- Escaped letters without a special meaning in JavaScript, such as `\A` or `\z`,
+  and class names such as `[[:alpha:]]` are not supported, because RE2 gives them
+  another meaning. The same applies to `\p{…}` without the flag `u` and to
+  `\P{…}` with the flag `i`.
+
+An unsupported or invalid expression is not enforced. The warning at startup
+contains the expression and the reason.
+
+#### Linked content types
+
+`linkContentType` lists the IDs of the accepted content types. Use it in `items`
+to check each link of an array. An empty list accepts every entry. The check
+applies to every existing target, including a draft, because its content type is
+already known. A link to a missing entry passes.
+[GraphQL](#partial-graphql-responses) also checks the rule when it reads a link,
+which covers seeded entries and targets that were created after the publication.
 
 ### Lists
 
