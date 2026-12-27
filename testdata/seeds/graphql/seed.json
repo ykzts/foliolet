@@ -24,7 +24,8 @@
         {"id": "sources", "type": "Array", "items": {"type": "Link", "linkType": "Entry", "validations": [{"linkContentType": ["article", "author"]}]}},
         {"id": "mentions", "type": "Array", "items": {"type": "Link", "linkType": "Entry"}},
         {"id": "gallery", "type": "Array", "localized": true, "items": {"type": "Link", "linkType": "Asset"}},
-        {"id": "extra", "type": "Object"}
+        {"id": "extra", "type": "Object"},
+        {"id": "content", "type": "RichText", "localized": true}
       ]
     },
     {
@@ -82,6 +83,35 @@
           "en-GB": [
             {"sys": {"type": "Link", "linkType": "Asset", "id": "cover"}}
           ]
+        },
+        "content": {
+          "en-US": {
+            "nodeType": "document",
+            "data": {},
+            "content": [
+              {"nodeType": "paragraph", "data": {}, "content": [
+                {"nodeType": "text", "value": "By ", "marks": [], "data": {}},
+                {"nodeType": "embedded-entry-inline", "data": {"target": {"sys": {"type": "Link", "linkType": "Entry", "id": "writer"}}}, "content": []},
+                {"nodeType": "entry-hyperlink", "data": {"target": {"sys": {"type": "Link", "linkType": "Entry", "id": "second"}}}, "content": [{"nodeType": "text", "value": "Read more", "marks": [], "data": {}}]},
+                {"nodeType": "asset-hyperlink", "data": {"target": {"sys": {"type": "Link", "linkType": "Asset", "id": "cover"}}}, "content": [{"nodeType": "text", "value": "Download", "marks": [], "data": {}}]},
+                {"nodeType": "hyperlink", "data": {"uri": "https://example.invalid/"}, "content": [{"nodeType": "text", "value": "Visit", "marks": [], "data": {}}]}
+              ]},
+              {"nodeType": "embedded-entry-block", "data": {"target": {"sys": {"type": "Link", "linkType": "Entry", "id": "writer"}}}, "content": []},
+              {"nodeType": "embedded-asset-block", "data": {"target": {"sys": {"type": "Link", "linkType": "Asset", "id": "cover"}}}, "content": []},
+              {"nodeType": "embedded-entry-block", "data": {"target": {"sys": {"type": "Link", "linkType": "Entry", "id": "missing"}}}, "content": []},
+              {"nodeType": "blockquote", "data": {}, "content": [
+                {"nodeType": "embedded-entry-block", "data": {"target": {"sys": {"type": "Link", "linkType": "Entry", "id": "second"}}}, "content": []}
+              ]},
+              {"nodeType": "embedded-entry-block", "data": {"target": {"sys": {"type": "Link", "linkType": "Entry", "id": "writer"}}}, "content": []}
+            ]
+          },
+          "en-GB": {
+            "nodeType": "document",
+            "data": {},
+            "content": [
+              {"nodeType": "embedded-entry-block", "data": {"target": {"sys": {"type": "Link", "linkType": "Entry", "id": "writer"}}}, "content": []}
+            ]
+          }
         }
       }
     },

@@ -73,8 +73,7 @@ type graphLinkSource struct {
 	contentTypes []string
 }
 
-// graphLink is a stored link and the selections for its target. In a link
-// collection, the execution follows it only when a query selects the items.
+// graphLink is a stored link and the selections for its target.
 type graphLink struct {
 	source *graphLinkSource
 	id     string
@@ -107,7 +106,7 @@ func (link graphLink) follow(read *graphRead) (any, error) {
 	return graphNode{data: data, locale: link.locale, view: link.view}, nil
 }
 
-// graphCollection holds graphNode, graphLink or nil items.
+// graphCollection holds graphNode, graphDeferred or nil items.
 type graphCollection struct {
 	total int
 	skip  int
@@ -238,13 +237,16 @@ func graphLinksField(typeName, name string, kind store.Kind, contentTypes []stri
 		items := make([]any, len(page))
 		for i, element := range page {
 			if id := graphLinkID(element, kind); id != "" {
-				items[i] = graphLink{source: &source, id: id, parent: parent.data.ID, locale: locale, view: view}
+				target := graphLink{source: &source, id: id, parent: parent.data.ID, locale: locale, view: view}
+				items[i] = graphDeferred(func() (any, error) { return target.follow(read) })
 			}
 		}
 		return graphCollection{total: len(links), skip: skip, limit: limit, items: items}, nil
 	}
 }
 
+// graphSymbolsField defers the symbols, so that each one counts toward the field
+// limit. An item that is not a string is null.
 func graphSymbolsField(name string) graphResolve {
 	return func(field graphField) (any, error) {
 		raw, err := graphFieldValue(field, name)
@@ -255,10 +257,13 @@ func graphSymbolsField(name string) graphResolve {
 		if elements == nil {
 			return nil, nil
 		}
-		symbols := make([]any, len(elements))
+		symbols := make([]graphDeferred, len(elements))
 		for i, element := range elements {
-			if value, ok := readScalar(stringValue, element); ok {
-				symbols[i] = value.text
+			symbols[i] = func() (any, error) {
+				if value, ok := readScalar(stringValue, element); ok {
+					return value.text, nil
+				}
+				return nil, nil
 			}
 		}
 		return symbols, nil

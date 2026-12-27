@@ -20,6 +20,10 @@ type graphSchema struct {
 
 type graphResolve func(graphField) (any, error)
 
+// graphDeferred resolves a list item during completion, so that its error has
+// the path of the item and its read counts toward the field limit.
+type graphDeferred func() (any, error)
+
 type graphField struct {
 	read   *graphRead
 	source any
@@ -45,6 +49,7 @@ func buildGraphQLSchema(models []seed.ContentType) (*graphSchema, error) {
 	var types, root strings.Builder
 	types.WriteString(`
 		scalar DateTime
+		scalar JSON
 		type Sys { id: String! }
 		interface Entry { sys: Sys! }
 		input SysFilter { id: String }
@@ -74,6 +79,7 @@ func buildGraphQLSchema(models []seed.ContentType) (*graphSchema, error) {
 		var extra strings.Builder
 		fields := map[string]graphResolve{"sys": resolveGraphSys}
 		names := map[string]string{"sys": "the built-in sys field"}
+		var richText []string
 		for _, field := range model.Fields {
 			output, args, resolve := schema.modelField(name, field)
 			fieldName := graphName(field.ID, false)
@@ -94,11 +100,17 @@ func buildGraphQLSchema(models []seed.ContentType) (*graphSchema, error) {
 			}
 			names[fieldName] = fmt.Sprintf("field %q", field.ID)
 			fields[fieldName] = resolve
+			if field.Type == "RichText" {
+				richText = append(richText, output)
+			}
 			fmt.Fprintf(&types, "%s(%s): %s\n", fieldName, args, output)
 		}
 		types.WriteString("}\n")
 		types.WriteString(extra.String())
 		schema.resolvers[name] = fields
+		for _, typeName := range richText {
+			schema.addRichText(&types, typeName)
+		}
 
 		rootName := graphName(model.ID, false)
 		for _, field := range []string{rootName, rootName + "Collection"} {
@@ -147,6 +159,8 @@ func (schema *graphSchema) modelField(typeName string, field seed.FieldDefinitio
 			output = schema.entryNames[targets[0]]
 		}
 		return output, link, graphLinkField(typeName, field.ID, store.Entry, targets)
+	case field.Type == "RichText":
+		return typeName + graphName(field.ID, true), locale, graphRichTextField(field.ID, typeName)
 	case field.Type == "Text":
 		return "String", locale, graphScalarField(field.ID, stringValue)
 	default:

@@ -3,6 +3,7 @@ package delivery
 import (
 	"encoding/json"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/99designs/gqlgen/graphql/introspection"
 	"github.com/vektah/gqlparser/v2/ast"
 	"github.com/ykzts/foliolet/internal/seed"
+	"github.com/ykzts/foliolet/internal/store"
 )
 
 func TestGraphQLSchemaNames(t *testing.T) {
@@ -33,6 +35,7 @@ func TestGraphQLSchemaNames(t *testing.T) {
 		{"built-in root", []seed.ContentType{{ID: "asset"}}, "asset"},
 		{"collection root", []seed.ContentType{{ID: "article"}, {ID: "article-collection"}}, "articleCollection"},
 		{"generated type", []seed.ContentType{{ID: "article"}, {ID: "article-filter"}}, "ArticleFilter"},
+		{"rich text type", []seed.ContentType{{ID: "article", Fields: []seed.FieldDefinition{{ID: "body", Type: "RichText"}}}, {ID: "article-body"}}, "ArticleBody"},
 		{"built-in field", []seed.ContentType{{ID: "article", Fields: []seed.FieldDefinition{{ID: "sys", Type: "Symbol"}}}}, "sys"},
 		{"link array field", []seed.ContentType{{ID: "article", Fields: []seed.FieldDefinition{
 			linkArray("related"), {ID: "related-collection", Type: "Symbol"},
@@ -98,28 +101,31 @@ func TestGraphQLArrayFields(t *testing.T) {
 	}
 }
 
-// Null links and symbols resolve no fields of their own, so the limit has to
-// count them separately.
-func TestGraphQLArrayLimit(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		item       string
-		value      any
-		selections ast.SelectionSet
-	}{
-		{"symbols", "String", []any{"a", nil}, nil},
-		{"links", "Entry", []any{graphLink{}, graphLink{}}, ast.SelectionSet{&ast.Field{Name: "sys"}}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var execution graphExecution
-			list := &ast.Type{Elem: &ast.Type{NamedType: tc.item}}
-			if value := execution.complete(list, tc.value, graphql.CollectedField{Selections: tc.selections}, nil); value != nil {
-				t.Errorf("complete = %v, want nil", value)
-			}
-			if len(execution.errors) != 1 || execution.remaining >= 0 {
-				t.Errorf("errors = %v, remaining = %d", execution.errors, execution.remaining)
-			}
-		})
+func TestGraphQLSymbolsUseFieldLimit(t *testing.T) {
+	node := graphNode{
+		data: store.Snapshot{Fields: seed.Fields{
+			"tags": {"en-US": json.RawMessage(`["a", 1, "b"]`)},
+		}},
+		locale: localeSelection{code: "en-US", chain: []string{"en-US"}},
+	}
+	symbols, err := graphSymbolsField("tags")(graphField{read: &graphRead{}, source: node})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := ast.ListType(ast.NamedType("String", nil), nil)
+	path := ast.Path{ast.PathName("tags")}
+
+	execution := graphExecution{remaining: 3}
+	got := execution.complete(graphql.CollectedField{}, list, symbols, path)
+	if !reflect.DeepEqual(got, []any{"a", nil, "b"}) || len(execution.errors) != 0 {
+		t.Errorf("complete = %v with errors %v", got, execution.errors)
+	}
+	execution = graphExecution{remaining: 2}
+	if got := execution.complete(graphql.CollectedField{}, list, symbols, path); got != nil {
+		t.Errorf("complete returned %v past the field limit", got)
+	}
+	if len(execution.errors) != 1 || execution.errors[0].Path.String() != "tags[2]" {
+		t.Errorf("errors = %v", execution.errors)
 	}
 }
 

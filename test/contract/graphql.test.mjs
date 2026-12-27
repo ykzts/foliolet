@@ -210,7 +210,7 @@ test("GraphQL validates requests and exposes the supported schema through intros
     __schema { queryType { fields { name } } mutationType { name } subscriptionType { name } }
   }`);
   assert.deepEqual(metadata.__type.fields.map(({ name }) => name).sort(), [
-    "author", "body", "featured", "galleryCollection", "hero", "mentionsCollection", "rank", "reference",
+    "author", "body", "content", "featured", "galleryCollection", "hero", "mentionsCollection", "rank", "reference",
     "relatedCollection", "releaseDate", "score", "sourcesCollection", "sys", "tags", "title",
   ]);
   assert.deepEqual(metadata.__schema.queryType.fields.map(({ name }) => name).sort(), [
@@ -731,6 +731,132 @@ test("GraphQL preview returns local files with its own address", async (t) => {
   const address = new URL(article.draft.url);
   assert.equal(address.origin, previewURL.origin);
   assert.equal((await request(previewURL, address.pathname)).status, 200);
+});
+
+test("GraphQL returns Rich Text documents with their linked resources", async (t) => {
+  const { baseURL, previewURL } = await startFoliolet(t, { seedDirectory, preview: true });
+  const { management, delivery } = createClients(baseURL, { managementType: "legacy" });
+  const environment = await (await management.getSpace("fixtures")).getEnvironment("main");
+  const document = `query Content($locale: String, $contentLocale: String, $preview: Boolean) {
+    article(id: "intro", locale: $locale, preview: $preview) {
+      story: content(locale: $contentLocale) {
+        json
+        links {
+          entries {
+            inline { sys { id } ... on Author { name } }
+            hyperlink { sys { id } ... on Article { title } }
+            block { __typename sys { id } ... on Author { name } }
+          }
+          assets {
+            hyperlink { sys { id } title }
+            block { sys { id } url }
+          }
+        }
+      }
+    }
+  }`;
+  const broken = (path, linkId, linkType) => linkError(
+    ["article", "story", "links", ...path], "content", linkId, { linkType, linkingEntryId: "intro" },
+  );
+  async function check({ author = null, cover = true } = {}) {
+    const result = await query(baseURL, document);
+    const errors = [
+      ...(author ? [] : [broken(["entries", "block", 1], "missing", "Entry")]),
+      ...(cover ? [] : [
+        broken(["assets", "hyperlink", 0], "cover", "Asset"), broken(["assets", "block", 0], "cover", "Asset"),
+      ]),
+    ];
+    if (errors.length === 0) {
+      assert.equal(result.errors, undefined);
+    } else {
+      assertLinkErrors(result.errors, errors);
+    }
+
+    const { json, links } = result.data.article.story;
+    const stored = await delivery.withoutLinkResolution.getEntry("intro");
+    assert.deepEqual(json, stored.fields.content);
+    assert.deepEqual(links, {
+      entries: {
+        inline: [{ sys: { id: "writer" }, name: "Ada" }],
+        hyperlink: [{ sys: { id: "second" }, title: "Second" }],
+        block: [
+          { __typename: "Author", sys: { id: "writer" }, name: "Ada" },
+          author && { __typename: "Author", sys: { id: "missing" }, name: author },
+          { __typename: "Article", sys: { id: "second" } },
+        ],
+      },
+      assets: {
+        hyperlink: [cover ? { sys: { id: "cover" }, title: "Cover" } : null],
+        block: [cover ? { sys: { id: "cover" }, url: "https://images.example.invalid/cover.png" } : null],
+      },
+    });
+  }
+
+  await check();
+  let author = await environment.createEntryWithId("author", "missing", {
+    fields: { name: { "en-US": "Grace" } },
+  });
+  await check();
+  // Targets are read from the view that the article was selected from.
+  const drafts = await data(previewURL, document, { preview: true });
+  assert.deepEqual(drafts.article.story.links.entries.block[1], {
+    __typename: "Author", sys: { id: "missing" }, name: "Grace",
+  });
+  author = await author.publish();
+  await check({ author: "Grace" });
+  await author.unpublish();
+  await (await environment.getAsset("cover")).unpublish();
+  await check({ cover: false });
+  const response = await request(baseURL, "/__foliolet/reset", {
+    method: "POST", headers: { "X-Foliolet-Control": "reset" },
+  });
+  assert.equal(response.status, 204);
+  await check();
+
+  const british = await data(baseURL, document, { locale: "en-GB" });
+  assert.equal(british.article.story.json.content.length, 1);
+  assert.deepEqual(british.article.story.links, {
+    entries: {
+      inline: [], hyperlink: [],
+      block: [{ __typename: "Author", sys: { id: "writer" }, name: "Ada GB" }],
+    },
+    assets: { hyperlink: [], block: [] },
+  });
+  const overridden = await query(baseURL, document, { locale: "en-GB", contentLocale: "en-US" });
+  assert.equal(overridden.data.article.story.links.entries.inline[0].name, "Ada");
+
+  // Selecting only the document resolves no links and reports no errors.
+  const { article, unset } = await data(baseURL, `{
+    article(id: "intro") { content { json } }
+    unset: article(id: "second") { content { json links { entries { block { sys { id } } } } } }
+  }`);
+  assert.equal(article.content.json.nodeType, "document");
+  assert.deepEqual(unset, { content: null });
+  assert.deepEqual(await data(baseURL, `{
+    article(id: "intro") { content { links { assets { block { title } } } } }
+  }`), { article: { content: { links: { assets: { block: [{ title: "Cover" }] } } } } });
+
+  const types = await data(baseURL, `{
+    text: __type(name: "ArticleContent") { ...Fields }
+    links: __type(name: "ArticleContentLinks") { ...Fields }
+    entries: __type(name: "ArticleContentEntries") { ...Fields }
+    assets: __type(name: "ArticleContentAssets") { ...Fields }
+  }
+  fragment Fields on __Type { fields { name type { kind ofType { kind name ofType { name } } } } }`);
+  const list = (name, item) => ({
+    name, type: { kind: "NON_NULL", ofType: { kind: "LIST", name: null, ofType: { name: item } } },
+  });
+  const required = (name, kind, type) => ({
+    name, type: { kind: "NON_NULL", ofType: { kind, name: type, ofType: null } },
+  });
+  assert.deepEqual(types, {
+    text: { fields: [required("json", "SCALAR", "JSON"), required("links", "OBJECT", "ArticleContentLinks")] },
+    links: { fields: [
+      required("entries", "OBJECT", "ArticleContentEntries"), required("assets", "OBJECT", "ArticleContentAssets"),
+    ] },
+    entries: { fields: [list("inline", "Entry"), list("hyperlink", "Entry"), list("block", "Entry")] },
+    assets: { fields: [list("hyperlink", "Asset"), list("block", "Asset")] },
+  });
 });
 
 test("GraphQL asset URLs resolve local files", async (t) => {

@@ -67,7 +67,7 @@ func (execution *graphExecution) object(typeName string, source any, selections 
 	result := make(map[string]any, len(fields))
 	for _, field := range fields {
 		fieldPath := append(slices.Clone(path), ast.PathName(field.Alias))
-		if !execution.spend(1, fieldPath) {
+		if !execution.spend(fieldPath) {
 			return nil
 		}
 		if field.Name == "__typename" {
@@ -78,9 +78,9 @@ func (execution *graphExecution) object(typeName string, source any, selections 
 		args := field.ArgumentMap(execution.operation.Variables)
 		value, err := execution.resolve(typeName, field.Name, graphField{read: execution.read, source: source, args: args})
 		if err != nil {
-			execution.report(field, fieldPath, err)
+			execution.fail(field, fieldPath, err)
 		} else {
-			value = execution.complete(field.Definition.Type, value, field, fieldPath)
+			value = execution.complete(field, field.Definition.Type, value, fieldPath)
 		}
 		if execution.remaining < 0 {
 			return nil
@@ -96,7 +96,17 @@ func (execution *graphExecution) object(typeName string, source any, selections 
 	return result
 }
 
-func (execution *graphExecution) report(field graphql.CollectedField, path ast.Path, err error) {
+func (execution *graphExecution) spend(path ast.Path) bool {
+	if execution.remaining == 0 {
+		execution.remaining = -1
+		execution.errors = append(execution.errors, gqlerror.ErrorPathf(path, "GraphQL operation exceeded its field limit"))
+		return false
+	}
+	execution.remaining--
+	return true
+}
+
+func (execution *graphExecution) fail(field graphql.CollectedField, path ast.Path, err error) {
 	reported := gqlerror.WrapPath(path, err)
 	var broken *graphLinkError
 	if errors.As(err, &broken) {
@@ -106,29 +116,14 @@ func (execution *graphExecution) report(field graphql.CollectedField, path ast.P
 	execution.errors = append(execution.errors, reported)
 }
 
-// spend charges resolved fields, followed collection links and scalar list
-// items against the limit of the operation. A negative remainder aborts it.
-func (execution *graphExecution) spend(cost int, path ast.Path) bool {
-	if execution.remaining < 0 {
-		return false
-	}
-	if execution.remaining < cost {
-		execution.remaining = -1
-		execution.errors = append(execution.errors, gqlerror.ErrorPathf(path, "GraphQL operation exceeded its field limit"))
-		return false
-	}
-	execution.remaining -= cost
-	return true
-}
-
-func (execution *graphExecution) complete(typ *ast.Type, value any, field graphql.CollectedField, path ast.Path) any {
-	if link, ok := value.(graphLink); ok {
-		if !execution.spend(1, path) {
+func (execution *graphExecution) complete(field graphql.CollectedField, typ *ast.Type, value any, path ast.Path) any {
+	if resolve, ok := value.(graphDeferred); ok {
+		if !execution.spend(path) {
 			return nil
 		}
 		var err error
-		if value, err = link.follow(execution.read); err != nil {
-			execution.report(field, path, err)
+		if value, err = resolve(); err != nil {
+			execution.fail(field, path, err)
 			return nil
 		}
 	}
@@ -140,13 +135,10 @@ func (execution *graphExecution) complete(typ *ast.Type, value any, field graphq
 		return nil
 	}
 	if typ.Elem != nil {
-		if len(field.Selections) == 0 && !execution.spend(reflected.Len(), path) {
-			return nil
-		}
 		list := make([]any, reflected.Len())
 		for i := range list {
 			itemPath := append(slices.Clone(path), ast.PathIndex(i))
-			list[i] = execution.complete(typ.Elem, reflected.Index(i).Interface(), field, itemPath)
+			list[i] = execution.complete(field, typ.Elem, reflected.Index(i).Interface(), itemPath)
 			if execution.remaining < 0 || (list[i] == nil && typ.Elem.NonNull) {
 				return nil
 			}
