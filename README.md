@@ -593,6 +593,18 @@ curl -fsS -X PUT "$author/published" \
   -H "X-Contentful-Version: $version"
 ```
 
+Array fields of the same model list an article's tags, related articles and
+image gallery. The links to `missing` and to the drafts leave `null` in their
+positions and add an [error](#partial-graphql-responses) each.
+
+```sh
+curl -sS "$graphql" -H 'Content-Type: application/json' --data-binary @- <<'JSON'
+{
+  "query": "{ article(id: \"intro\") { tags relatedCollection(limit: 4) { total items { title } } galleryCollection { items { title url } } } }"
+}
+JSON
+```
+
 An unknown field yields a GraphQL `errors` array. Try this selection against
 the same model.
 
@@ -635,7 +647,8 @@ each affected position. The detail query above returns this error.
 To tell an unset field from a broken reference, look for an error whose `path`
 matches the `null` field. The path uses aliases and collection indexes, as in
 `["articleCollection", "items", 0, "author"]`, while `details.field` is always the
-name in the schema. Match on `code` and `details`, because the message can differ
+name in the schema. For a link in an array, the path ends with its index in the
+returned page, as in `["article", "relatedCollection", "items", 1]`. Match on `code` and `details`, because the message can differ
 from Contentful's. Foliolet does not send Contentful's `requestId`. Clients that
 reject every response with `errors` need to accept partial data to read the rest.
 
@@ -799,9 +812,25 @@ Text fields cannot be used in `where` or `order`.
   `null` with an [error](#partial-graphql-responses). Assets expose `sys.id`,
   `title`, `description`, and `url`, plus `asset` and `assetCollection` root
   fields. Asset URLs expand local paths and use HTTPS for protocol-relative URLs.
-  Arrays, location, object, and cross-space references are omitted from the schema.
+  Location, object, and cross-space references are omitted from the schema.
 - Rich Text fields expose the document and its targets as described in
   [Rich Text](#rich-text).
+- An array of symbols such as `tags` is a `[String]` that accepts `locale`. An
+  array of links such as `related` becomes `relatedCollection`, which accepts
+  `locale`, `preview`, `skip`, and `limit` with the same rules as the root
+  collections. Its type follows `linkContentType` in the `validations` of the
+  field's `items`. One type gives that type's collection, as in
+  `ArticleCollection`. Several types give a union, as in `ArticleSourcesItem`.
+  Without the validation, items use the `Entry` interface. Asset links use
+  `AssetCollection`.
+- Link collections keep the stored order and duplicate links. Each broken link is
+  `null` in `items` with an [error](#partial-graphql-responses), and counts toward
+  `total`. An unset or `null` array gives an empty collection for links and
+  `null` for symbols. Link collections do not support `where` and `order`, and
+  root collections cannot be filtered or ordered by array fields.
+- One operation can resolve up to 100,000 fields, symbols, and links of
+  collections and Rich Text in total. Beyond that it returns an error and no
+  data. A `limit` on nested collections keeps queries below it.
 - Collections accept equality filters for Symbol, Integer, Number, Boolean,
   Date, and `sys` as in `where: {sys: {id: "intro"}}`. Order by these same
   properties with enum values such as `title_ASC`, `rank_DESC`, and

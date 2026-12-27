@@ -157,7 +157,7 @@ func (execution *graphExecution) complete(field graphql.CollectedField, typ *ast
 	if len(field.Selections) == 0 {
 		return value
 	}
-	if name == "Entry" {
+	if definition := execution.schema.document.Types[name]; definition.IsAbstractType() {
 		name = execution.schema.entryNames[value.(graphNode).data.ContentType]
 	}
 	object := execution.object(name, value, field.Selections, path)

@@ -210,7 +210,8 @@ test("GraphQL validates requests and exposes the supported schema through intros
     __schema { queryType { fields { name } } mutationType { name } subscriptionType { name } }
   }`);
   assert.deepEqual(metadata.__type.fields.map(({ name }) => name).sort(), [
-    "author", "body", "content", "featured", "hero", "rank", "reference", "releaseDate", "score", "sys", "title",
+    "author", "body", "content", "featured", "galleryCollection", "hero", "mentionsCollection", "rank", "reference",
+    "relatedCollection", "releaseDate", "score", "sourcesCollection", "sys", "tags", "title",
   ]);
   assert.deepEqual(metadata.__schema.queryType.fields.map(({ name }) => name).sort(), [
     "article", "articleCollection", "asset", "assetCollection", "author", "authorCollection",
@@ -232,6 +233,13 @@ test("GraphQL validates requests and exposes the supported schema through intros
     ["{ articleCollection(locale: \"de-DE\") { total } }", /locale/i],
     ["{ articleCollection(skip: -1) { total } }", /skip/i],
     ["{ articleCollection(limit: 1001) { total } }", /limit/i],
+    ["{ article(id: \"intro\") { tags { id } } }", /String/],
+    ["{ article(id: \"intro\") { relatedCollection } }", /relatedCollection|selection/i],
+    ["{ article(id: \"intro\") { relatedCollection(order: title_ASC) { total } } }", /order/i],
+    ["{ article(id: \"intro\") { relatedCollection(preview: true) { total } } }", /preview/i],
+    ["{ article(id: \"intro\") { relatedCollection(locale: \"*\") { total } } }", /locale/i],
+    ["{ article(id: \"intro\") { galleryCollection(skip: -1) { total } } }", /skip/i],
+    ["{ article(id: \"intro\") { galleryCollection(limit: 1001) { total } } }", /limit/i],
   ]) {
     const result = await query(baseURL, document);
     assert.match(result.errors?.[0]?.message ?? "", message, document);
@@ -262,6 +270,175 @@ test("GraphQL validates requests and exposes the supported schema through intros
     assert.equal(response.status, status);
     assert.equal((await response.json()).errors.length, 1);
   }
+});
+
+test("GraphQL describes array fields by their declared items", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory });
+  const metadata = await data(baseURL, `{
+    article: __type(name: "Article") {
+      fields { name args { name defaultValue } type { kind name ofType { name } } }
+    }
+    items: __type(name: "ArticleSourcesItem") { kind possibleTypes { name } }
+    entries: __type(name: "EntryCollection") { fields { name type { ofType { kind ofType { name } } } } }
+  }`);
+  const fields = Object.fromEntries(metadata.article.fields.map((field) => [field.name, field]));
+  assert.deepEqual(fields.tags, {
+    name: "tags", args: [{ name: "locale", defaultValue: null }],
+    type: { kind: "LIST", name: null, ofType: { name: "String" } },
+  });
+  for (const [name, type] of [
+    ["relatedCollection", "ArticleCollection"], ["sourcesCollection", "ArticleSourcesCollection"],
+    ["mentionsCollection", "EntryCollection"], ["galleryCollection", "AssetCollection"],
+  ]) {
+    assert.deepEqual(fields[name], {
+      name,
+      args: [
+        { name: "locale", defaultValue: null }, { name: "preview", defaultValue: null },
+        { name: "skip", defaultValue: "0" }, { name: "limit", defaultValue: "100" },
+      ],
+      type: { kind: "OBJECT", name: type, ofType: null },
+    });
+  }
+  assert.equal(metadata.items.kind, "UNION");
+  assert.deepEqual(metadata.items.possibleTypes.map(({ name }) => name).sort(), ["Article", "Author"]);
+  assert.deepEqual(metadata.entries.fields.find(({ name }) => name === "items").type, {
+    ofType: { kind: "LIST", ofType: { name: "Entry" } },
+  });
+});
+
+test("GraphQL pages through arrays of symbols and links in their stored order", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory });
+  const document = `query Arrays($id: String!, $locale: String, $skip: Int, $limit: Int) {
+    article(id: $id, locale: $locale) {
+      tags
+      relatedCollection { total skip limit items { sys { id } } }
+      page: relatedCollection(skip: $skip, limit: $limit) { total skip limit items { title } }
+      sourcesCollection {
+        items { __typename ... on Author { name } ... on Article { title } ... on Entry { sys { id } } }
+      }
+      mentionsCollection { total items { __typename sys { id } ... on Author { name } } }
+      galleryCollection { total items { title url } }
+      original: galleryCollection(locale: "en-US", limit: 1) { total items { title } }
+    }
+  }`;
+  const cover = { title: "Cover", url: "https://images.example.invalid/cover.png" };
+  const second = { sys: { id: "second" } };
+  const { data: published, errors } = await query(baseURL, document, { id: "intro", skip: 3, limit: 2 });
+  const broken = (alias, index, field, linkId, options) => (
+    linkError(["article", alias, "items", index], field, linkId, { linkingEntryId: "intro", ...options })
+  );
+  assertLinkErrors(errors, [
+    broken("relatedCollection", 1, "relatedCollection", "missing"),
+    broken("relatedCollection", 3, "relatedCollection", "draft"),
+    broken("relatedCollection", 5, "relatedCollection", "writer", { code: "UNEXPECTED_LINKED_CONTENT_TYPE" }),
+    broken("page", 0, "relatedCollection", "draft"),
+    broken("mentionsCollection", 1, "mentionsCollection", "draft-writer"),
+    broken("galleryCollection", 2, "galleryCollection", "draft-image", { linkType: "Asset" }),
+  ]);
+  assert.deepEqual(published, {
+    article: {
+      tags: ["color", "guide"],
+      relatedCollection: {
+        total: 6, skip: 0, limit: 100, items: [second, null, { sys: { id: "intro" } }, null, second, null],
+      },
+      page: { total: 6, skip: 3, limit: 2, items: [null, { title: "Second" }] },
+      sourcesCollection: {
+        items: [
+          { __typename: "Author", name: "Ada", sys: { id: "writer" } },
+          { __typename: "Article", title: "Second", ...second },
+        ],
+      },
+      mentionsCollection: {
+        total: 3, items: [
+          { __typename: "Article", ...second }, null, { __typename: "Author", sys: { id: "writer" }, name: "Ada" },
+        ],
+      },
+      galleryCollection: {
+        total: 3, items: [{ title: "Color detail", url: "https://images.example.invalid/detail.png" }, cover, null],
+      },
+      original: { total: 3, items: [{ title: "Color detail" }] },
+    },
+  });
+
+  // The totals need no targets, so they report no broken links.
+  assert.deepEqual(await data(baseURL, `{ article(id: "intro") { relatedCollection { total } } }`), {
+    article: { relatedCollection: { total: 6 } },
+  });
+
+  const { data: regional } = await query(baseURL, document, { id: "intro", locale: "en-GB", skip: 10, limit: 0 });
+  assert.deepEqual(regional.article.tags, ["colour", "guide"]);
+  assert.deepEqual(regional.article.page, { total: 6, skip: 10, limit: 0, items: [] });
+  assert.equal(regional.article.sourcesCollection.items[0].name, "Ada GB");
+  assert.deepEqual(regional.article.galleryCollection, { total: 1, items: [cover] });
+  assert.deepEqual(regional.article.original, { total: 3, items: [{ title: "Color detail" }] });
+
+  const empty = { total: 0, items: [] };
+  assert.deepEqual(await data(baseURL, `{
+    article(id: "second") {
+      tags regional: tags(locale: "en-GB")
+      relatedCollection { total items { title } }
+      mentionsCollection { total items { sys { id } } }
+      galleryCollection { total items { title } }
+    }
+  }`), {
+    article: {
+      tags: ["guide"], regional: [],
+      relatedCollection: empty, mentionsCollection: empty, galleryCollection: empty,
+    },
+  });
+});
+
+test("GraphQL link arrays follow publication changes and previews", async (t) => {
+  const { baseURL, previewURL } = await startFoliolet(t, { seedDirectory, preview: true });
+  const { management } = createClients(baseURL, { managementType: "legacy" });
+  const environment = await (await management.getSpace("fixtures")).getEnvironment("main");
+  async function check(title, draftTitle = title) {
+    const page = (value) => ({ total: 6, items: [value === null ? null : { title: value }] });
+    const { data: result, errors } = await query(previewURL, `{
+      article(id: "intro") {
+        relatedCollection(skip: 3, limit: 1) { total items { title } }
+        drafts: relatedCollection(skip: 3, limit: 1, preview: true) { total items { title } }
+      }
+      inherited: article(id: "intro", preview: true) {
+        relatedCollection(skip: 3, limit: 1) { total items { title } }
+      }
+    }`);
+    assert.deepEqual(result, {
+      article: { relatedCollection: page(title), drafts: page(draftTitle) },
+      inherited: { relatedCollection: page(draftTitle) },
+    });
+    if (title === null) {
+      assertLinkErrors(errors, [
+        linkError(["article", "relatedCollection", "items", 0], "relatedCollection", "draft", { linkingEntryId: "intro" }),
+      ]);
+    } else {
+      assert.equal(errors, undefined);
+    }
+  }
+
+  await check(null, "Draft");
+  let draft = await environment.getEntry("draft");
+  draft = await draft.publish();
+  await check("Draft");
+  draft.fields.title["en-US"] = "Unpublished edit";
+  draft = await draft.update();
+  await check("Draft", "Unpublished edit");
+  await draft.unpublish();
+  await check(null, "Unpublished edit");
+});
+
+test("GraphQL limits the traversal of nested collections", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory });
+  // The article links to itself, so each level doubles the visited articles.
+  const levels = Array.from({ length: 20 }, (_, level) => `fragment Level${level} on Article {
+    a: relatedCollection { items { ...Level${level + 1} } }
+    b: relatedCollection { items { ...Level${level + 1} } }
+  }`);
+  const result = await query(baseURL, `{ article(id: "intro") { ...Level0 } }
+    ${levels.join("\n")}
+    fragment Level20 on Article { title }`);
+  assert.equal(result.data ?? null, null);
+  assert.match(result.errors.at(-1).message, /limit/i);
 });
 
 test("GraphQL reads publication changes and reset at the same point as Delivery", async (t) => {

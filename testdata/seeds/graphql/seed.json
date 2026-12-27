@@ -19,6 +19,11 @@
         {"id": "author", "type": "Link", "linkType": "Entry", "validations": [{"linkContentType": ["author"]}]},
         {"id": "reference", "type": "Link", "linkType": "Entry"},
         {"id": "hero", "type": "Link", "linkType": "Asset"},
+        {"id": "tags", "type": "Array", "localized": true, "items": {"type": "Symbol"}},
+        {"id": "related", "type": "Array", "items": {"type": "Link", "linkType": "Entry", "validations": [{"linkContentType": ["article"]}]}},
+        {"id": "sources", "type": "Array", "items": {"type": "Link", "linkType": "Entry", "validations": [{"linkContentType": ["article", "author"]}]}},
+        {"id": "mentions", "type": "Array", "items": {"type": "Link", "linkType": "Entry"}},
+        {"id": "gallery", "type": "Array", "localized": true, "items": {"type": "Link", "linkType": "Asset"}},
         {"id": "extra", "type": "Object"},
         {"id": "content", "type": "RichText", "localized": true}
       ]
@@ -45,6 +50,40 @@
         "author": {"en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "writer"}}},
         "reference": {"en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "writer"}}},
         "hero": {"en-US": {"sys": {"type": "Link", "linkType": "Asset", "id": "cover"}}},
+        "tags": {"en-US": ["color", "guide"], "en-GB": ["colour", "guide"]},
+        "related": {
+          "en-US": [
+            {"sys": {"type": "Link", "linkType": "Entry", "id": "second"}},
+            {"sys": {"type": "Link", "linkType": "Entry", "id": "missing"}},
+            {"sys": {"type": "Link", "linkType": "Entry", "id": "intro"}},
+            {"sys": {"type": "Link", "linkType": "Entry", "id": "draft"}},
+            {"sys": {"type": "Link", "linkType": "Entry", "id": "second"}},
+            {"sys": {"type": "Link", "linkType": "Entry", "id": "writer"}}
+          ]
+        },
+        "sources": {
+          "en-US": [
+            {"sys": {"type": "Link", "linkType": "Entry", "id": "writer"}},
+            {"sys": {"type": "Link", "linkType": "Entry", "id": "second"}}
+          ]
+        },
+        "mentions": {
+          "en-US": [
+            {"sys": {"type": "Link", "linkType": "Entry", "id": "second"}},
+            {"sys": {"type": "Link", "linkType": "Entry", "id": "draft-writer"}},
+            {"sys": {"type": "Link", "linkType": "Entry", "id": "writer"}}
+          ]
+        },
+        "gallery": {
+          "en-US": [
+            {"sys": {"type": "Link", "linkType": "Asset", "id": "detail"}},
+            {"sys": {"type": "Link", "linkType": "Asset", "id": "cover"}},
+            {"sys": {"type": "Link", "linkType": "Asset", "id": "draft-image"}}
+          ],
+          "en-GB": [
+            {"sys": {"type": "Link", "linkType": "Asset", "id": "cover"}}
+          ]
+        },
         "content": {
           "en-US": {
             "nodeType": "document",
@@ -85,7 +124,10 @@
         "rank": {"en-US": 1},
         "featured": {"en-US": true},
         "author": {"en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "missing"}}},
-        "reference": {"en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "draft-writer"}}}
+        "reference": {"en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "draft-writer"}}},
+        "tags": {"en-US": ["guide"], "en-GB": []},
+        "mentions": {"en-US": null},
+        "gallery": {"en-US": []}
       }
     },
     {
@@ -112,6 +154,15 @@
         "title": {"en-US": "Cover"},
         "file": {"en-US": {"url": "//images.example.invalid/cover.png", "contentType": "image/png"}}
       }
-    }
+    },
+    {
+      "id": "detail",
+      "status": "published",
+      "fields": {
+        "title": {"en-US": "Color detail", "en-GB": "Colour detail"},
+        "file": {"en-US": {"url": "//images.example.invalid/detail.png", "contentType": "image/png"}}
+      }
+    },
+    {"id": "draft-image", "fields": {"title": {"en-US": "Draft image"}}}
   ]
 }

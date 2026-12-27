@@ -64,11 +64,54 @@ type graphNode struct {
 	view   store.View
 }
 
+// graphLinkSource describes a link field by its GraphQL names. An empty list of
+// content types accepts every type.
+type graphLinkSource struct {
+	typeName     string
+	field        string
+	kind         store.Kind
+	contentTypes []string
+}
+
+// graphLink is a stored link and the selections for its target.
+type graphLink struct {
+	source *graphLinkSource
+	id     string
+	parent string
+	locale localeSelection
+	view   store.View
+}
+
+// follow reports a link without a target in the selected view, or with a target
+// of a content type that the field does not accept.
+func (link graphLink) follow(read *graphRead) (any, error) {
+	source := link.source
+	data, found, err := read.snapshot(link.view, source.kind, link.id)
+	if err != nil {
+		return nil, err
+	}
+	broken := graphLinkError{
+		typeName: source.typeName, field: source.field,
+		linkType: string(source.kind), linkID: link.id, linkingEntryID: link.parent,
+	}
+	if !found {
+		broken.code, broken.reason = "UNRESOLVABLE_LINK", "cannot be resolved"
+		return nil, &broken
+	}
+	if len(source.contentTypes) != 0 && !slices.Contains(source.contentTypes, data.ContentType) {
+		broken.code = "UNEXPECTED_LINKED_CONTENT_TYPE"
+		broken.reason = fmt.Sprintf("has content type '%s', expected '%s'", data.ContentType, strings.Join(source.contentTypes, "' or '"))
+		return nil, &broken
+	}
+	return graphNode{data: data, locale: link.locale, view: link.view}, nil
+}
+
+// graphCollection holds graphNode, graphDeferred or nil items.
 type graphCollection struct {
 	total int
 	skip  int
 	limit int
-	items []graphNode
+	items []any
 }
 
 func (read *graphRead) locale(field graphField, parent localeSelection) (localeSelection, error) {
@@ -134,9 +177,8 @@ func resolveGraphEntry(kind store.Kind, contentType string) func(graphField) (an
 	}
 }
 
-// graphLinkField reports a link without a target in the selected view, or with a
-// target outside a non-empty list of content types. An unset field has no error.
 func graphLinkField(typeName, name string, kind store.Kind, contentTypes []string) graphResolve {
+	source := graphLinkSource{typeName: typeName, field: graphName(name, false), kind: kind, contentTypes: contentTypes}
 	return func(field graphField) (any, error) {
 		read := field.read
 		parent := field.source.(graphNode)
@@ -149,30 +191,92 @@ func graphLinkField(typeName, name string, kind store.Kind, contentTypes []strin
 			return nil, err
 		}
 		raw, _ := locale.value(parent.data, name)
-		var reference link
-		if json.Unmarshal(raw, &reference) != nil || reference.Sys.Type != "Link" ||
-			reference.Sys.LinkType != string(kind) || reference.Sys.ID == "" {
+		id := graphLinkID(raw, kind)
+		if id == "" {
 			return nil, nil
 		}
-		data, found, err := read.snapshot(view, kind, reference.Sys.ID)
+		return graphLink{source: &source, id: id, parent: parent.data.ID, locale: locale, view: view}.follow(read)
+	}
+}
+
+// graphLinkID returns an empty string for a value that is not a link to a
+// resource of the given kind.
+func graphLinkID(raw json.RawMessage, kind store.Kind) string {
+	var reference link
+	if json.Unmarshal(raw, &reference) != nil || reference.Sys.Type != "Link" || reference.Sys.LinkType != string(kind) {
+		return ""
+	}
+	return reference.Sys.ID
+}
+
+// graphLinksField pages through an array of links in its stored order. Links
+// without a usable target keep their position and count toward the total.
+func graphLinksField(typeName, name string, kind store.Kind, contentTypes []string) graphResolve {
+	source := graphLinkSource{
+		typeName: typeName, field: graphName(name, false) + "Collection", kind: kind, contentTypes: contentTypes,
+	}
+	return func(field graphField) (any, error) {
+		read := field.read
+		parent := field.source.(graphNode)
+		view, err := read.view(field, parent.view)
 		if err != nil {
 			return nil, err
 		}
-		broken := graphLinkError{
-			typeName: typeName, field: graphName(name, false),
-			linkType: reference.Sys.LinkType, linkID: reference.Sys.ID, linkingEntryID: parent.data.ID,
+		locale, err := read.locale(field, parent.locale)
+		if err != nil {
+			return nil, err
 		}
-		if !found {
-			broken.code, broken.reason = "UNRESOLVABLE_LINK", "cannot be resolved"
-			return nil, &broken
+		skip, limit, err := graphPage(field.args)
+		if err != nil {
+			return nil, err
 		}
-		if len(contentTypes) != 0 && !slices.Contains(contentTypes, data.ContentType) {
-			broken.code = "UNEXPECTED_LINKED_CONTENT_TYPE"
-			broken.reason = fmt.Sprintf("has content type '%s', expected '%s'", data.ContentType, strings.Join(contentTypes, "' or '"))
-			return nil, &broken
+		raw, _ := locale.value(parent.data, name)
+		links := graphElements(raw)
+		start := min(skip, len(links))
+		page := links[start : start+min(limit, len(links)-start)]
+		items := make([]any, len(page))
+		for i, element := range page {
+			if id := graphLinkID(element, kind); id != "" {
+				target := graphLink{source: &source, id: id, parent: parent.data.ID, locale: locale, view: view}
+				items[i] = graphDeferred(func() (any, error) { return target.follow(read) })
+			}
 		}
-		return graphNode{data: data, locale: locale, view: view}, nil
+		return graphCollection{total: len(links), skip: skip, limit: limit, items: items}, nil
 	}
+}
+
+// graphSymbolsField defers the symbols, so that each one counts toward the field
+// limit. An item that is not a string is null.
+func graphSymbolsField(name string) graphResolve {
+	return func(field graphField) (any, error) {
+		raw, err := graphFieldValue(field, name)
+		if err != nil {
+			return nil, err
+		}
+		elements := graphElements(raw)
+		if elements == nil {
+			return nil, nil
+		}
+		symbols := make([]graphDeferred, len(elements))
+		for i, element := range elements {
+			symbols[i] = func() (any, error) {
+				if value, ok := readScalar(stringValue, element); ok {
+					return value.text, nil
+				}
+				return nil, nil
+			}
+		}
+		return symbols, nil
+	}
+}
+
+// graphElements returns nil for a value that is not an array.
+func graphElements(raw json.RawMessage) []json.RawMessage {
+	var elements []json.RawMessage
+	if json.Unmarshal(raw, &elements) != nil {
+		return nil
+	}
+	return elements
 }
 
 func graphFieldValue(field graphField, name string) (json.RawMessage, error) {
@@ -252,7 +356,7 @@ func resolveGraphCollection(kind store.Kind, model seed.ContentType) func(graphF
 		if err != nil {
 			return nil, errGraphQLRead
 		}
-		items := make([]graphNode, 0, len(resources))
+		items := make([]any, 0, len(resources))
 		for _, data := range resources {
 			items = append(items, graphNode{data: data, locale: locale, view: view})
 		}
@@ -260,19 +364,27 @@ func resolveGraphCollection(kind store.Kind, model seed.ContentType) func(graphF
 	}
 }
 
-func graphSearch(args map[string]any, model seed.ContentType) (deliveryQuery, error) {
+func graphPage(args map[string]any) (int, int, error) {
 	skip, err := graphql.UnmarshalInt32(args["skip"])
 	if err != nil || skip < 0 {
-		return deliveryQuery{}, errors.New("GraphQL skip must be a non-negative Int")
+		return 0, 0, errors.New("GraphQL skip must be a non-negative Int")
 	}
 	limit := int32(collectionLimit)
 	if args["limit"] != nil {
 		limit, err = graphql.UnmarshalInt32(args["limit"])
 	}
 	if err != nil || limit < 0 || limit > maxCollectionLimit {
-		return deliveryQuery{}, fmt.Errorf("GraphQL limit must be between 0 and %d", maxCollectionLimit)
+		return 0, 0, fmt.Errorf("GraphQL limit must be between 0 and %d", maxCollectionLimit)
 	}
-	query := deliveryQuery{contentType: model.ID, skip: int(skip), limit: int(limit)}
+	return int(skip), int(limit), nil
+}
+
+func graphSearch(args map[string]any, model seed.ContentType) (deliveryQuery, error) {
+	skip, limit, err := graphPage(args)
+	if err != nil {
+		return deliveryQuery{}, err
+	}
+	query := deliveryQuery{contentType: model.ID, skip: skip, limit: limit}
 	where, _ := args["where"].(map[string]any)
 	sys, _ := where["sys"].(map[string]any)
 	if id, ok := sys["id"].(string); ok {
