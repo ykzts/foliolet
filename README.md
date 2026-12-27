@@ -107,7 +107,7 @@ usable do change it. Startup fails and leaves the file unchanged in these cases.
 | File | With `--reset-database` |
 | --- | --- |
 | Created from a seed with different content, space, or environment | Replaced with the current seed |
-| Created with another schema version | Replaced with the current seed |
+| Created with [another schema version](#upgrade-with-a-database-file) | Replaced with the current seed |
 | Not created by Foliolet | Startup still fails |
 | In use by another process | Startup still fails |
 
@@ -115,9 +115,11 @@ The digest includes the [validations](#custom-validations) of the content types.
 A file created from an export by a version that ignored them therefore needs
 `--reset-database` once.
 
-Add `--reset-database` to a single start to discard the stored state. The
-[reset control](#local-test-controls) also replaces the contents of the file
-with the startup seed.
+Add `--reset-database` to a single start to discard the stored state and
+initialize the file from the seed again. This deletes all stored drafts and
+publications and invalidates [sync tokens](#synchronization). It cannot be
+undone. The [reset control](#local-test-controls) also replaces the contents of
+the file with the startup seed.
 
 Webhook jobs and delivery history last for one process. Queued events,
 scheduled retries, and remaining duplicates are dropped when the process stops
@@ -129,6 +131,48 @@ Webhook definitions also last for one process. Every start uses the current
 `--webhooks` file, which can differ from the previous one, and discards the
 definitions and changes made through the Management API. Run setup scripts
 again after a restart.
+
+### Upgrade with a database file
+
+A release opens only files with its own schema version, even if the seed is the
+same. Foliolet does not migrate files between schema versions.
+
+| Release | Schema version |
+| --- | --- |
+| `v0.1.0` to `v0.1.2` | 2 |
+| `v0.1.3` | 3 |
+
+This affects you only if you pass `--database` with a file from a release with
+another schema version. Without `--database`, every process starts from the seed
+in memory, so there is no file to upgrade.
+
+If the versions differ, startup fails with an error like this and leaves the
+file unchanged.
+
+```text
+the database uses schema version 2, but this build requires version 3; use a matching build or pass --reset-database to replace its contents
+```
+
+Do not follow the `--reset-database` hint if you need the stored edits. It
+replaces them with the seed. Choose one of these options instead.
+
+- To use the new release, keep the original file and pass a path that does not
+  exist yet. The new file starts from the seed and does not contain your edits.
+
+  ```sh
+  ./foliolet serve --seed testdata/seeds/populated --database foliolet-v0.1.3.db
+  ```
+
+- To continue with the stored edits, run the original file with the binary or
+  image of a release that has the same schema version. Pass the same seed as
+  before.
+
+  ```sh
+  /path/to/foliolet-v0.1.2 serve --seed testdata/seeds/populated --database foliolet.db
+  ```
+
+Both files can exist side by side. To copy a file, stop the process that uses it
+first.
 
 ## Run the editorial example
 
@@ -1081,8 +1125,9 @@ docker run --rm --read-only -p 127.0.0.1:9090:9090 \
 [Release Please](https://github.com/googleapis/release-please) keeps a release
 pull request open for unreleased `feat`, `fix`, `perf`, `deps`, `revert`, and
 breaking changes on `main`. It updates `CHANGELOG.md` and
-`.release-please-manifest.json`. Merge it to publish the release. Do not create
-tags or releases by hand.
+`.release-please-manifest.json`. Complete the
+[release checklist](#release-checklist), then merge it to publish the release.
+Do not create tags or releases by hand.
 
 The first version is `v0.1.0`. Before `v1.0.0`, breaking changes increase the
 minor version, and all other changes, including features, increase the patch
@@ -1108,3 +1153,28 @@ settings, under Actions > General, a maintainer must enable "Allow GitHub Action
 to create and approve pull requests". GitHub does not start checks for changes
 made with that token, so the workflow starts CI and packaging on the release
 branch itself.
+
+### Release checklist
+
+Check these points before merging the release pull request.
+
+- [ ] CI and packaging pass on the release branch.
+- [ ] The schema versions of the previous release and `main` are compared.
+
+  ```sh
+  git fetch --tags origin main
+  git grep 'schemaVersion =' v0.1.3 origin/main -- internal/store/file.go
+  ```
+
+- [ ] A disposable database file that the previous release created and that
+  contains a local edit is opened with the new build and the same seed. The edit
+  is still there, or startup fails and leaves the file unchanged.
+- [ ] If the new build rejects the file, the release notes in the pull request
+  have a breaking change that links to the
+  [upgrade options](#upgrade-with-a-database-file), and the table there lists the
+  new schema version.
+
+Release Please creates this note from a `BREAKING CHANGE:` footer in the body of
+the pull request that changed the format. If the footer is missing, add a
+[commit override](https://github.com/googleapis/release-please#how-can-i-fix-release-notes)
+to that merged pull request and run Release Please again.
