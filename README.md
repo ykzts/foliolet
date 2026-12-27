@@ -231,7 +231,7 @@ environment `main`.
 | Area | Local support |
 | --- | --- |
 | Delivery | Published entries, asset metadata and local asset files, locale fallback, includes, filters, field selection, pagination and synchronization |
-| GraphQL | Published entry and asset queries, drafts on the preview address, linked resources, filters, ordering and pagination |
+| GraphQL | Published entry and asset queries, drafts on the preview address, linked resources, Rich Text, filters, ordering and pagination |
 | Preview | Drafts of the same resources on a separate address, if enabled |
 | Management | Seeded catalog lookups, entry and asset metadata drafts, version checks, publish and unpublish |
 | Webhooks | Entry and asset subscriptions from a file or the Management API, optional retries and duplicates, and outcome checks |
@@ -701,6 +701,87 @@ async function articlePage(id, preview) {
   Preview API and returns `403` to others.
 - Queries do not publish anything, change versions, or send Webhooks.
 
+### Rich Text
+
+A Rich Text field returns the stored document as `json` and the entries and
+assets that it refers to under `links`. Query either or both. This example
+renders the `content` field of the seed's `intro` article with
+`@contentful/rich-text-html-renderer`. Save it as `render.mjs`, install that
+package, and run it with Node.js.
+
+```js
+import { documentToHtmlString } from "@contentful/rich-text-html-renderer";
+
+const query = `{
+  article(id: "intro") {
+    content {
+      json
+      links {
+        entries {
+          inline { sys { id } ... on Author { name } }
+          hyperlink { sys { id } }
+          block { sys { id } ... on Author { name } ... on Article { title } }
+        }
+        assets {
+          hyperlink { sys { id } url }
+          block { sys { id } title url }
+        }
+      }
+    }
+  }
+}`;
+const response = await fetch("http://127.0.0.1:8080/content/v1/spaces/fixtures", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ query }),
+});
+const { data, errors = [] } = await response.json();
+for (const { message } of errors) console.warn(message);
+
+const { json, links: { entries, assets } } = data.article.content;
+const escape = (text) => text.replace(/[&<>"]/g, (character) => `&#${character.charCodeAt()};`);
+
+// Finds the linked resource of a node. Unavailable targets are null.
+const render = (resources, html) => (node, next) => {
+  const resource = resources.find((item) => item?.sys.id === node.data.target.sys.id);
+  return resource ? html(resource, next(node.content)) : next(node.content);
+};
+console.log(documentToHtmlString(json, {
+  renderNode: {
+    "embedded-entry-inline": render(entries.inline, ({ name }) => escape(name)),
+    "entry-hyperlink": render(entries.hyperlink, ({ sys }, text) => `<a href="/articles/${sys.id}">${text}</a>`),
+    "embedded-entry-block": render(entries.block, ({ name, title }) => `<aside>${escape(name ?? title)}</aside>`),
+    "asset-hyperlink": render(assets.hyperlink, ({ url }, text) => `<a href="${escape(url)}">${text}</a>`),
+    "embedded-asset-block": render(assets.block, ({ title, url }) => `<img src="${escape(url)}" alt="${escape(title)}">`),
+  },
+}));
+```
+
+| Selection under `links` | Node type |
+| --- | --- |
+| `entries.inline` | `embedded-entry-inline` |
+| `entries.hyperlink` | `entry-hyperlink` |
+| `entries.block` | `embedded-entry-block` |
+| `assets.hyperlink` | `asset-hyperlink` |
+| `assets.block` | `embedded-asset-block` |
+
+Each list follows document order and contains a target once, even if several
+nodes of that type refer to it. A target that is not in the view selected by
+[`preview`](#graphql-previews) is `null` in its position and adds an
+`UNRESOLVABLE_LINK` [error](#partial-graphql-responses) whose `path` ends with
+that position. The seed's `missing` author is such a target. Queries for `json`
+alone do not resolve links and report no such errors.
+
+The `locale` of the field selects the document and carries over to its targets,
+as does the `preview` selection of the entry. Entries always use the `Entry`
+interface, also if the field restricts the allowed content types. Each field
+generates types such as `ArticleContent` and `ArticleContentLinks`, which count
+as names of the schema for collisions.
+
+The cross-space nodes `embedded-resource-block`, `embedded-resource-inline`, and
+`resource-hyperlink` appear only in `json`. There is no `links.resources`. Rich
+Text fields cannot be used in `where` or `order`.
+
 ### Supported GraphQL subset
 
 - Each model ID gives an object type such as `Article` and root fields such
@@ -717,8 +798,9 @@ async function articlePage(id, preview) {
   `null` with an [error](#partial-graphql-responses). Assets expose `sys.id`,
   `title`, `description`, and `url`, plus `asset` and `assetCollection` root
   fields. Asset URLs expand local paths and use HTTPS for protocol-relative URLs.
-  Arrays, location, object, rich text, and cross-space references are omitted from
-  the schema.
+  Arrays, location, object, and cross-space references are omitted from the schema.
+- Rich Text fields expose the document and its targets as described in
+  [Rich Text](#rich-text).
 - Collections accept equality filters for Symbol, Integer, Number, Boolean,
   Date, and `sys` as in `where: {sys: {id: "intro"}}`. Order by these same
   properties with enum values such as `title_ASC`, `rank_DESC`, and

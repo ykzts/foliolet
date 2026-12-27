@@ -67,12 +67,9 @@ func (execution *graphExecution) object(typeName string, source any, selections 
 	result := make(map[string]any, len(fields))
 	for _, field := range fields {
 		fieldPath := append(slices.Clone(path), ast.PathName(field.Alias))
-		if execution.remaining == 0 {
-			execution.remaining = -1
-			execution.errors = append(execution.errors, gqlerror.ErrorPathf(fieldPath, "GraphQL operation exceeded its field limit"))
+		if !execution.spend(fieldPath) {
 			return nil
 		}
-		execution.remaining--
 		if field.Name == "__typename" {
 			result[field.Alias] = typeName
 			continue
@@ -81,15 +78,9 @@ func (execution *graphExecution) object(typeName string, source any, selections 
 		args := field.ArgumentMap(execution.operation.Variables)
 		value, err := execution.resolve(typeName, field.Name, graphField{read: execution.read, source: source, args: args})
 		if err != nil {
-			reported := gqlerror.WrapPath(fieldPath, err)
-			var broken *graphLinkError
-			if errors.As(err, &broken) {
-				reported.Locations = []gqlerror.Location{{Line: field.Position.Line, Column: field.Position.Column}}
-				reported.Extensions = broken.extensions()
-			}
-			execution.errors = append(execution.errors, reported)
+			execution.fail(field, fieldPath, err)
 		} else {
-			value = execution.complete(field.Definition.Type, value, field.Selections, fieldPath)
+			value = execution.complete(field, field.Definition.Type, value, fieldPath)
 		}
 		if execution.remaining < 0 {
 			return nil
@@ -105,7 +96,37 @@ func (execution *graphExecution) object(typeName string, source any, selections 
 	return result
 }
 
-func (execution *graphExecution) complete(typ *ast.Type, value any, selections ast.SelectionSet, path ast.Path) any {
+func (execution *graphExecution) spend(path ast.Path) bool {
+	if execution.remaining == 0 {
+		execution.remaining = -1
+		execution.errors = append(execution.errors, gqlerror.ErrorPathf(path, "GraphQL operation exceeded its field limit"))
+		return false
+	}
+	execution.remaining--
+	return true
+}
+
+func (execution *graphExecution) fail(field graphql.CollectedField, path ast.Path, err error) {
+	reported := gqlerror.WrapPath(path, err)
+	var broken *graphLinkError
+	if errors.As(err, &broken) {
+		reported.Locations = []gqlerror.Location{{Line: field.Position.Line, Column: field.Position.Column}}
+		reported.Extensions = broken.extensions()
+	}
+	execution.errors = append(execution.errors, reported)
+}
+
+func (execution *graphExecution) complete(field graphql.CollectedField, typ *ast.Type, value any, path ast.Path) any {
+	if resolve, ok := value.(graphDeferred); ok {
+		if !execution.spend(path) {
+			return nil
+		}
+		var err error
+		if value, err = resolve(); err != nil {
+			execution.fail(field, path, err)
+			return nil
+		}
+	}
 	if value == nil {
 		return nil
 	}
@@ -117,7 +138,7 @@ func (execution *graphExecution) complete(typ *ast.Type, value any, selections a
 		list := make([]any, reflected.Len())
 		for i := range list {
 			itemPath := append(slices.Clone(path), ast.PathIndex(i))
-			list[i] = execution.complete(typ.Elem, reflected.Index(i).Interface(), selections, itemPath)
+			list[i] = execution.complete(field, typ.Elem, reflected.Index(i).Interface(), itemPath)
 			if execution.remaining < 0 || (list[i] == nil && typ.Elem.NonNull) {
 				return nil
 			}
@@ -133,13 +154,13 @@ func (execution *graphExecution) complete(typ *ast.Type, value any, selections a
 		}
 		return integer
 	}
-	if len(selections) == 0 {
+	if len(field.Selections) == 0 {
 		return value
 	}
 	if name == "Entry" {
 		name = execution.schema.entryNames[value.(graphNode).data.ContentType]
 	}
-	object := execution.object(name, value, selections, path)
+	object := execution.object(name, value, field.Selections, path)
 	if object == nil {
 		return nil
 	}
