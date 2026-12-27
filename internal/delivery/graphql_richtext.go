@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/vektah/gqlparser/v2/gqlerror"
 	"github.com/ykzts/foliolet/internal/store"
 )
 
@@ -75,29 +74,21 @@ func graphRichTextLinks(nodeType string, kind store.Kind) graphResolve {
 		items := make([]graphDeferred, len(ids))
 		for i, id := range ids {
 			items[i] = func() (any, error) {
-				node, err := field.read.node(kind, id, "", text.parent.locale)
-				if node == nil && err == nil {
-					err = text.unresolvable(kind, id)
+				data, found, err := field.read.published(kind, id)
+				if err != nil {
+					return nil, err
 				}
-				return node, err
+				if !found {
+					return nil, &graphLinkError{
+						code: "UNRESOLVABLE_LINK", reason: "cannot be resolved",
+						typeName: text.typeName, field: text.field,
+						linkType: string(kind), linkID: id, linkingEntryID: text.parent.data.ID,
+					}
+				}
+				return graphNode{data: data, locale: text.parent.locale}, nil
 			}
 		}
 		return items, nil
-	}
-}
-
-func (text graphRichText) unresolvable(kind store.Kind, id string) error {
-	source := text.parent.data.ID
-	return &gqlerror.Error{
-		Message: fmt.Sprintf("Link to %s '%s' on field '%s' within type '%s' with ID '%s' cannot be resolved",
-			strings.ToLower(string(kind)), id, text.field, text.typeName, source),
-		Extensions: map[string]any{"contentful": map[string]any{
-			"code": "UNRESOLVABLE_LINK",
-			"details": map[string]any{
-				"type": text.typeName, "field": text.field,
-				"linkType": kind, "linkId": id, "linkingEntryId": source,
-			},
-		}},
 	}
 }
 

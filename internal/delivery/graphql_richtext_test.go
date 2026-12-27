@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/99designs/gqlgen/graphql"
 	"github.com/vektah/gqlparser/v2/ast"
 	"github.com/ykzts/foliolet/internal/store"
 )
@@ -45,7 +46,7 @@ func TestGraphQLDeferredItemsUseFieldLimit(t *testing.T) {
 	}}, 3)
 	execution := graphExecution{remaining: 2}
 	list := ast.NonNullListType(ast.NamedType("Asset", nil), nil)
-	if value := execution.complete(list, items, nil, ast.Path{ast.PathName("block")}); value != nil {
+	if value := execution.complete(graphql.CollectedField{}, list, items, ast.Path{ast.PathName("block")}); value != nil {
 		t.Errorf("complete returned %v past the field limit", value)
 	}
 	if resolved != 2 || len(execution.errors) != 1 || execution.errors[0].Path.String() != "block[2]" {
