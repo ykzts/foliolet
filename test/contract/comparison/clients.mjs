@@ -191,8 +191,10 @@ export function createSDKClient(target) {
       return client.getEntry(id, query);
     }),
     sync: async ({ token, ...options }) => {
+      // Unrelated content can have cyclic links, which cannot become plain JSON.
+      const client = readers.delivery.withoutLinkResolution;
       const { body, ...outcome } = await project(() => (
-        readers.delivery.sync(token ? { nextSyncToken: token } : options)
+        client.sync(token ? { nextSyncToken: token } : options)
       ));
       if (!body) return outcome;
       const { nextSyncToken, entries, assets, deletedEntries, deletedAssets } = body;

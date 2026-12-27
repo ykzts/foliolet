@@ -439,6 +439,24 @@ test("each scenario group reports different behavior", async (t) => {
   }
 });
 
+test("a synchronization ignores unrelated content, also with cyclic links", async (t) => {
+  const unrelated = [["private-a", "private-b"], ["private-b", "private-a"]].map(([id, target]) => ({
+    ...entry(id, "private text"), fields: { related: { "en-US": link("Entry", target) } },
+  }));
+  let added = 0;
+  const result = await compareWithFake(t, {
+    scenarios: ["sync"],
+    change({ path, search }, response) {
+      if (!path.endsWith("/sync") || !search.includes("limit=1000")) return response;
+      added++;
+      return { ...response, body: { ...response.body, items: [...unrelated, ...response.body.items] } };
+    },
+  });
+  assert.equal(result.code, 0, result.output);
+  assert.ok(added > 0);
+  await assertCleaned(result);
+});
+
 test("Webhook deliveries can be late, repeated, out of order, or unrelated", async (t) => {
   const held = [];
   const result = await compareWithFake(t, {
