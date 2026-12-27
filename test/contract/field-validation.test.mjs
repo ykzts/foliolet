@@ -222,11 +222,13 @@ for (const [name, { option, file, content }] of Object.entries(constrainedModels
       method: "PUT",
       headers: { Accept: "application/vnd.contentful.management.v1+json", "X-Contentful-Version": String(version) },
     });
-    const checkModel = async ({ baseURL, readStderr }) => {
+    const checkModel = async ({ baseURL }) => {
       const model = await createClients(baseURL).management.contentType.get({ contentTypeId: "article" });
       assert.deepEqual(model.fields.map(({ validations }) => validations), constrainedFields.map(({ validations }) => validations));
       assert.deepEqual(model.fields.at(-1).items, constrainedFields.at(-1).items);
-      const warnings = readStderr().match(/warning: .*/g);
+    };
+    const stopAndCheckWarnings = async (server) => {
+      const warnings = (await server.stopAndReadStderr()).match(/warning: .*/g);
       assert.equal(warnings.length, 1);
       assert.match(warnings[0], /field "summary": validation "unique" is not supported for type "Text"/);
     };
@@ -260,7 +262,7 @@ for (const [name, { option, file, content }] of Object.entries(constrainedModels
     }
 
     // The stored model still rejects the draft after a restart.
-    await server.stop();
+    await stopAndCheckWarnings(server);
     server = await startFoliolet(t, options);
     await checkModel(server);
     ({ management, delivery } = createClients(server.baseURL));
@@ -290,5 +292,6 @@ for (const [name, { option, file, content }] of Object.entries(constrainedModels
       assert.deepEqual((await stored.json()).fields, fields);
     }
     assert.deepEqual(received, versions.map((version) => ["ContentManagement.Entry.publish", version]));
+    await stopAndCheckWarnings(server);
   });
 }
