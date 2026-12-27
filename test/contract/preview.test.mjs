@@ -158,6 +158,22 @@ test("Preview resolves locales, filters, order and pages against drafts", async 
   assert.equal(ids(await preview.getEntries())[0], "intro");
 });
 
+test("Preview full-text search uses drafts and their locale fallback", async (t) => {
+  const { delivery, preview } = await start(t, "text-search");
+  const find = async (client, text, locale) => ids(await client.getEntries({
+    content_type: "article", "fields.title[match]": text, locale, order: "sys.id",
+  }));
+  for (const [text, locale, published, drafts] of [
+    ["content", "en-US", ["cat"], ["cat", "edited", "new"]],
+    ["released", "en-US", ["edited"], []],
+    ["draft", "ja", [], ["edited"]],
+    ["新しい", "ja", [], ["new"]],
+  ]) {
+    assert.deepEqual(await find(delivery, text, locale), published, text);
+    assert.deepEqual(await find(preview, text, locale), drafts, text);
+  }
+});
+
 test("drafts stay on the preview address and away from other sites", async (t) => {
   const { baseURL, previewURL } = await start(t, "populated");
   const draft = `${scope}/entries/draft`;

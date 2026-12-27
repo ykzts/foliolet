@@ -202,9 +202,10 @@ These operators are available:
 
 | Fields | Operators |
 | --- | --- |
-| Symbol, Boolean | equality, `[ne]`, `[in]`, `[nin]`, `[exists]` |
-| Integer, Number, Date | the above, `[lt]`, `[lte]`, `[gt]`, `[gte]` |
-| Text | `[exists]` |
+| Symbol | equality, `[ne]`, `[in]`, `[nin]`, `[exists]`, `[match]` |
+| Boolean | equality, `[ne]`, `[in]`, `[nin]`, `[exists]` |
+| Integer, Number, Date | those of Boolean, `[lt]`, `[lte]`, `[gt]`, `[gte]` |
+| Text | `[exists]`, `[match]` |
 | Array of Symbol | equality, `[ne]`, `[in]`, `[nin]`, `[all]`, `[exists]` |
 | Other fields, including links and arrays of links | `[exists]` |
 | `sys.id` | equality, `[ne]`, `[in]`, `[nin]`, `[exists]` |
@@ -232,6 +233,7 @@ As in [Contentful](https://www.contentful.com/developers/docs/references/content
 
 Field comparisons use the values that the selected locale returns. When
 requesting `locale=*`, comparisons use the default locale.
+[Full-text search](#full-text-search-on-a-field) describes `[match]`.
 
 Entry collections can filter by a single Entry link on the source content
 type. Use `fields.<link>.sys.id` to compare the ID stored in the link. It
@@ -272,9 +274,8 @@ Set `order=sys.id` to sort by ID alone.
 Set `order` to a comma-separated list of system fields and declared Symbol,
 Boolean, Integer, Number, or Date fields. Prefix a key with `-` for descending
 order. Missing sort values come last, and ID breaks ties.
-Value filters and sort keys on Text fields return `400 InvalidQuery`, even on
-queries with no matching entries. Full-text options (`query` and `[match]`)
-also return `400 InvalidQuery`.
+Value filters other than `[match]` and sort keys on Text fields return
+`400 InvalidQuery`, even on queries with no matching entries.
 
 `skip` defaults to 0 and `limit` defaults to 100, with a maximum of 1000.
 The collection's `total` counts matches before paging. Unsupported options
@@ -291,6 +292,42 @@ selected. An unknown property returns `400 InvalidQuery`, and so does
 `metadata`, which Foliolet does not serve.
 As in [Contentful](https://www.contentful.com/developers/docs/references/content-delivery-api/search-parameters/),
 reads of a single entry or asset ignore `select`.
+
+### Full-text search on a field
+
+Add `[match]` to a Symbol or Text field to search its words, as in
+`content_type=article&fields.title[match]=content`. The operator also works on
+the fields of a [linked entry](#delivery-api). It follows
+[Contentful's rules](https://www.contentful.com/developers/docs/references/content-delivery-api/search-parameters/).
+
+- Every search term must start a word of the field, in any order. `cat` finds
+  "Cats" and "caterpillar" but not "concatenate".
+- A phrase in double quotes finds the same whole words side by side.
+  `"my cat"` does not find "my caterpillar" or "cat, my". Phrases and other
+  terms can be combined, as in `"my cat" summer`.
+- Case does not matter. Terms with fewer than two characters are ignored.
+
+Only the requested field counts, in the locale and fallback that other filters
+use. An entry without a value in the field does not match. Search takes place
+before `total` and paging, and the field does not have to be in `select`.
+
+Words are runs of letters and digits, separated by white space, punctuation, or
+symbols. Foliolet does not reproduce Contentful's own tokenization, which can
+differ in these cases:
+
+- A term with punctuation inside, such as `lo-master` or a part of a URL, needs
+  its words side by side. Only the last one can be the start of a longer word.
+- Text without spaces, as in Japanese, is one word up to the next punctuation
+  mark. `コンテンツ` finds 「コンテンツ管理」, but `管理` does not. There is no
+  dictionary, so inflected forms, accents, kana types, and character widths all
+  count as different.
+- A double quote without a counterpart is punctuation.
+- A search without any term of two or more characters returns
+  `400 InvalidQuery`.
+
+`[match]` returns `400 InvalidQuery` for other fields, including Rich Text and
+arrays, and for system fields. The global `query` search over all fields is not
+supported and returns the same error.
 
 ### Synchronization
 
