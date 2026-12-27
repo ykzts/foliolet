@@ -768,7 +768,9 @@ Drafts can leave out required fields. A null translation counts as missing.
 | `Array` | List of values that match `items` |
 
 A well-formed link can refer to a missing or draft resource, also when
-publishing. Delivery reports such a link as `notResolvable`.
+publishing. Delivery reports such a link as `notResolvable`. Only a
+[`linkContentType` rule](#linked-content-types) restricts the entries that a link
+can refer to.
 
 Undeclared parts of a minimal seed are not checked. A content type without
 `fields` accepts every field, and a field without a `type` or with a type that is
@@ -797,6 +799,9 @@ The rules are the same for native seeds and imported exports.
 | `size` | `Symbol`, `Text`, `Array` | From `min` to `max` characters or array elements |
 | `range` | `Integer`, `Number` | From `min` to `max` |
 | `in` | `Symbol`, `Text`, `Integer`, `Number` | One of the listed values |
+| `regexp` | `Symbol`, `Text` | String with a match for the [`pattern`](#regular-expressions) and `flags` |
+| `unique` | `Symbol`, `Integer`, `Number`, but not in `items` | Value that [no other published entry has](#unique-values) |
+| `linkContentType` | `Link` to an entry | Link to an entry of one of the [listed content types](#linked-content-types) |
 
 Both limits are inclusive, and either can be omitted or null. The types apply to
 the field or, for rules in `items`, to each array element.
@@ -805,17 +810,69 @@ Publishing checks every supplied value in every locale. Drafts can be saved with
 values that break a rule. Missing and null values pass, so add
 `"required": true` if a field needs a value. An empty string is a value of size 0.
 A rejected publication keeps the version and the published snapshot. The items of
-`details.errors` have the rule as their `name` and contain the `min` and `max` or
-the `expected` values.
+`details.errors` have the rule as their `name` and contain the `min` and `max`,
+the `expected` values, or the `conflicting` entries.
 
-Foliolet does not enforce other rules, such as `unique`, `regexp`, `dateRange`, and
-`linkContentType`, or a supported rule on another type. For each of them, a
-warning at startup names the content type and the field. A malformed `size`,
-`range`, or `in` rule on a supported type stops the startup.
+Foliolet does not enforce other rules, such as `prohibitRegexp`, `dateRange`, and
+`nodes`, or a supported rule on another type. For each of them, a warning at
+startup names the content type and the field. The same applies to a regular
+expression that is not supported. Any other malformed rule from the table stops
+the startup if it is on a supported type.
 
 Management reads of a content type return all rules as supplied, including those
 that are not enforced and the optional `message`. Error details do not contain the
 `message`.
+
+#### Unique values
+
+`{"unique": true}` compares a value with the published snapshots of all other
+entries of the same content type, in the same field and locale. Strings must be
+equal including case, and numbers by value. The same value can appear in another
+content type, field, or locale.
+
+A draft does not reserve its value. The published value of an entry stays in use
+until the entry is published with another value or unpublished. An entry can
+always be published again with its own value. If several entries compete for a
+value, the first publication succeeds. Entries that already share a value in a
+seed or an export stay published, but publishing one of them again fails.
+Contentful documents the check on publication within a content type. The
+separate check of each locale follows the
+[slug editor](https://github.com/contentful/field-editors) of its web app.
+
+#### Regular expressions
+
+The `pattern` uses JavaScript syntax and can match any part of the value. Add `^`
+and `$` to check the whole value. `flags` can be omitted or null.
+
+| Flags | Effect |
+| --- | --- |
+| `i`, `m`, `s` | As in JavaScript, except for the line ends below |
+| `u` | Allows `\u{…}` and `\p{…}` |
+| `g` | None |
+| Others | Not supported |
+
+Like [Contentful](https://www.contentful.com/help/fields/available-validations/regular-expression/),
+Foliolet matches with an RE2 engine. The differences to JavaScript are:
+
+- Matching always uses code points and Unicode case folding, as with the flag `u`.
+  `\b` and `\w` only recognize ASCII letters, digits, and `_`.
+- With the flag `m`, only a line feed ends a line for `^` and `$`.
+- Lookaheads, lookbehinds, backreferences, inline flags, and repeat counts above
+  1000 are not supported.
+- Escaped letters without a special meaning in JavaScript, such as `\A` or `\z`,
+  and class names such as `[[:alpha:]]` are not supported, because RE2 gives them
+  another meaning. The same applies to `\p{…}` without the flag `u` and to
+  `\P{…}` with the flag `i`.
+
+An unsupported or invalid expression is not enforced. The warning at startup
+contains the expression and the reason.
+
+#### Linked content types
+
+`linkContentType` lists the IDs of the accepted content types. Use it in `items`
+to check each link of an array. An empty list accepts every entry. The check
+applies to every existing target, including a draft, because its content type is
+already known. A link to a missing entry passes.
 
 ### Lists
 

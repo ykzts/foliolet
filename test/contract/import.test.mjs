@@ -11,7 +11,6 @@ import { createClients, request, startFoliolet } from "./harness.mjs";
 const testdata = (path) => fileURLToPath(new URL(`../../testdata/${path}`, import.meta.url));
 const scope = "/spaces/fixtures/environments/main";
 const cma = { Accept: "application/vnd.contentful.management.v1+json" };
-const unsupportedRule = /^foliolet: warning: .*"related" items: validation "linkContentType" is not supported.*\n$/;
 const ids = ["intro", "edited", "draft", "missing"];
 
 async function observe(baseURL) {
@@ -73,7 +72,7 @@ test("newer draft values reach Delivery only through the published export", asyn
 
   const published = await (await request(delivery.baseURL, path)).json();
   assert.equal(published.fields.title, "Published original");
-  assert.match(delivery.readStderr(), unsupportedRule);
+  assert.equal(delivery.readStderr(), "");
 });
 
 test("exported webhooks and asset URLs receive no requests", async (t) => {
@@ -113,7 +112,7 @@ test("files downloaded by contentful-export are served through the Delivery SDK"
   const { baseURL, readStderr } = await startFoliolet(t, {
     importFile: testdata("exports/delivery.json"), assetFiles: testdata("exports"),
   });
-  assert.match(readStderr(), unsupportedRule);
+  assert.equal(readStderr(), "");
   const { delivery } = createClients(baseURL);
   const asset = await delivery.getAsset("cover");
   const { url } = asset.fields.file;
