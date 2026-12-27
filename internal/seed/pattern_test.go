@@ -32,6 +32,9 @@ func TestPatternsKeepTheirJavaScriptMeaning(t *testing.T) {
 		{`^[[a\]\b&&^-]+$`, "", []string{"[a]\b&^-"}, []string{"b", "\\"}},
 		{`^[\w-.]+$`, "", []string{"a-."}, []string{",", "/"}},
 		{`^[\d-a-z]+$`, "", []string{"1-az"}, []string{"b"}},
+		{`^a{01}b{00,02}c{002,}d{000}$`, "", []string{"acc", "abbccc"}, []string{"a{01}", "abbbcc", "abc", "accd"}},
+		{`^a{0010}$`, "", []string{"aaaaaaaaaa"}, []string{"a"}},
+		{`^a{,01}[{02}]$`, "", []string{"a{,01}2"}, []string{"a", "aa"}},
 		{`^{a}]$`, "", []string{"{a}]"}, nil},
 	} {
 		pattern, err := compilePattern(tc.source, tc.flags)
@@ -84,6 +87,7 @@ func TestPatternsWithAnotherMeaningAreReported(t *testing.T) {
 		{`a\`, "", "trailing backslash"},
 		{`(a`, "", "missing closing )"},
 		{`a{1001}`, "", "invalid repeat count"},
+		{`a{01001}`, "", "invalid repeat count"},
 		{`a**`, "", "invalid nested repetition operator"},
 		{`a`, "ii", "flag 'i' is repeated"},
 		{`a`, "y", "flag 'y' is not supported"},

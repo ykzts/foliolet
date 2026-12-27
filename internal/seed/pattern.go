@@ -20,6 +20,10 @@ const (
 		`\x{202A}-\x{202E}\x{2030}-\x{205E}\x{2060}-\x{2FFF}\x{3001}-\x{FEFE}\x{FF00}-\x{10FFFF}`
 )
 
+// repetition matches a counted quantifier and captures its counts without
+// leading zeros, which RE2 would read as literal text.
+var repetition = regexp.MustCompile(`^\{0*?(0|[1-9][0-9]*)(?:(,)(?:0*?(0|[1-9][0-9]*))?)?\}`)
+
 // compilePattern translates a JavaScript regular expression for the RE2 engine
 // of Go. Contentful also uses RE2. An error means that the expression is
 // invalid, has no counterpart in RE2, or would silently change its meaning.
@@ -105,6 +109,13 @@ func (translator *patternTranslator) translate() error {
 		case translator.skip("(?"):
 			if err := translator.group(); err != nil {
 				return err
+			}
+		case strings.HasPrefix(translator.rest, "{"):
+			if counts := repetition.FindStringSubmatch(translator.rest); counts != nil {
+				translator.skip(counts[0])
+				translator.output.WriteString("{" + counts[1] + counts[2] + counts[3] + "}")
+			} else {
+				translator.output.WriteRune(translator.next())
 			}
 		case !translator.dotAll && translator.skip("."):
 			translator.output.WriteString(`[^\n\r\x{2028}\x{2029}]`)
