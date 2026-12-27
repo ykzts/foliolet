@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createClients, request, startFoliolet } from "./harness.mjs";
@@ -111,12 +114,13 @@ test("GraphQL lists and follows published links using the Delivery locale and se
 });
 
 test("GraphQL reports broken links next to the available data", async (t) => {
-  const { baseURL } = await startFoliolet(t, { seedDirectory });
-  const { management } = createClients(baseURL, { managementType: "legacy" });
-  const environment = await (await management.getSpace("fixtures")).getEnvironment("main");
   const link = (linkType, id) => ({ "en-US": { sys: { type: "Link", linkType, id } } });
-
-  const broken = await environment.createEntryWithId("article", "third", {
+  // Management rejects a link to an entry of the wrong type, but a seed can have one.
+  const seed = JSON.parse(await readFile(join(seedDirectory, "seed.json"), "utf8"));
+  seed.entries.push({
+    id: "third",
+    contentType: "article",
+    status: "published",
     fields: {
       title: { "en-US": "Third" },
       author: link("Entry", "intro"),
@@ -124,7 +128,13 @@ test("GraphQL reports broken links next to the available data", async (t) => {
       hero: link("Asset", "banner"),
     },
   });
-  await broken.publish();
+  const directory = await mkdtemp(join(tmpdir(), "foliolet-graphql-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, "seed.json"), JSON.stringify(seed));
+
+  const { baseURL } = await startFoliolet(t, { seedDirectory: directory });
+  const { management } = createClients(baseURL, { managementType: "legacy" });
+  const environment = await (await management.getSpace("fixtures")).getEnvironment("main");
 
   const document = `{
     articleCollection(order: sys_id_ASC) {

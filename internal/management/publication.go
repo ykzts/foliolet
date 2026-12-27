@@ -45,11 +45,12 @@ func (api management) changePublication(kind store.Kind) http.HandlerFunc {
 				resource.UpdatedAt = now
 			}
 			if publishing {
-				validate := validateEntry
 				if kind == store.Asset {
-					validate = validateAssetFiles
+					err = validateAssetFiles(resource, catalog)
+				} else {
+					err = validateEntry(tx, scope, resource, catalog)
 				}
-				if err := validate(resource, catalog); err != nil {
+				if err != nil {
 					return 0, nil, err
 				}
 				resource.Published = &seed.Publication{
