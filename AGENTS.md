@@ -10,6 +10,8 @@
 ## Commits
 
 - Use Conventional Commits for commit subjects and PR titles. Use signed commits that GitHub reports as Verified.
+- Mark breaking changes with `!` after the type in commit subjects and PR titles, such as `feat!:` or `fix!:`. A change is breaking if existing users must act on an upgrade. For example, increasing `schemaVersion` is breaking because existing `--database` files can no longer be used as they are.
+- For a breaking change, add a `BREAKING CHANGE:` footer to the PR body that describes the impact and the upgrade options in one paragraph. The PR title and body become the squash commit message, from which Release Please creates the release notes.
 - When committing on behalf of `ykzts`, use `Yamagishi Kazutoshi <ykzts@users.noreply.github.com>` as the author.
 - Add `Assisted-by: OpenAI Codex` as a trailer to Codex-assisted commits and to the PR body so it appears in the default squash commit message.
 
