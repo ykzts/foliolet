@@ -1494,7 +1494,9 @@ Check these points before merging the release pull request.
   [upgrade options](#upgrade-with-a-database-file), and the table there lists the
   new schema version.
 
-Release Please creates this note from a `BREAKING CHANGE:` footer in the body of
-the pull request that changed the format. If the footer is missing, add a
+The pull request that changed the format needs `!` after the type in its title,
+such as `feat!:`, and a `BREAKING CHANGE:` footer in its body. Release Please
+creates this note from the footer. With only the `!`, the note repeats the title
+and does not explain the upgrade. If the footer is missing, add a
 [commit override](https://github.com/googleapis/release-please#how-can-i-fix-release-notes)
 to that merged pull request and run Release Please again.
