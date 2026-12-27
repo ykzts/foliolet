@@ -46,7 +46,7 @@ with an explicit projection when the raw and SDK representations differ.
 | Database file | First start, restart after edits, different seed, startup and runtime reset, concurrent use, discarded webhook jobs and definitions, and default in-memory state | Implemented |
 | Local controls | Event-specific wait, timeout, reset during delivery with failing readiness, and independent processes | Implemented |
 | Contentful export import | Native and imported Delivery and Management reads, reset, inactive exported webhooks, and downloaded asset files with their locales, escaped names, database restart, and warnings for unusable files | Implemented |
-| Contentful comparison | The comparator, permissions, cleanup, and full runs against a local stand-in for Contentful | Implemented |
+| Contentful comparison | The comparator, permissions, and matches, mismatches, and cleanup of every scenario group against a local stand-in for Contentful | Implemented |
 | Editorial workflow | Two edit, publish, Webhook, unpublish, and reset cycles using both SDKs | Implemented |
 
 ## Opt-in comparison with Contentful
@@ -68,7 +68,7 @@ FOLIOLET_BIN="$PWD/foliolet" npm --prefix test/contract run compare -- \
 ```
 
 The option selects the environment and permits writes to it. The command refuses
-`master` and environments with an alias, and checks both tokens before the
+`master` and environments with an alias, and checks the tokens before the
 first write.
 
 | Exit code | Meaning |
@@ -77,35 +77,80 @@ first write.
 | 1 | At least one mismatch, which the output describes |
 | 2 | The comparison or its cleanup could not be completed |
 
+### Scenario groups
+
+Without another option, the command runs only the `entries` group. Select
+others with a comma-separated list, for example
+`--scenarios=entries,sync,graphql`.
+
+| Group | Compares | Additional setup |
+| --- | --- | --- |
+| `entries` | Default ordering and pagination, locale fallback, invalid queries, and an edit, publish, and unpublish cycle | None |
+| `preview` | Preview and Delivery next to each other through edits, publication of an entry and its linked entry, unpublication, and deletion | Preview token |
+| `sync` | The cache after an initial synchronization with several pages, after an edit, a publication, and an unpublication, and after recovering from an invalid token | None |
+| `graphql` | Data and errors of queries with filters, locales, links, unresolved links, and invalid requests | None |
+| `validation` | Rejected drafts and publications with the paths of their problems, and the draft, version, and published snapshot that remain | None |
+| `webhooks` | Topics and payloads of the events for each accepted Management write | Receiver, and a Management token that can manage Webhooks |
+
+For `preview`, set `FOLIOLET_COMPARE_PREVIEW_TOKEN` to the Preview token of the
+API key. The command checks it before the first write.
+
+For `webhooks`, Contentful must be able to reach a receiver on your computer.
+The command starts one on a loopback port and needs a public URL, for example of
+a tunnel, that forwards requests with their path to this port.
+
+```sh
+export FOLIOLET_COMPARE_WEBHOOK_URL=https://<tunnel host> FOLIOLET_COMPARE_WEBHOOK_PORT=9000
+FOLIOLET_BIN="$PWD/foliolet" npm --prefix test/contract run compare -- \
+  --allow-remote-writes=<space ID>/<environment ID> --scenarios=webhooks
+```
+
+Before the first write, the command sends a test request to the URL and stops if
+it does not arrive. The receiver accepts only random paths of the current run and
+drops events for other entries. The tunnel can see the synthetic payloads.
+
 ### Remote resources
 
-Each run creates two content types and ten entries whose IDs start with
-`foliolet-compare-` and a random run ID. If no locale falls back directly to the
-default locale, it also creates one, and the space must allow another locale. The
-local process uses the same locales, content types, and IDs.
+Each group creates one content type with up to five entries for raw requests,
+and another one for the SDKs if they support the API. The IDs start with
+`foliolet-compare-` and a random run ID. The `webhooks` group also creates a
+Webhook in the space, whose filters select the environment and the entries of the
+run. If no locale falls back directly to the default locale, the command also
+creates one, and the space must allow another locale. The local process uses the
+same locales, content types, and IDs.
 
-All queries that return entries are limited to these content types, so other
-content does not affect the result. The command deletes only its own resources,
-also after an error, Ctrl+C, or SIGTERM. If it cannot delete one, it prints the
-name and exits with 2. A killed process leaves its resources behind.
+Other content does not affect the result, because queries that return entries are
+limited to these content types. The exception is `sync`. Contentful reports
+deletions only when all types are synchronized, so this group reads all published
+content of the environment and drops everything else without reporting it.
+
+The command deletes only its own resources, also after an error, Ctrl+C, or
+SIGTERM. If it cannot delete one, it prints the name and exits with 2. A killed
+process leaves its resources behind.
 
 ### Scenarios and normalization
 
-[scenarios.mjs](comparison/scenarios.mjs) covers default ordering and
-pagination, locale fallback, invalid queries, and an edit, publish, and
-unpublish cycle. It runs once with raw HTTP requests and once with the SDKs, and
-the results are compared separately. Contentful can take a moment to deliver a
-publication, so a Delivery read is repeated and only a lasting difference counts.
+[scenarios.mjs](comparison/scenarios.mjs) contains the `entries` group and runs the
+[other groups](comparison/groups). A group runs once with raw HTTP requests and
+once with the SDKs, and the results are compared separately. `graphql` has no
+official SDK, and `webhooks` does not depend on the client, so both use only raw
+requests. Contentful can take a moment to deliver a publication, so reads of
+published content and drafts through Preview are repeated and only a lasting difference counts.
 
 The [comparator](comparison/comparator.mjs) changes nothing except the following.
 Order, status codes, error IDs, field values, and versions always count.
 
 | Value | Handling |
 | --- | --- |
-| `createdAt`, `updatedAt`, `publishedAt`, and `firstPublishedAt` in `sys` | Must be present and valid, but can differ |
-| `createdBy`, `updatedBy`, `publishedBy`, `fieldStatus`, `automationTags`, and `urn` in `sys` | Ignored, because Foliolet does not serve them |
+| `createdAt`, `updatedAt`, `publishedAt`, `firstPublishedAt`, and `deletedAt` in `sys` | Must be present and valid, but can differ |
+| `createdBy`, `updatedBy`, `publishedBy`, `deletedBy`, `fieldStatus`, `automationTags`, and `urn` in `sys` | Ignored, because Foliolet does not serve them |
 | `metadata` with only empty lists | Ignored for the same reason |
 | Error bodies | Only the error ID counts, not the message, details, or request ID |
+| Problems of a rejected draft or publication | The path, the rule, and its `type`, `min`, `max`, and `expected` count, in any order |
+| GraphQL `errors` | The path, the locations, and `extensions.contentful.code` count, in any order. They are compared together with the data |
+| `includes` | Compared in any order |
+| Synchronizations | The resulting cache counts, not hostnames, tokens, or the order and number of changes. Page boundaries can differ within the limit |
+| Webhook deliveries | Can arrive at any time, in any order, and more than once. A missing or additional event counts |
 
 A report names the path and both values. Remote strings that are not part of the
 synthetic data appear as `<other string>`. The command never prints tokens,

@@ -7,22 +7,38 @@ import { startFoliolet } from "../harness.mjs";
 import { OperationalError } from "./clients.mjs";
 import { formatDifferences } from "./comparator.mjs";
 import { cleanUp, inspectEnvironment, provision } from "./environment.mjs";
-import { planResources, runScenarios } from "./scenarios.mjs";
+import { localTopics, startReceiver } from "./receiver.mjs";
+import { groups, planResources, runScenarios } from "./scenarios.mjs";
 
 export const managementVariable = "FOLIOLET_COMPARE_MANAGEMENT_TOKEN";
 export const deliveryVariable = "FOLIOLET_COMPARE_DELIVERY_TOKEN";
+export const previewVariable = "FOLIOLET_COMPARE_PREVIEW_TOKEN";
+export const webhookURLVariable = "FOLIOLET_COMPARE_WEBHOOK_URL";
+export const webhookPortVariable = "FOLIOLET_COMPARE_WEBHOOK_PORT";
+/** Variables that the local Foliolet process must not inherit. */
+export const privateVariables = [
+  managementVariable, deliveryVariable, previewVariable, webhookURLVariable, webhookPortVariable,
+];
 export const usage = `Usage: npm run compare -- --allow-remote-writes=<space ID>/<environment ID>
+         [--scenarios=<group>[,<group>...]]
 
 Compares Foliolet with a disposable Contentful environment. The option names the
 environment and permits the comparison to create, publish, and delete synthetic
 resources in it. Set ${managementVariable},
-${deliveryVariable}, and FOLIOLET_BIN.`;
+${deliveryVariable}, and FOLIOLET_BIN.
+
+Scenario groups: ${[...groups.keys()].join(", ")}. The default is entries.
+The preview group also needs ${previewVariable}. The webhooks
+group needs ${webhookURLVariable}, a public URL that forwards to
+the loopback port in ${webhookPortVariable}.`;
 
 const contentful = {
   managementURL: new URL("https://api.contentful.com"),
   deliveryURL: new URL("https://cdn.contentful.com"),
+  previewURL: new URL("https://preview.contentful.com"),
+  graphqlURL: new URL("https://graphql.contentful.com"),
 };
-// Milliseconds. Contentful documents no upper bound for the delay of the CDA.
+// Milliseconds. Contentful documents no upper bound for the delay of its read APIs or of Webhooks.
 const defaultTiming = { settleAfterWrite: 60000, settle: 5000, interval: 1000, pause: 1000 };
 const scopePattern = /^([\w-][\w.-]{0,63})\/([\w-][\w.-]{0,63})$/;
 
@@ -32,9 +48,10 @@ const scopePattern = /^([\w-][\w.-]{0,63})\/([\w-][\w.-]{0,63})$/;
  */
 export async function main({
   args, env, print, signal, endpoints = contentful, timing = defaultTiming,
-  run = `foliolet-compare-${randomBytes(8).toString("hex")}`,
+  run = createRunID(),
 }) {
-  const secrets = [env[managementVariable], env[deliveryVariable]].filter(Boolean);
+  const secrets = [managementVariable, deliveryVariable, previewVariable, webhookURLVariable]
+    .map((name) => env[name]).filter(Boolean);
   const log = (text) => print(secrets.reduce((line, secret) => line.replaceAll(secret, "<redacted>"), text));
   try {
     const options = parseOptions(args);
@@ -42,19 +59,37 @@ export async function main({
       log(usage);
       return 0;
     }
-    const remote = { name: "Contentful", ...endpoints, ...options.scope, ...readTokens(env) };
-    return await compare({ remote, run, timing, signal, log });
+    const remote = {
+      name: "Contentful", ...endpoints, ...options.scope, ...readTokens(env, options.scenarios),
+    };
+    const receiver = options.scenarios.includes("webhooks") ? readReceiver(env) : undefined;
+    return await compare({ remote, scenarios: options.scenarios, receiver, run, timing, signal, log });
   } catch (error) {
     log(explain(error, signal));
     return 2;
   }
 }
 
+/**
+ * Uses letters only. GraphQL derives type names from content type IDs, and
+ * digits would make the boundaries between words ambiguous.
+ */
+function createRunID() {
+  const letters = Array.from(randomBytes(8).toString("hex"), (digit) => (
+    String.fromCharCode("a".charCodeAt(0) + Number.parseInt(digit, 16))
+  ));
+  return `foliolet-compare-${letters.join("")}`;
+}
+
 function parseOptions(args) {
   let values;
   try {
     ({ values } = parseArgs({
-      args, options: { "allow-remote-writes": { type: "string" }, help: { type: "boolean" } },
+      args, options: {
+        "allow-remote-writes": { type: "string" },
+        scenarios: { type: "string", default: "entries" },
+        help: { type: "boolean" },
+      },
     }));
   } catch {
     throw new OperationalError(`Unknown or incomplete option.\n\n${usage}`);
@@ -64,18 +99,48 @@ function parseOptions(args) {
   if (!match) {
     throw new OperationalError(`Remote writes need explicit permission for one environment.\n\n${usage}`);
   }
-  return { scope: { space: match[1], environment: match[2] } };
+  const scenarios = [...new Set(values.scenarios.split(","))];
+  if (!scenarios.every((name) => groups.has(name))) {
+    throw new OperationalError(`Unknown scenario group.\n\n${usage}`);
+  }
+  return { scope: { space: match[1], environment: match[2] }, scenarios };
 }
 
-function readTokens(env) {
-  for (const name of [managementVariable, deliveryVariable, "FOLIOLET_BIN"]) {
+function requireVariables(env, names) {
+  for (const name of names) {
     if (!env[name]) throw new OperationalError(`Set ${name}.`);
   }
-  return { managementToken: env[managementVariable], deliveryToken: env[deliveryVariable] };
 }
 
-async function compare({ remote, run, timing, signal, log }) {
-  const resources = planResources(run);
+function readTokens(env, scenarios) {
+  const preview = scenarios.includes("preview");
+  requireVariables(env, [
+    managementVariable, deliveryVariable, "FOLIOLET_BIN", ...(preview ? [previewVariable] : []),
+  ]);
+  return {
+    managementToken: env[managementVariable], deliveryToken: env[deliveryVariable],
+    ...(preview && { previewToken: env[previewVariable] }),
+  };
+}
+
+function readReceiver(env) {
+  requireVariables(env, [webhookURLVariable, webhookPortVariable]);
+  const publicURL = URL.parse(env[webhookURLVariable]);
+  if (!publicURL || !["http:", "https:"].includes(publicURL.protocol) ||
+    publicURL.username || publicURL.password || publicURL.search || publicURL.hash) {
+    throw new OperationalError(
+      `${webhookURLVariable} must be an HTTP URL without credentials, a query, or a fragment.`,
+    );
+  }
+  const port = Number(env[webhookPortVariable]);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new OperationalError(`${webhookPortVariable} must be a port number.`);
+  }
+  return { publicURL, port };
+}
+
+async function compare({ remote, scenarios, receiver: receiverOptions, run, timing, signal, log }) {
+  const resources = planResources(run, scenarios);
   const plan = await inspectEnvironment(remote, timing);
   signal?.throwIfAborted();
   const cleanups = [];
@@ -83,13 +148,22 @@ async function compare({ remote, run, timing, signal, log }) {
   let remaining = [];
   try {
     // A local problem must surface before the first remote write.
-    const local = await startLocal(cleanups, remote, plan, resources.contentTypes);
+    let receiver;
+    if (receiverOptions) {
+      const entryIDs = resources.plans.filter(({ group }) => group.name === "webhooks")
+        .flatMap(({ ids }) => Object.values(ids));
+      receiver = await startReceiver({ ...receiverOptions, entryIDs });
+      cleanups.push(receiver.close);
+      await receiver.probe(signal);
+      resources.webhook = describeWebhook(run, remote, receiver.remoteURL, entryIDs);
+    }
+    const local = await startLocal(cleanups, remote, plan, resources.contentTypes, receiver);
     log(`Run ${run}`);
     try {
-      await provision(remote, run, plan, resources.contentTypes, { timing, signal });
-      const checks = { raw: 0, sdk: 0 };
+      await provision(remote, run, plan, resources, { timing, signal });
+      const checks = { raw: 0, sdk: 0, webhook: 0 };
       await runScenarios({
-        local, remote, plans: resources.plans, plan, timing, signal,
+        local, remote, plans: resources.plans, plan, receiver, timing, signal,
         onResult(result) {
           checks[result.view]++;
           if (result.differences.length) {
@@ -98,7 +172,10 @@ async function compare({ remote, run, timing, signal, log }) {
           }
         },
       });
-      log(`Compared ${checks.raw} raw responses and ${checks.sdk} SDK results: ${mismatches} mismatches`);
+      const counts = receiver
+        ? `${checks.raw} raw responses, ${checks.sdk} SDK results, and ${checks.webhook} Webhook deliveries`
+        : `${checks.raw} raw responses and ${checks.sdk} SDK results`;
+      log(`Compared ${counts}: ${mismatches} mismatches`);
     } finally {
       remaining = await cleanUp(remote, run, plan, resources, timing);
       for (const name of remaining) log(`Could not delete ${name}. Delete it by hand.`);
@@ -110,8 +187,22 @@ async function compare({ remote, run, timing, signal, log }) {
   return mismatches ? 1 : 0;
 }
 
+/** Contentful sends only the events of the synthetic entries to the receiver. */
+function describeWebhook(run, { environment }, url, entryIDs) {
+  return {
+    id: run,
+    name: `Foliolet comparison ${run}`,
+    url,
+    topics: ["Entry.*"],
+    filters: [
+      { equals: [{ doc: "sys.environment.sys.id" }, environment] },
+      { in: [{ doc: "sys.id" }, entryIDs] },
+    ],
+  };
+}
+
 /** Starts Foliolet with the locales and content types of the remote environment. */
-async function startLocal(cleanups, remote, plan, contentTypes) {
+async function startLocal(cleanups, remote, plan, contentTypes, receiver) {
   const seedDirectory = await mkdtemp(join(tmpdir(), "foliolet-compare-"));
   cleanups.push(() => rm(seedDirectory, { recursive: true, force: true }));
   await writeFile(join(seedDirectory, "seed.json"), JSON.stringify({
@@ -119,13 +210,19 @@ async function startLocal(cleanups, remote, plan, contentTypes) {
     locales: plan.locales, contentTypes,
   }));
   const lifecycle = { after: (stop) => cleanups.push(stop) };
-  const { baseURL } = await startFoliolet(lifecycle, { seedDirectory }).catch((error) => {
+  const { baseURL, previewURL } = await startFoliolet(lifecycle, {
+    seedDirectory, preview: Boolean(remote.previewToken),
+    ...(receiver && {
+      webhooks: [{ name: "comparison", url: receiver.localURL, topics: localTopics }],
+    }),
+  }).catch((error) => {
     throw new OperationalError(`Foliolet did not start: ${error.message}`);
   });
   return {
     name: "Foliolet", space: remote.space, environment: remote.environment,
-    managementURL: baseURL, deliveryURL: baseURL,
+    managementURL: baseURL, deliveryURL: baseURL, graphqlURL: baseURL,
     managementToken: "offline-management-token", deliveryToken: "offline-delivery-token",
+    ...(previewURL && { previewURL, previewToken: "offline-preview-token" }),
   };
 }
 
