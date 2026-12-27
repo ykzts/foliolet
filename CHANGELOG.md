@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.1.4](https://github.com/ykzts/foliolet/compare/v0.1.3...v0.1.4) (2026-12-27)
+
+
+### Features
+
+* enforce unique, regexp and linkContentType when publishing ([#131](https://github.com/ykzts/foliolet/issues/131)) ([5793f83](https://github.com/ykzts/foliolet/commit/5793f833cc46518b1ba32bbdeb0f8cd688a263c7)), refs [#118](https://github.com/ykzts/foliolet/issues/118)
+* expose arrays of symbols and links in GraphQL ([#129](https://github.com/ykzts/foliolet/issues/129)) ([e0ef2e6](https://github.com/ykzts/foliolet/commit/e0ef2e6bd052b8e82bdb7f497ca463d67eca96c9)), refs [#115](https://github.com/ykzts/foliolet/issues/115)
+* report GraphQL errors for broken links ([#124](https://github.com/ykzts/foliolet/issues/124)) ([2c21b45](https://github.com/ykzts/foliolet/commit/2c21b45d73bae0fdd06e47be6b5461e4dc4719ee)), refs [#110](https://github.com/ykzts/foliolet/issues/110)
+* search the words of a field with the match operator ([#127](https://github.com/ykzts/foliolet/issues/127)) ([a004735](https://github.com/ykzts/foliolet/commit/a00473586962d507fd3a44a7ad8a98b9a6904831)), refs [#119](https://github.com/ykzts/foliolet/issues/119)
+* serve drafts to GraphQL queries on the preview address ([#125](https://github.com/ykzts/foliolet/issues/125)) ([b084b9d](https://github.com/ykzts/foliolet/commit/b084b9d98aad62a02fa1fa61f827499dd3469484))
+* serve Rich Text fields through GraphQL ([#128](https://github.com/ykzts/foliolet/issues/128)) ([ee4a9af](https://github.com/ykzts/foliolet/commit/ee4a9afff3bc792b175f5a84e3754a1ceb5019c9)), refs [#116](https://github.com/ykzts/foliolet/issues/116)
+* upgrade schema 2 database files without losing edits ([#130](https://github.com/ykzts/foliolet/issues/130)) ([cbf374d](https://github.com/ykzts/foliolet/commit/cbf374d122430a7db780a51d8483a9889d780bd4)), refs [#120](https://github.com/ykzts/foliolet/issues/120)
+
+
+### Bug Fixes
+
+* compare drafts in reference filters on the preview address ([#136](https://github.com/ykzts/foliolet/issues/136)) ([16ea3b1](https://github.com/ykzts/foliolet/commit/16ea3b127862b60fc6f81690d5ded2feb0466d76)), refs [#126](https://github.com/ykzts/foliolet/issues/126)
+* read integers in any JSON notation ([#122](https://github.com/ykzts/foliolet/issues/122)) ([26c5913](https://github.com/ykzts/foliolet/commit/26c5913c70ff0fea6234518247c4c4012cfa6f4d))
+
 ## [0.1.3](https://github.com/ykzts/foliolet/compare/v0.1.2...v0.1.3) (2026-12-26)
 
 > [!WARNING]
