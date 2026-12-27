@@ -28,22 +28,33 @@ const (
 	schemaVersion = 3
 )
 
+// FileOptions permits OpenFile to change what an existing database stores.
+type FileOptions struct {
+	// Reset replaces the contents of any database created by Foliolet with the
+	// fixtures. It takes precedence over Upgrade.
+	Reset bool
+	// Upgrade converts a database of the upgradable version and keeps its
+	// resources. It has no effect on a database of the current version.
+	Upgrade bool
+}
+
 // OpenFile opens the database at path and holds it exclusively until Close.
 // An empty database is bootstrapped from the fixtures. An existing one keeps
 // its resources if it was created from the same fixtures and schema version,
-// and is left unchanged otherwise. With reset, the fixtures replace the
-// contents of any database created by Foliolet.
+// and is left unchanged otherwise unless the options permit a change. Every
+// change is part of one transaction, so a failure or an interruption leaves the
+// previous contents.
 //
 // Events and deliveries belong to one process. Reopening discards them so that
 // unfinished webhook jobs never resume. It also restores the webhooks of the
 // fixtures, which can differ between processes.
-func OpenFile(ctx context.Context, path string, reset bool, fixtures ...*seed.Seed) (*Store, error) {
+func OpenFile(ctx context.Context, path string, options FileOptions, fixtures ...*seed.Seed) (*Store, error) {
 	dsn, err := fileDSN(path)
 	if err != nil {
 		return nil, fmt.Errorf("open database %q: %w", path, err)
 	}
 	store, err := open(ctx, dsn, true, func(tx *Tx) error {
-		return tx.prepareFile(reset, fixtures)
+		return tx.prepareFile(options, fixtures)
 	})
 	var failure *sqlite.Error
 	if errors.As(err, &failure) && failure.Code()&0xff == sqlite3.SQLITE_BUSY {
@@ -73,7 +84,7 @@ func fileDSN(path string) (string, error) {
 	return location.String(), nil
 }
 
-func (tx *Tx) prepareFile(reset bool, fixtures []*seed.Seed) error {
+func (tx *Tx) prepareFile(options FileOptions, fixtures []*seed.Seed) error {
 	var application, version, objects int
 	if err := tx.sql.QueryRowContext(tx.ctx, `
 		SELECT application_id, user_version, (SELECT count(*) FROM sqlite_schema)
@@ -86,17 +97,27 @@ func (tx *Tx) prepareFile(reset bool, fixtures []*seed.Seed) error {
 		return tx.bootstrapFile(fixtures)
 	case application != applicationID:
 		return errors.New("the file is not a Foliolet database")
-	case reset:
+	case options.Reset:
 		if err := tx.dropTables(); err != nil {
 			return err
 		}
 		return tx.bootstrapFile(fixtures)
-	case version != schemaVersion:
+	case version == upgradableVersion && !options.Upgrade:
+		return fmt.Errorf("the database uses schema version %d, but this build requires version %d; "+
+			"back up the file and pass --upgrade-database to keep its contents, "+
+			"or pass --reset-database to replace them", version, schemaVersion)
+	case version != schemaVersion && version != upgradableVersion:
 		return fmt.Errorf("the database uses schema version %d, but this build requires version %d; "+
 			"use a matching build or pass --reset-database to replace its contents", version, schemaVersion)
 	}
 	if err := tx.checkSeeds(fixtures); err != nil {
 		return err
+	}
+	if version == upgradableVersion {
+		// checkSeeds confirmed that the fixtures cover every stored catalog.
+		if err := tx.upgradeFile(fixtures); err != nil {
+			return err
+		}
 	}
 	if err := tx.clearEvents(); err != nil {
 		return err

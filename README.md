@@ -111,9 +111,12 @@ usable do change it. Startup fails and leaves the file unchanged in these cases.
 | Not created by Foliolet | Startup still fails |
 | In use by another process | Startup still fails |
 
+To keep the contents of a file from v0.1.2 or earlier,
+[upgrade it](#upgrade-with-a-database-file) instead.
+
 The digest includes the [validations](#custom-validations) of the content types.
 A file created from an export by a version that ignored them therefore needs
-`--reset-database` once.
+`--reset-database` once, or the export without them.
 
 Add `--reset-database` to a single start to discard the stored state and
 initialize the file from the seed again. This deletes all stored drafts and
@@ -135,7 +138,7 @@ again after a restart.
 ### Upgrade with a database file
 
 A release opens only files with its own schema version, even if the seed is the
-same. Foliolet does not migrate files between schema versions.
+same.
 
 | Release | Schema version |
 | --- | --- |
@@ -150,29 +153,56 @@ If the versions differ, startup fails with an error like this and leaves the
 file unchanged.
 
 ```text
-the database uses schema version 2, but this build requires version 3; use a matching build or pass --reset-database to replace its contents
+the database uses schema version 2, but this build requires version 3; back up the file and pass --upgrade-database to keep its contents, or pass --reset-database to replace them
 ```
 
-Do not follow the `--reset-database` hint if you need the stored edits. It
-replaces them with the seed. Choose one of these options instead.
+Releases after `v0.1.3` can upgrade a file from schema version 2 to 3. `v0.1.3`
+itself cannot, and no other schema version can be upgraded.
 
-- To use the new release, keep the original file and pass a path that does not
-  exist yet. The new file starts from the seed and does not contain your edits.
+1. Stop the process that uses the file.
+2. Back up the file. If the last process was killed, `foliolet.db-journal` can
+   exist next to it. Copy it as well, to `foliolet-backup.db-journal`.
 
-  ```sh
-  ./foliolet serve --seed testdata/seeds/populated --database foliolet-v0.1.3.db
-  ```
+   ```sh
+   cp foliolet.db foliolet-backup.db
+   ```
 
+3. Add `--upgrade-database` to a single start with the original seed or export.
+
+   ```sh
+   ./foliolet serve --seed testdata/seeds/populated --database foliolet.db --upgrade-database
+   ```
+
+The upgrade keeps drafts, published versions, version numbers, and publication
+history. The first synchronization returns the published entries and assets.
+Resources that were unpublished before the upgrade are not reported as deleted.
+As on every start, Webhook definitions come from `--webhooks`, and the event and
+delivery history is cleared.
+
+Later starts need no option. `--upgrade-database` has no effect on a file that is
+already upgraded, and creates a file that does not exist.
+
+The upgrade is a single transaction. If it fails or the process is killed, the
+file keeps its previous contents. Start again with the same command, or run the
+file with the earlier release. Earlier releases reject an upgraded file, so
+restore the backup to go back after a successful upgrade.
+
+If the seed digest does not match, startup fails and names the space and
+environment. Foliolet does not merge a changed seed with the stored edits, so
+restore the original seed. `v0.1.2` and earlier ignored the `validations` of an
+export. To keep edits based on such an export, remove every `validations`
+property of its content types from a copy, and pass that copy on this and every
+later start. The validations are then not enforced.
+
+If you do not upgrade the file, choose one of these options.
+
+- To start again from the seed, keep the original file and pass a path that does
+  not exist yet. The new file does not contain your edits.
 - To continue with the stored edits, run the original file with the binary or
   image of a release that has the same schema version. Pass the same seed as
   before.
-
-  ```sh
-  /path/to/foliolet-v0.1.2 serve --seed testdata/seeds/populated --database foliolet.db
-  ```
-
-Both files can exist side by side. To copy a file, stop the process that uses it
-first.
+- To discard the stored edits, pass `--reset-database`. It replaces the contents
+  of the file with the seed and cannot be combined with `--upgrade-database`.
 
 ## Run the editorial example
 

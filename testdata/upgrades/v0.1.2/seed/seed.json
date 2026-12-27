@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "space": "fixtures",
+  "environment": "main",
+  "locales": [
+    {"code": "en-US", "default": true},
+    {"code": "ja", "fallback": "en-US"}
+  ],
+  "contentTypes": [
+    {
+      "id": "article",
+      "name": "Article",
+      "displayField": "title",
+      "fields": [
+        {"id": "title", "name": "Title", "type": "Symbol", "localized": true, "required": true},
+        {"id": "hero", "name": "Hero", "type": "Link", "linkType": "Asset"}
+      ]
+    }
+  ],
+  "entries": [
+    {
+      "id": "edited",
+      "contentType": "article",
+      "status": "published",
+      "fields": {
+        "title": {"en-US": "Seeded title", "ja": "初期タイトル"},
+        "hero": {"en-US": {"sys": {"type": "Link", "linkType": "Asset", "id": "edited-image"}}}
+      }
+    },
+    {"id": "removed", "contentType": "article", "status": "published", "fields": {"title": {"en-US": "Seeded and removed"}}},
+    {"id": "untouched", "contentType": "article", "status": "published", "fields": {"title": {"en-US": "Seeded only"}}}
+  ],
+  "assets": [
+    {
+      "id": "edited-image",
+      "status": "published",
+      "fields": {
+        "title": {"en-US": "Seeded image"},
+        "file": {"en-US": {"url": "//images.example/edited.png", "fileName": "edited.png", "contentType": "image/png"}}
+      }
+    },
+    {
+      "id": "removed-image",
+      "status": "published",
+      "fields": {
+        "title": {"en-US": "Seeded and unpublished image"},
+        "file": {"en-US": {"url": "//images.example/removed.png", "fileName": "removed.png", "contentType": "image/png"}}
+      }
+    }
+  ]
+}

@@ -29,7 +29,8 @@ const defaultAddr = "127.0.0.1:8080"
 const usage = `Usage: foliolet serve (--seed <path> | --import <file>) [--addr <host:port>]
                       [--preview-addr <host:port>]
                       [--asset-files <directory>] [--public-url <url>]
-                      [--database <path> [--reset-database]] [--webhooks <file>] [--allow-external-webhooks]
+                      [--database <path> [--upgrade-database | --reset-database]]
+                      [--webhooks <file>] [--allow-external-webhooks]
                       [--allow-external-controls] [--allow-host <name>]...
        foliolet healthcheck [--addr <host:port>] [--timeout <duration>]
        foliolet licenses`
@@ -73,6 +74,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	})
 	databasePath := flags.String("database", "", "path to a SQLite file that keeps state across restarts")
+	upgradeDatabase := flags.Bool("upgrade-database", false, "convert a database file with schema version 2 and keep its contents")
 	resetDatabase := flags.Bool("reset-database", false, "replace the contents of the database file with the seed")
 	webhookFile := flags.String("webhooks", "", "JSON file of webhook subscriptions")
 	allowExternal := flags.Bool("allow-external-webhooks", false, "allow webhooks outside loopback")
@@ -118,6 +120,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if set["database"] && *databasePath == "" {
 		return fmt.Errorf("--database must have a nonempty value\n%s", usage)
 	}
+	if *upgradeDatabase && *resetDatabase {
+		return fmt.Errorf("--upgrade-database and --reset-database cannot be used together\n%s", usage)
+	}
+	if *upgradeDatabase && *databasePath == "" {
+		return fmt.Errorf("--upgrade-database requires --database\n%s", usage)
+	}
 	if *resetDatabase && *databasePath == "" {
 		return fmt.Errorf("--reset-database requires --database\n%s", usage)
 	}
@@ -145,7 +153,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			if err != nil {
 				return server.Application{}, err
 			}
-			database, err := openStore(ctx, *databasePath, *resetDatabase, fixture)
+			database, err := openStore(ctx, *databasePath, store.FileOptions{Reset: *resetDatabase, Upgrade: *upgradeDatabase}, fixture)
 			if err != nil {
 				return server.Application{}, errors.Join(err, library.Close())
 			}
@@ -189,11 +197,11 @@ func loadFixture(seedPath, importFile, assetFiles string, stderr io.Writer) (*se
 	return fixture, err
 }
 
-func openStore(ctx context.Context, path string, reset bool, fixture *seed.Seed) (*store.Store, error) {
+func openStore(ctx context.Context, path string, options store.FileOptions, fixture *seed.Seed) (*store.Store, error) {
 	if path == "" {
 		return store.Open(ctx, fixture)
 	}
-	return store.OpenFile(ctx, path, reset, fixture)
+	return store.OpenFile(ctx, path, options, fixture)
 }
 
 func initialize(ctx context.Context, database *store.Store, library *files.Library, fixture *seed.Seed, allowExternalWebhooks, allowExternalControls bool, allowedHosts []string, stderr io.Writer) server.Application {
