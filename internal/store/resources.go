@@ -125,6 +125,38 @@ func (tx *Tx) List(scope Scope, kind Kind) ([]seed.Resource, error) {
 	return resources, nil
 }
 
+// EntryContentTypes maps the IDs of the entries that exist, published or not, to
+// their content types.
+func (tx *Tx) EntryContentTypes(scope Scope, ids []string) (map[string]string, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	list, err := json.Marshal(ids)
+	if err != nil {
+		return nil, fmt.Errorf("encode entry IDs: %w", err)
+	}
+	rows, err := tx.sql.QueryContext(tx.ctx, `
+		SELECT id, content_type FROM resources
+		WHERE space = ? AND environment = ? AND kind = ? AND id IN (SELECT value FROM json_each(?))`,
+		scope.Space, scope.Environment, Entry, string(list))
+	if err != nil {
+		return nil, fmt.Errorf("list content types in %q/%q: %w", scope.Space, scope.Environment, err)
+	}
+	defer rows.Close()
+	contentTypes := make(map[string]string, len(ids))
+	for rows.Next() {
+		var id, contentType string
+		if err := rows.Scan(&id, &contentType); err != nil {
+			return nil, fmt.Errorf("read content type of an entry: %w", err)
+		}
+		contentTypes[id] = contentType
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate content types of entries: %w", err)
+	}
+	return contentTypes, nil
+}
+
 func readResource(row interface{ Scan(...any) error }) (resource seed.Resource, err error) {
 	var draft, createdAt, updatedAt string
 	var snapshot, firstPublishedAt, publishedAt *string

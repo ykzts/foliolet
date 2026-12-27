@@ -47,7 +47,7 @@ type FieldDefinition struct {
 	LinkType  string     `json:"linkType,omitempty"`
 	Items     *FieldType `json:"items,omitempty"`
 	// Validations keep their source JSON, including rules that are not
-	// enforced. Constraints reads the others.
+	// enforced. The Constraints method reads the others.
 	Validations []json.RawMessage `json:"validations,omitempty"`
 }
 

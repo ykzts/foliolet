@@ -4,6 +4,7 @@ import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createClients, request, startFoliolet } from "./harness.mjs";
@@ -181,4 +182,46 @@ test("reopening a database file restores the configured webhooks", async (t) => 
 
   server = await startFoliolet(t, options);
   assert.deepEqual(await list(server.baseURL), []);
+});
+
+test("a database file of v0.1.2 keeps its contents after an explicit upgrade", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "foliolet-upgrade-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const source = new URL("../../testdata/upgrades/v0.1.2/", import.meta.url);
+  const databaseFile = join(directory, "state.db");
+  const original = new DatabaseSync(databaseFile);
+  original.exec(await readFile(new URL("database.sql", source), "utf8"));
+  original.close();
+  const options = { seedDirectory: fileURLToPath(new URL("seed/", source)), databaseFile };
+  const ids = (items) => items.map((item) => item.sys.id).sort();
+
+  const contents = await readFile(databaseFile);
+  await assert.rejects(startFoliolet(t, options), /schema version 2.*--upgrade-database/);
+  assert.deepEqual(await readFile(databaseFile), contents);
+
+  let server = await startFoliolet(t, { ...options, upgradeDatabase: true });
+  let clients = createClients(server.baseURL);
+  const initial = await clients.delivery.withoutLinkResolution.sync({ initial: true });
+  assert.deepEqual(ids(initial.entries), ["created", "edited", "untouched"]);
+  assert.deepEqual(ids(initial.assets), ["edited-image"]);
+  assert.equal(initial.entries.find((item) => item.sys.id === "edited").fields.title["en-US"], "Published locally");
+  const { items } = await clients.management.entry.getMany({});
+  assert.deepEqual(Object.fromEntries(items.map((item) => [item.sys.id, item.fields.title["en-US"]])), {
+    created: "Created and published", draft: "Never published", edited: "Unpublished edit",
+    removed: "Seeded and removed", untouched: "Seeded only",
+  });
+  await server.stop();
+
+  // The upgraded file needs no option, and its sync tokens survive the restart.
+  server = await startFoliolet(t, options);
+  clients = createClients(server.baseURL);
+  const { entry, asset } = clients.management;
+  await entry.publish({ entryId: "edited" }, await entry.get({ entryId: "edited" }));
+  await entry.unpublish({ entryId: "untouched" });
+  await asset.publish({ assetId: "edited-image" }, await asset.get({ assetId: "edited-image" }));
+  const delta = await clients.delivery.withoutLinkResolution.sync({ nextSyncToken: initial.nextSyncToken });
+  assert.deepEqual(delta.entries.map((item) => item.fields.title["en-US"]), ["Unpublished edit"]);
+  assert.deepEqual(delta.assets.map((item) => item.fields.title["en-US"]), ["Unpublished image edit"]);
+  assert.deepEqual(ids(delta.deletedEntries), ["untouched"]);
+  assert.deepEqual(delta.deletedAssets, []);
 });

@@ -40,11 +40,12 @@ with an explicit projection when the raw and SDK representations differ.
 | Management lists | Paging through more than 100 entries, assets, and webhook definitions, content type filters, and rejected options | Implemented |
 | Publishing | Publish, edit, republish, unpublish, observe individual and linked entries, and reject invalid transitions | Implemented |
 | Field validation | Undeclared fields, types and limits of draft values, and the validations of equivalent native and imported models with inclusive limits, locales, a database restart, unchanged state after a rejection, and a corrected publication | Implemented |
+| Publication rules | `unique`, `regexp`, and `linkContentType` of equivalent native and imported models with their scope across locales and content types, competing publications, released values, missing and draft targets, and an unchanged snapshot, version, sync delta, and event sequence after a rejection | Implemented |
 | Integer notations | Decimals and exponents from raw Management writes and native seeds, equality, ranges, and ordering in Delivery and Preview, GraphQL results, inexact and out-of-range values, and rejected query operands | Implemented |
 | Webhooks | Topic selection, event payloads, committed Delivery reads, redirect restrictions, and failed receivers | Implemented |
 | Webhook retries | Recovery after 500 and 429, exhausted retries, a non-retryable 400, timeout, duplicate success, and reset between attempts | Implemented |
 | Webhook definitions | Registration, topic and environment matching, deactivation, stale updates, deletion, queued events, reset, and rejected features | Implemented |
-| Database file | First start, restart after edits, different seed, startup and runtime reset, concurrent use, discarded webhook jobs and definitions, and default in-memory state | Implemented |
+| Database file | First start, restart after edits, different seed, startup and runtime reset, upgrade of a v0.1.2 file with a subsequent synchronization, concurrent use, discarded webhook jobs and definitions, and default in-memory state | Implemented |
 | Local controls | Event-specific wait, timeout, reset during delivery with failing readiness, and independent processes | Implemented |
 | Contentful export import | Native and imported Delivery and Management reads, reset, inactive exported webhooks, and downloaded asset files with their locales, escaped names, database restart, and warnings for unusable files | Implemented |
 | Contentful comparison | The comparator, permissions, cleanup, and full runs against a local stand-in for Contentful | Implemented |
