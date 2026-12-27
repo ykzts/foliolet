@@ -301,6 +301,11 @@ linked properties return `400 InvalidQuery`. Reference matching works with
 `include=0` and with selections that omit the link. The collection's `total`
 counts the matches before paging.
 
+A stored Integer can have any JSON notation of a number without a fraction, so
+`1`, `1.0`, and `1e0` are the same value in filters and sort orders. Responses
+return the stored notation unchanged. Integers in queries are plain digits with
+an optional sign.
+
 Dates in fields and queries are ISO 8601 and can omit the time, the seconds, or
 the zone, as in `2024-01-01`, `2024-01-01T10:00`, and `2024-01-01T10:00+09:00`.
 As in [Contentful](https://www.contentful.com/developers/docs/references/content-management-api/overview/),
