@@ -389,7 +389,8 @@ test("invalid filters, orders, and pagination fail explicitly", async (t) => {
     { "fields.slug": "catalog" },
     { content_type: "missing", "fields.slug": "catalog" },
     { content_type: "article", "fields.unknown[exists]": true },
-    { content_type: "article", "fields.slug[match]": "catalog" },
+    { "fields.slug[match]": "catalog" },
+    { content_type: "article", "fields.slug[matches]": "catalog" },
     { content_type: "article", "fields.rank[gte]": "not a number" },
     { content_type: "article", "fields.released[lt]": "not a date" },
     { order: "fields.slug" },
@@ -485,7 +486,8 @@ test("reference searches reject invalid models, paths, and operators before pagi
       { ...targetType, "fields.author.fields.rank[gt]": "invalid" },
       { ...targetType, "fields.author.fields.bio": "ada" },
       { ...targetType, "fields.author.fields.slug[all]": "ada" },
-      { ...targetType, "fields.author.fields.slug[match]": "ada" },
+      { ...targetType, "fields.author.fields.rank[match]": "ada" },
+      { ...targetType, "fields.author.sys.id[match]": "ada" },
       { ...targetType, "fields.author.fields.mentor.fields.slug": "ada" },
       { ...targetType, "fields.author.sys.revision": 1 },
       { "fields.author.sys.id": "bad/id" },
@@ -534,7 +536,6 @@ test("delivery rejects Text value filters and sort keys even without matches", a
     { "fields.body[ne]": "catalog" },
     { "fields.body[in]": "catalog,guide" },
     { "fields.body[nin]": "catalog,guide" },
-    { "fields.body[match]": "catalog" },
     { order: "fields.body" },
     { order: "-fields.body" },
     { order: "fields.slug,fields.body" },
@@ -549,6 +550,84 @@ test("delivery rejects Text value filters and sort keys even without matches", a
       (error) => error.name === "InvalidQuery" && JSON.parse(error.message).status === 400,
       JSON.stringify(query));
   }
+});
+
+test("full-text search on a field matches words in the selected locale", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("text-search") });
+  const { delivery } = createClients(baseURL);
+  const find = (query) => findIDs(baseURL, delivery, { content_type: "article", order: "sys.id", include: 0, ...query });
+
+  for (const [query, expected] of [
+    // "Discontent" contains the term but has no word that starts with it.
+    [{ "fields.title[match]": "content" }, ["cat"]],
+    [{ "fields.title[match]": "released" }, ["edited"]],
+    [{ "fields.body[match]": "cat" }, ["cat", "caterpillar", "discontent"]],
+    [{ "fields.body[match]": "SUMMER cat" }, ["cat", "caterpillar"]],
+    [{ "fields.body[match]": '"my cat"' }, ["cat", "discontent"]],
+    [{ "fields.body[match]": '"my cat is blue" summer' }, ["cat"]],
+    [{ "fields.body[match]": "content" }, []],
+    [{ "fields.body[match]": "blue", "fields.title[match]": "garden" }, ["caterpillar"]],
+    [{ "fields.code[match]": "lo-master" }, ["cat"]],
+
+    // A missing translation falls back, but null and empty values do not.
+    [{ "fields.title[match]": "コンテンツ", locale: "ja" }, ["cat"]],
+    [{ "fields.title[match]": "管理", locale: "ja" }, []],
+    [{ "fields.title[match]": "コンテンツ" }, []],
+    [{ "fields.title[match]": "garden", locale: "ja" }, ["caterpillar"]],
+    [{ "fields.title[match]": "content", locale: "ja" }, []],
+    [{ "fields.title[match]": "discontent", locale: "ja" }, []],
+    [{ "fields.body[match]": "東京 青い", locale: "ja" }, ["cat"]],
+    [{ "fields.body[match]": "blue", locale: "ja" }, ["caterpillar"]],
+    [{ "fields.code[match]": "ignored", locale: "ja" }, []],
+    [{ "fields.code[match]": "master", locale: "ja" }, ["cat"]],
+
+    [{ "fields.related.sys.contentType.sys.id": "article", "fields.related.fields.body[match]": "cat" }, ["caterpillar"]],
+  ]) {
+    assert.deepEqual(await find(query), expected, JSON.stringify(query));
+  }
+
+  const allLocales = { content_type: "article", "fields.title[match]": "content" };
+  const everyLocale = await delivery.withAllLocales.getEntries(allLocales);
+  assert.deepEqual(everyLocale.items.map((item) => item.sys.id), ["cat"]);
+  assert.equal(everyLocale.items[0].fields.title.ja, "コンテンツ管理の基本");
+});
+
+test("full-text search applies before paging and without selecting the field", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("text-search") });
+  const { delivery } = createClients(baseURL);
+  const query = {
+    content_type: "article", "fields.body[match]": "cat", order: "sys.id", select: "sys.id,sys.type,fields.title", skip: 1, limit: 1,
+  };
+  const raw = await getJSON(baseURL, `${scope}/entries?${new URLSearchParams(query)}`);
+  assert.equal(raw.total, 3);
+  assert.deepEqual(raw.items, [{ sys: { id: "caterpillar", type: "Entry" }, fields: { title: "Garden" } }]);
+  assertContractEqual(raw, await delivery.getEntries(query), toJSON);
+});
+
+test("full-text search rejects other fields, models, and empty searches", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("text-search") });
+  const { delivery } = createClients(baseURL);
+  for (const query of [
+    { "fields.body[match]": "cat" },
+    { content_type: "unknown", "fields.body[match]": "cat" },
+    { content_type: "article", "fields.unknown[match]": "cat" },
+    { content_type: "article", "fields.tags[match]": "content" },
+    { content_type: "article", "fields.rank[match]": "10" },
+    { content_type: "article", "fields.document[match]": "cat" },
+    { content_type: "article", "fields.related[match]": "cat" },
+    { content_type: "article", "fields.related.sys.id[match]": "cat" },
+    { content_type: "article", "sys.id[match]": "cat" },
+    { content_type: "article", "sys.createdAt[match]": "2024" },
+    { content_type: "article", "fields.body[match]": "" },
+    { content_type: "article", "fields.body[match]": "a" },
+    { content_type: "article", query: "cat" },
+  ]) {
+    const params = { ...query, limit: 0 };
+    const response = await getJSON(baseURL, `${scope}/entries?${new URLSearchParams(params)}`, 400);
+    assert.equal(response.sys.id, "InvalidQuery", JSON.stringify(query));
+    await assert.rejects(delivery.getEntries(params), { name: "InvalidQuery" }, JSON.stringify(query));
+  }
+  await getJSON(baseURL, `${scope}/assets?${new URLSearchParams({ "fields.title[match]": "cat" })}`, 400);
 });
 
 test("exclusion filters apply to system and scalar fields", async (t) => {

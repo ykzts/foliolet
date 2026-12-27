@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "space": "fixtures",
+  "environment": "main",
+  "locales": [
+    {"code": "en-US", "default": true},
+    {"code": "ja", "fallback": "en-US"}
+  ],
+  "contentTypes": [
+    {
+      "id": "article",
+      "fields": [
+        {"id": "title", "type": "Symbol", "localized": true},
+        {"id": "body", "type": "Text", "localized": true},
+        {"id": "code", "type": "Text"},
+        {"id": "tags", "type": "Array", "items": {"type": "Symbol"}},
+        {"id": "rank", "type": "Integer"},
+        {"id": "document", "type": "RichText"},
+        {"id": "related", "type": "Link", "linkType": "Entry"}
+      ]
+    }
+  ],
+  "entries": [
+    {
+      "id": "cat",
+      "contentType": "article",
+      "status": "published",
+      "fields": {
+        "title": {"en-US": "Content modeling", "ja": "コンテンツ管理の基本"},
+        "body": {"en-US": "My cat is blue. It sleeps all summer.", "ja": "青い猫、東京の夏。"},
+        "code": {"en-US": "lo-master", "ja": "ignored"},
+        "tags": {"en-US": ["content"]}
+      }
+    },
+    {
+      "id": "caterpillar",
+      "contentType": "article",
+      "status": "published",
+      "fields": {
+        "title": {"en-US": "Garden"},
+        "body": {"en-US": "In summer my caterpillar is BLUE"},
+        "related": {"en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "cat"}}}
+      }
+    },
+    {
+      "id": "discontent",
+      "contentType": "article",
+      "status": "published",
+      "fields": {
+        "title": {"en-US": "Discontent", "ja": null},
+        "body": {"en-US": "Blue is the color of my cat: concatenate", "ja": ""}
+      }
+    },
+    {
+      "id": "edited",
+      "contentType": "article",
+      "status": "changed",
+      "fields": {"title": {"en-US": "Draft content"}},
+      "publishedFields": {"title": {"en-US": "Released notes"}}
+    },
+    {
+      "id": "new",
+      "contentType": "article",
+      "fields": {"title": {"en-US": "New content", "ja": "新しいコンテンツ"}}
+    }
+  ]
+}

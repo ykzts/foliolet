@@ -20,6 +20,11 @@ export async function inspectEnvironment(target, timing) {
     throw new OperationalError("Refusing to write to the master environment or one that has an alias.");
   }
   expectSuccess(await read("delivery", "/locales"), "read the environment with the delivery token");
+  if (target.previewToken) {
+    expectSuccess(
+      await read("preview", "/entries", { limit: "0" }), "read the environment with the preview token",
+    );
+  }
   const { items } = expectSuccess(
     await read("management", "/locales", { limit: "1000" }), "list the locales",
   );
@@ -45,8 +50,11 @@ export async function inspectEnvironment(target, timing) {
   return { locales, defaultLocale, fallbackLocale, createLocale: true };
 }
 
-/** Creates the content types of the run, and a fallback locale if there is none. */
-export async function provision(target, run, plan, contentTypes, { timing, signal }) {
+/**
+ * Creates the content types of the run, a fallback locale if there is none, and
+ * the Webhook if the run needs one.
+ */
+export async function provision(target, run, plan, { contentTypes, webhook }, { timing, signal }) {
   const write = async (action, path, options) => {
     signal?.throwIfAborted();
     const outcome = await callRemote(
@@ -72,6 +80,12 @@ export async function provision(target, run, plan, contentTypes, { timing, signa
       method: "PUT", headers: { "X-Contentful-Version": String(sys.version) },
     });
   }
+  if (webhook) {
+    const { id, ...definition } = webhook;
+    await write("create a Webhook", `/webhook_definitions/${id}`, {
+      method: "PUT", body: definition, spaceLevel: true,
+    });
+  }
 }
 
 async function waitForLocale(target, code, { timing, signal }) {
@@ -93,7 +107,7 @@ async function waitForLocale(target, code, { timing, signal }) {
  * remain. The IDs contain the random run ID, so nothing else can match. Reading
  * each resource first also covers writes whose response was lost.
  */
-export async function cleanUp(target, run, plan, { entryIDs, contentTypes }, timing) {
+export async function cleanUp(target, run, plan, { entryIDs, contentTypes, webhook }, timing) {
   const remaining = [];
   const manage = (path, options) => callRemote(
     () => sendRaw(target, "management", path, options), { read: true, pause: timing.pause },
@@ -122,6 +136,14 @@ export async function cleanUp(target, run, plan, { entryIDs, contentTypes }, tim
     expectSuccess(await manage(path, { method: "DELETE" }), "delete a resource");
   }
 
+  // Without the Webhook, the deletions below send no events.
+  if (webhook) {
+    await remove(`Webhook ${webhook.id}`, async () => {
+      const path = `/webhook_definitions/${webhook.id}`;
+      const outcome = await manage(path, { method: "DELETE", spaceLevel: true });
+      if (outcome.status !== 404) expectSuccess(outcome, "delete a Webhook");
+    });
+  }
   for (const id of entryIDs) {
     await remove(`entry ${id}`, () => removePublishable(`/entries/${id}`));
   }

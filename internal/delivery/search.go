@@ -51,6 +51,7 @@ type condition struct {
 	field    typedField
 	operator string
 	operands []scalar
+	terms    []matchTerm
 	exists   bool
 }
 
@@ -221,6 +222,16 @@ func compileCondition(field typedField, filter filterSpec) (condition, error) {
 			return condition{}, fmt.Errorf("%s[exists] expects true or false", field.name)
 		}
 	}
+	if filter.operator == "match" {
+		if !field.fullText() {
+			return condition{}, fmt.Errorf("full-text search is unsupported for %s", field.name)
+		}
+		result.terms = parseMatch(filter.operand)
+		if len(result.terms) == 0 {
+			return condition{}, fmt.Errorf("%s[match] expects a word of at least %d characters", field.name, minMatchLength)
+		}
+		return result, nil
+	}
 	if field.kind == unsupportedValue || field.kind == longTextValue {
 		return condition{}, fmt.Errorf("filtering by value is unsupported for %s", field.name)
 	}
@@ -252,9 +263,15 @@ func compileCondition(field typedField, filter filterSpec) (condition, error) {
 	return result, nil
 }
 
+// fullText reports whether the field holds a single text to search with [match].
+func (field typedField) fullText() bool {
+	return (field.kind == stringValue || field.kind == longTextValue) &&
+		!field.array && !field.linkID && field.name != "sys.id"
+}
+
 func parseScalar(kind valueKind, value string) (scalar, error) {
 	switch kind {
-	case stringValue:
+	case stringValue, longTextValue:
 		return scalar{text: value}, nil
 	case integerValue:
 		integer, err := strconv.ParseInt(value, 10, 64)
@@ -326,12 +343,21 @@ func (field typedField) readArray(candidate store.Candidate) ([]scalar, bool) {
 	return items, true
 }
 
+// readScalar reads a JSON value. Unlike the operands of a query, an Integer can
+// have any JSON notation without a fraction, such as 1.0 or 1.5e1.
 func readScalar(kind valueKind, raw json.RawMessage) (scalar, bool) {
 	if string(raw) == "null" {
 		return scalar{}, false
 	}
+	if kind == integerValue {
+		if !seed.IsNumber(raw) {
+			return scalar{}, false
+		}
+		integer, ok := seed.ParseDecimal(string(raw)).Int64()
+		return scalar{integer: integer}, ok
+	}
 	input := string(raw)
-	if kind == stringValue || kind == dateValue {
+	if kind == stringValue || kind == longTextValue || kind == dateValue {
 		if err := json.Unmarshal(raw, &input); err != nil {
 			return scalar{}, false
 		}
@@ -382,6 +408,8 @@ func (c condition) matches(candidate store.Candidate) bool {
 	switch c.operator {
 	case "ne", "nin":
 		return !c.lists(actual)
+	case "match":
+		return matchesText(c.terms, actual.text)
 	case "lt":
 		return compareScalars(c.field.kind, actual, c.operands[0]) < 0
 	case "lte":

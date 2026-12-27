@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/99designs/gqlgen/graphql"
 	"github.com/99designs/gqlgen/graphql/introspection"
 	"github.com/vektah/gqlparser/v2/ast"
 	"github.com/ykzts/foliolet/internal/seed"
@@ -112,7 +113,7 @@ func TestGraphQLArrayLimit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var execution graphExecution
 			list := &ast.Type{Elem: &ast.Type{NamedType: tc.item}}
-			if value := execution.complete(list, tc.value, tc.selections, nil); value != nil {
+			if value := execution.complete(list, tc.value, graphql.CollectedField{Selections: tc.selections}, nil); value != nil {
 				t.Errorf("complete = %v, want nil", value)
 			}
 			if len(execution.errors) != 1 || execution.remaining >= 0 {

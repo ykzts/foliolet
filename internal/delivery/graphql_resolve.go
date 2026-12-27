@@ -15,31 +15,96 @@ import (
 )
 
 var (
-	errGraphQLPreview = errors.New("GraphQL preview is unsupported")
-	errGraphQLRead    = errors.New("The published resource could not be read")
+	errGraphQLPreview = errors.New("GraphQL preview requires the preview address. Start Foliolet with --preview-addr and send the query there")
+	errGraphQLRead    = errors.New("The resource could not be read")
 )
 
 type graphRead struct {
-	tx        *store.Tx
-	scope     store.Scope
-	catalog   store.Catalog
-	library   *files.Library
-	assetBase string
-	locales   map[string]localeSelection
+	tx           *store.Tx
+	scope        store.Scope
+	catalog      store.Catalog
+	library      *files.Library
+	assetBase    string
+	locales      map[string]localeSelection
+	allowPreview bool
 }
 
+// graphLinkError describes a link that has no usable target. The type and field
+// are the GraphQL names from the schema.
+type graphLinkError struct {
+	code           string
+	typeName       string
+	field          string
+	linkType       string
+	linkID         string
+	linkingEntryID string
+	reason         string
+}
+
+func (err *graphLinkError) Error() string {
+	return fmt.Sprintf("Query execution error. Link to %s '%s' on field '%s' within type '%s' %s (linking entry '%s')",
+		strings.ToLower(err.linkType), err.linkID, err.field, err.typeName, err.reason, err.linkingEntryID)
+}
+
+// extensions follows the error format of the Contentful GraphQL Content API.
+func (err *graphLinkError) extensions() map[string]any {
+	return map[string]any{"contentful": map[string]any{
+		"code": err.code,
+		"details": map[string]any{
+			"type": err.typeName, "field": err.field, "linkType": err.linkType,
+			"linkId": err.linkID, "linkingEntryId": err.linkingEntryID,
+		},
+	}}
+}
+
+// graphNode keeps the selections that its links inherit.
 type graphNode struct {
 	data   store.Snapshot
 	locale localeSelection
+	view   store.View
 }
 
-// graphLink is an item of a link collection. The execution reads its target
-// only when a query selects the items.
-type graphLink struct {
+// graphLinkSource describes a link field by its GraphQL names. An empty list of
+// content types accepts every type.
+type graphLinkSource struct {
+	typeName     string
+	field        string
 	kind         store.Kind
-	id           string
 	contentTypes []string
-	locale       localeSelection
+}
+
+// graphLink is a stored link and the selections for its target. In a link
+// collection, the execution follows it only when a query selects the items.
+type graphLink struct {
+	source *graphLinkSource
+	id     string
+	parent string
+	locale localeSelection
+	view   store.View
+}
+
+// follow reports a link without a target in the selected view, or with a target
+// of a content type that the field does not accept.
+func (link graphLink) follow(read *graphRead) (any, error) {
+	source := link.source
+	data, found, err := read.snapshot(link.view, source.kind, link.id)
+	if err != nil {
+		return nil, err
+	}
+	broken := graphLinkError{
+		typeName: source.typeName, field: source.field,
+		linkType: string(source.kind), linkID: link.id, linkingEntryID: link.parent,
+	}
+	if !found {
+		broken.code, broken.reason = "UNRESOLVABLE_LINK", "cannot be resolved"
+		return nil, &broken
+	}
+	if len(source.contentTypes) != 0 && !slices.Contains(source.contentTypes, data.ContentType) {
+		broken.code = "UNEXPECTED_LINKED_CONTENT_TYPE"
+		broken.reason = fmt.Sprintf("has content type '%s', expected '%s'", data.ContentType, strings.Join(source.contentTypes, "' or '"))
+		return nil, &broken
+	}
+	return graphNode{data: data, locale: link.locale, view: link.view}, nil
 }
 
 // graphCollection holds graphNode, graphLink or nil items.
@@ -51,9 +116,6 @@ type graphCollection struct {
 }
 
 func (read *graphRead) locale(field graphField, parent localeSelection) (localeSelection, error) {
-	if preview, _ := field.args["preview"].(bool); preview {
-		return localeSelection{}, errGraphQLPreview
-	}
 	code, explicit := field.args["locale"].(string)
 	if explicit && (code == "" || code == "*") {
 		return localeSelection{}, errors.New("GraphQL locale must name a configured locale")
@@ -72,41 +134,59 @@ func (read *graphRead) locale(field graphField, parent localeSelection) (localeS
 	return locale, nil
 }
 
-// node returns nil for a missing or unpublished resource and for one whose
-// content type is not listed. An empty list accepts every content type.
-func (read *graphRead) node(kind store.Kind, id string, contentTypes []string, locale localeSelection) (any, error) {
-	data, err := read.tx.GetSnapshot(store.PublishedView, store.Key{Scope: read.scope, Kind: kind, ID: id})
+func (read *graphRead) view(field graphField, parent store.View) (store.View, error) {
+	preview, explicit := field.args["preview"].(bool)
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return nil, nil
-	case err != nil:
-		return nil, errGraphQLRead
-	case len(contentTypes) != 0 && !slices.Contains(contentTypes, data.ContentType):
-		return nil, nil
+	case !explicit:
+		return parent, nil
+	case !preview:
+		return store.PublishedView, nil
+	case !read.allowPreview:
+		return store.PublishedView, errGraphQLPreview
 	default:
-		return graphNode{data: data, locale: locale}, nil
+		return store.PreviewView, nil
 	}
 }
 
-func resolveGraphEntry(kind store.Kind, contentType string) func(graphField) (any, error) {
-	var contentTypes []string
-	if contentType != "" {
-		contentTypes = []string{contentType}
+func (read *graphRead) snapshot(view store.View, kind store.Kind, id string) (data store.Snapshot, found bool, err error) {
+	data, err = read.tx.GetSnapshot(view, store.Key{Scope: read.scope, Kind: kind, ID: id})
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.Snapshot{}, false, nil
 	}
+	if err != nil {
+		return store.Snapshot{}, false, errGraphQLRead
+	}
+	return data, true, nil
+}
+
+func resolveGraphEntry(kind store.Kind, contentType string) func(graphField) (any, error) {
 	return func(field graphField) (any, error) {
 		read := field.read
+		view, err := read.view(field, store.PublishedView)
+		if err != nil {
+			return nil, err
+		}
 		locale, err := read.locale(field, localeSelection{})
 		if err != nil {
 			return nil, err
 		}
-		return read.node(kind, field.args["id"].(string), contentTypes, locale)
+		data, found, err := read.snapshot(view, kind, field.args["id"].(string))
+		if err != nil || !found || data.ContentType != contentType {
+			return nil, err
+		}
+		return graphNode{data: data, locale: locale, view: view}, nil
 	}
 }
 
-func graphLinkField(name string, kind store.Kind, contentTypes []string) graphResolve {
+func graphLinkField(typeName, name string, kind store.Kind, contentTypes []string) graphResolve {
+	source := graphLinkSource{typeName: typeName, field: graphName(name, false), kind: kind, contentTypes: contentTypes}
 	return func(field graphField) (any, error) {
 		read := field.read
 		parent := field.source.(graphNode)
+		view, err := read.view(field, parent.view)
+		if err != nil {
+			return nil, err
+		}
 		locale, err := read.locale(field, parent.locale)
 		if err != nil {
 			return nil, err
@@ -116,7 +196,7 @@ func graphLinkField(name string, kind store.Kind, contentTypes []string) graphRe
 		if id == "" {
 			return nil, nil
 		}
-		return read.node(kind, id, contentTypes, locale)
+		return graphLink{source: &source, id: id, parent: parent.data.ID, locale: locale, view: view}.follow(read)
 	}
 }
 
@@ -131,11 +211,19 @@ func graphLinkID(raw json.RawMessage, kind store.Kind) string {
 }
 
 // graphLinksField pages through an array of links in its stored order. Links
-// without a visible target keep their position and count toward the total.
-func graphLinksField(name string, kind store.Kind, contentTypes []string) graphResolve {
+// without a usable target keep their position and count toward the total.
+func graphLinksField(typeName, name string, kind store.Kind, contentTypes []string) graphResolve {
+	source := graphLinkSource{
+		typeName: typeName, field: graphName(name, false) + "Collection", kind: kind, contentTypes: contentTypes,
+	}
 	return func(field graphField) (any, error) {
+		read := field.read
 		parent := field.source.(graphNode)
-		locale, err := field.read.locale(field, parent.locale)
+		view, err := read.view(field, parent.view)
+		if err != nil {
+			return nil, err
+		}
+		locale, err := read.locale(field, parent.locale)
 		if err != nil {
 			return nil, err
 		}
@@ -150,7 +238,7 @@ func graphLinksField(name string, kind store.Kind, contentTypes []string) graphR
 		items := make([]any, len(page))
 		for i, element := range page {
 			if id := graphLinkID(element, kind); id != "" {
-				items[i] = graphLink{kind: kind, id: id, contentTypes: contentTypes, locale: locale}
+				items[i] = graphLink{source: &source, id: id, parent: parent.data.ID, locale: locale, view: view}
 			}
 		}
 		return graphCollection{total: len(links), skip: skip, limit: limit, items: items}, nil
@@ -244,6 +332,10 @@ func resolveGraphAssetURL(field graphField) (any, error) {
 func resolveGraphCollection(kind store.Kind, model seed.ContentType) func(graphField) (any, error) {
 	return func(field graphField) (any, error) {
 		read := field.read
+		view, err := read.view(field, store.PublishedView)
+		if err != nil {
+			return nil, err
+		}
 		locale, err := read.locale(field, localeSelection{})
 		if err != nil {
 			return nil, err
@@ -252,7 +344,7 @@ func resolveGraphCollection(kind store.Kind, model seed.ContentType) func(graphF
 		if err != nil {
 			return nil, err
 		}
-		resources, total, err := searchSnapshots(read.tx, store.PublishedView, read.scope, kind, query, read.catalog, locale)
+		resources, total, err := searchSnapshots(read.tx, view, read.scope, kind, query, read.catalog, locale)
 		if errors.Is(err, errInvalidSearch) {
 			return nil, err
 		}
@@ -261,7 +353,7 @@ func resolveGraphCollection(kind store.Kind, model seed.ContentType) func(graphF
 		}
 		items := make([]any, 0, len(resources))
 		for _, data := range resources {
-			items = append(items, graphNode{data: data, locale: locale})
+			items = append(items, graphNode{data: data, locale: locale, view: view})
 		}
 		return graphCollection{total: total, skip: query.skip, limit: query.limit, items: items}, nil
 	}

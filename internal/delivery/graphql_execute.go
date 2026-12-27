@@ -78,9 +78,9 @@ func (execution *graphExecution) object(typeName string, source any, selections 
 		args := field.ArgumentMap(execution.operation.Variables)
 		value, err := execution.resolve(typeName, field.Name, graphField{read: execution.read, source: source, args: args})
 		if err != nil {
-			execution.errors = append(execution.errors, gqlerror.WrapPath(fieldPath, err))
+			execution.report(field, fieldPath, err)
 		} else {
-			value = execution.complete(field.Definition.Type, value, field.Selections, fieldPath)
+			value = execution.complete(field.Definition.Type, value, field, fieldPath)
 		}
 		if execution.remaining < 0 {
 			return nil
@@ -94,6 +94,16 @@ func (execution *graphExecution) object(typeName string, source any, selections 
 		result[field.Alias] = value
 	}
 	return result
+}
+
+func (execution *graphExecution) report(field graphql.CollectedField, path ast.Path, err error) {
+	reported := gqlerror.WrapPath(path, err)
+	var broken *graphLinkError
+	if errors.As(err, &broken) {
+		reported.Locations = []gqlerror.Location{{Line: field.Position.Line, Column: field.Position.Column}}
+		reported.Extensions = broken.extensions()
+	}
+	execution.errors = append(execution.errors, reported)
 }
 
 // spend charges resolved fields, followed collection links and scalar list
@@ -111,14 +121,14 @@ func (execution *graphExecution) spend(cost int, path ast.Path) bool {
 	return true
 }
 
-func (execution *graphExecution) complete(typ *ast.Type, value any, selections ast.SelectionSet, path ast.Path) any {
+func (execution *graphExecution) complete(typ *ast.Type, value any, field graphql.CollectedField, path ast.Path) any {
 	if link, ok := value.(graphLink); ok {
 		if !execution.spend(1, path) {
 			return nil
 		}
 		var err error
-		if value, err = execution.read.node(link.kind, link.id, link.contentTypes, link.locale); err != nil {
-			execution.errors = append(execution.errors, gqlerror.WrapPath(path, err))
+		if value, err = link.follow(execution.read); err != nil {
+			execution.report(field, path, err)
 			return nil
 		}
 	}
@@ -130,13 +140,13 @@ func (execution *graphExecution) complete(typ *ast.Type, value any, selections a
 		return nil
 	}
 	if typ.Elem != nil {
-		if len(selections) == 0 && !execution.spend(reflected.Len(), path) {
+		if len(field.Selections) == 0 && !execution.spend(reflected.Len(), path) {
 			return nil
 		}
 		list := make([]any, reflected.Len())
 		for i := range list {
 			itemPath := append(slices.Clone(path), ast.PathIndex(i))
-			list[i] = execution.complete(typ.Elem, reflected.Index(i).Interface(), selections, itemPath)
+			list[i] = execution.complete(typ.Elem, reflected.Index(i).Interface(), field, itemPath)
 			if execution.remaining < 0 || (list[i] == nil && typ.Elem.NonNull) {
 				return nil
 			}
@@ -152,13 +162,13 @@ func (execution *graphExecution) complete(typ *ast.Type, value any, selections a
 		}
 		return integer
 	}
-	if len(selections) == 0 {
+	if len(field.Selections) == 0 {
 		return value
 	}
 	if definition := execution.schema.document.Types[name]; definition.IsAbstractType() {
 		name = execution.schema.entryNames[value.(graphNode).data.ContentType]
 	}
-	object := execution.object(name, value, selections, path)
+	object := execution.object(name, value, field.Selections, path)
 	if object == nil {
 		return nil
 	}

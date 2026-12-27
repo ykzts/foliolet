@@ -18,7 +18,8 @@ import (
 )
 
 // searchSeed has values that SQLite and encoding/json read differently: escaped
-// and invalid characters, and an entry beyond the nesting limit of SQLite.
+// and invalid characters, and an entry beyond the nesting limit of SQLite. The
+// ranks have several JSON notations of integers.
 var searchSeed = `{
 	"version": 1, "space": "fixtures", "environment": "main",
 	"locales": [
@@ -47,18 +48,18 @@ var searchSeed = `{
 			"featured": {"en-US": true}, "tags": {"en-US": ["go", "R\u0026D"]},
 			"next": {"en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "b"}}}}},
 		{"id": "b", "contentType": "article", "status": "published", "fields": {
-			"slug": {"en-US": "guide", "en-GB": null}, "rank": {"en-US": 10}, "score": {"en-US": 9.5},
+			"slug": {"en-US": "guide", "en-GB": null}, "rank": {"en-US": 1.0e1}, "score": {"en-US": 9.5},
 			"day.of-release": {"en-US": "2025-01-01T23:00:00-05:00"}, "featured": {"en-US": false}, "tags": {"en-US": []},
 			"next": {"en-US": {"sys": {"type": "Link", "linkType": "Entry", "id": "draft"}}}}},
 		{"id": "c", "contentType": "article", "status": "changed",
 			"fields": {"slug": {"en-US": "unpublished"}, "rank": {"en-US": 1}},
-			"publishedFields": {"slug": {"en-US": "R\u0026D <1>"}, "rank": {"en-US": 100, "en-GB": -5}}},
+			"publishedFields": {"slug": {"en-US": "R\u0026D <1>"}, "rank": {"en-US": 1E+2, "en-GB": -5.0}}},
 		{"id": "d", "contentType": "article", "status": "published", "fields": {
 			"slug": {"en-US": "\ud800"}, "code": {"en-US": 5}, "rank": {"en-US": "9"}}},
 		{"id": "deep", "contentType": "article", "status": "published", "fields": {
-			"slug": {"en-US": "deep", "en-GB": "guide"}, "rank": {"en-US": 11},
+			"slug": {"en-US": "deep", "en-GB": "guide"}, "rank": {"en-US": 11.0},
 			"data": {"en-US": ` + strings.Repeat("[", 1500) + strings.Repeat("]", 1500) + `}}},
-		{"id": "draft", "contentType": "article", "fields": {"slug": {"en-US": "guide"}, "rank": {"en-US": 9}}},
+		{"id": "draft", "contentType": "article", "fields": {"slug": {"en-US": "guide"}, "rank": {"en-US": 90e-1}}},
 		{"id": "z", "contentType": "other", "status": "published", "fields": {"slug": {"en-US": "guide", "en-GB": "manual"}}}
 	]
 }`
@@ -96,7 +97,7 @@ func eachStore(t *testing.T, test func(*testing.T, *store.Store, *seed.Seed)) {
 	for name, open := range map[string]func() (*store.Store, error){
 		"memory": func() (*store.Store, error) { return store.Open(t.Context(), fixture) },
 		"file": func() (*store.Store, error) {
-			return store.OpenFile(t.Context(), filepath.Join(directory, "foliolet.db"), false, fixture)
+			return store.OpenFile(t.Context(), filepath.Join(directory, "foliolet.db"), store.FileOptions{}, fixture)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -169,6 +170,7 @@ func TestSearchSelectsPublishedValues(t *testing.T) {
 			{"content_type=article&fields.code=5", 0, ""},
 
 			{"content_type=article&fields.rank=9", 1, "a"},
+			{"content_type=article&fields.rank[in]=10,11,100", 3, "b c deep"},
 			{"content_type=article&fields.rank[gt]=9", 3, "b c deep"},
 			{"content_type=article&fields.rank[lt]=9&locale=en-GB", 1, "c"},
 			{"content_type=article&fields.score[lt]=10", 1, "b"},

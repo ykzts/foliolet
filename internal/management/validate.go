@@ -1,11 +1,9 @@
 package management
 
 import (
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
-	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -34,6 +32,8 @@ type validationError struct {
 	Min      json.RawMessage   `json:"min,omitempty"`
 	Max      json.RawMessage   `json:"max,omitempty"`
 	Value    json.RawMessage   `json:"value,omitempty"`
+	// Conflicting links to the entries that already use a unique value.
+	Conflicting []*link `json:"conflicting,omitempty"`
 }
 
 func validationFailure(kind string, problems []validationError) error {
@@ -66,12 +66,17 @@ func validateEntryDraft(fields seed.Fields, model seed.ContentType) error {
 
 // validateEntry checks a whole draft before publication. It repeats the draft
 // checks because seeds and imported exports can contain any value.
-func validateEntry(entry seed.Resource, catalog store.Catalog) error {
+func validateEntry(tx *store.Tx, scope store.Scope, entry seed.Resource, catalog store.Catalog) error {
 	model, _ := findContentType(catalog, entry.ContentType)
+	storedProblems, err := checkStoredEntries(tx, scope, entry, model)
+	if err != nil {
+		return err
+	}
 	return validationFailure("ValidationFailed", slices.Concat(
 		checkFieldIDs(entry.Draft, model),
 		checkFieldValues(entry.Draft, model),
 		checkFieldConstraints(entry.Draft, model),
+		storedProblems,
 		checkRequiredFields(entry.Draft, model, catalog.Locales),
 	))
 }
@@ -145,37 +150,41 @@ func checkFieldValues(fields seed.Fields, model seed.ContentType) []validationEr
 	return problems
 }
 
-// checkFieldConstraints applies the supported validations of the content type.
-// It accepts null and values of the wrong type, which other checks handle.
-func checkFieldConstraints(fields seed.Fields, model seed.ContentType) []validationError {
-	var problems []validationError
+// visitConstraints calls visit for each value and each supported validation of
+// its field or, for array elements, of the items.
+func visitConstraints(fields seed.Fields, model seed.ContentType, visit func([]any, json.RawMessage, seed.Constraint)) {
 	for _, field := range model.Fields {
 		// Startup has rejected malformed validations.
-		constraints, _, _ := seed.Constraints(field.Type, field.Validations)
+		constraints, _, _ := field.Constraints()
 		var itemConstraints []seed.Constraint
 		if field.Type == "Array" && field.Items != nil {
-			itemConstraints, _, _ = seed.Constraints(field.Items.Type, field.Items.Validations)
+			itemConstraints, _, _ = field.Items.Constraints()
 		}
 		translations := fields[field.ID]
 		for _, code := range slices.Sorted(maps.Keys(translations)) {
 			path := []any{"fields", field.ID, code}
-			problems = append(problems, checkConstraints(path, translations[code], constraints)...)
+			for _, constraint := range constraints {
+				visit(path, translations[code], constraint)
+			}
 			if len(itemConstraints) == 0 {
 				continue
 			}
 			var elements []json.RawMessage
 			_ = json.Unmarshal(translations[code], &elements)
 			for i, element := range elements {
-				problems = append(problems, checkConstraints(within(path, i), element, itemConstraints)...)
+				for _, constraint := range itemConstraints {
+					visit(within(path, i), element, constraint)
+				}
 			}
 		}
 	}
-	return problems
 }
 
-func checkConstraints(path []any, value json.RawMessage, constraints []seed.Constraint) []validationError {
+// checkFieldConstraints applies the validations that depend only on the value.
+// It accepts null and values of the wrong type, which other checks handle.
+func checkFieldConstraints(fields seed.Fields, model seed.ContentType) []validationError {
 	var problems []validationError
-	for _, constraint := range constraints {
+	visitConstraints(fields, model, func(path []any, value json.RawMessage, constraint seed.Constraint) {
 		switch constraint.Rule {
 		case "size":
 			size, ok := sizeOf(value)
@@ -183,18 +192,118 @@ func checkConstraints(path []any, value json.RawMessage, constraints []seed.Cons
 				problems = append(problems, outsideLimits("size", "Size", path, value, constraint.Min, constraint.Max))
 			}
 		case "range":
-			if isNumber(value) && !withinLimits(string(value), constraint) {
+			if seed.IsNumber(value) && !withinLimits(string(value), constraint) {
 				problems = append(problems, outsideLimits("range", "Value", path, value, constraint.Min, constraint.Max))
 			}
 		case "in":
-			if (isString(value) || isNumber(value)) && !slices.ContainsFunc(constraint.Allowed, func(allowed json.RawMessage) bool {
+			if (isString(value) || seed.IsNumber(value)) && !slices.ContainsFunc(constraint.Allowed, func(allowed json.RawMessage) bool {
 				return equalScalars(value, allowed)
 			}) {
 				problems = append(problems, unexpectedValue(path, value, constraint.Allowed...))
 			}
+		case "regexp":
+			if isString(value) && !constraint.Pattern.MatchString(asString(value)) {
+				problems = append(problems, validationError{
+					Name: "regexp", Path: path, Value: value, Details: "Does not match " + constraint.Expression,
+				})
+			}
+		}
+	})
+	return problems
+}
+
+// checkStoredEntries applies the validations that depend on other entries. Like
+// checkFieldConstraints, it skips values of the wrong type.
+func checkStoredEntries(tx *store.Tx, scope store.Scope, entry seed.Resource, model seed.ContentType) ([]validationError, error) {
+	type typedLink struct {
+		path       []any
+		value      json.RawMessage
+		target     string
+		constraint seed.Constraint
+	}
+	var links []typedLink
+	var targets []string
+	var problems []validationError
+	var failure error
+	visitConstraints(entry.Draft, model, func(path []any, value json.RawMessage, constraint seed.Constraint) {
+		if failure != nil {
+			return
+		}
+		switch constraint.Rule {
+		case "unique":
+			var conflicting []*link
+			conflicting, failure = findConflicts(tx, scope, entry, path[1].(string), path[2].(string), value)
+			if len(conflicting) > 0 {
+				problems = append(problems, validationError{
+					Name: "unique", Path: path, Value: value, Conflicting: conflicting,
+					Details: "Same field value present in other entry",
+				})
+			}
+		case "linkContentType":
+			if target, ok := linkedEntry(value); ok {
+				links = append(links, typedLink{path, value, target, constraint})
+				targets = append(targets, target)
+			}
+		}
+	})
+	if failure != nil {
+		return nil, failure
+	}
+	contentTypes, err := tx.EntryContentTypes(scope, targets)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range links {
+		// The target can be missing. Drafts already have a content type.
+		contentType, found := contentTypes[item.target]
+		if !found || slices.Contains(item.constraint.ContentTypes, contentType) {
+			continue
+		}
+		problem := validationError{
+			Name: "linkContentType", Path: item.path, Value: item.value,
+			Details: fmt.Sprintf("The linked entry has the content type %q, expected one of: %s",
+				contentType, strings.Join(item.constraint.ContentTypes, ", ")),
+		}
+		for _, id := range item.constraint.ContentTypes {
+			problem.Expected = append(problem.Expected, jsonString(id))
+		}
+		problems = append(problems, problem)
+	}
+	return problems, nil
+}
+
+// findConflicts returns links to the other entries of the content type whose
+// published snapshot has the value in the same field and locale.
+func findConflicts(tx *store.Tx, scope store.Scope, entry seed.Resource, field, locale string, value json.RawMessage) ([]*link, error) {
+	search := store.Search{
+		View: store.PublishedView, ContentType: entry.ContentType,
+		Properties: []store.Property{{Field: field, Locales: []string{locale}}},
+	}
+	if isString(value) {
+		search.Equalities = []store.Equality{{Property: 0, Texts: []string{asString(value)}}}
+	} else if !seed.IsNumber(value) {
+		return nil, nil
+	}
+	candidates, err := tx.Search(scope, store.Entry, search)
+	if err != nil {
+		return nil, err
+	}
+	var conflicting []*link
+	for _, candidate := range candidates {
+		published := candidate.Values[0]
+		if candidate.ID != entry.ID && published.Valid && equalScalars(value, json.RawMessage(published.String)) {
+			conflicting = append(conflicting, resourceLink(string(store.Entry), candidate.ID))
 		}
 	}
-	return problems
+	return conflicting, nil
+}
+
+// linkedEntry returns the ID in a link to an entry.
+func linkedEntry(value json.RawMessage) (string, bool) {
+	object, _ := asObject(value)
+	sys, _ := asObject(object["sys"])
+	id := asString(sys["id"])
+	return id, asString(sys["type"]) == "Link" && asString(sys["linkType"]) == string(store.Entry) && id != ""
 }
 
 // sizeOf counts the characters of a string or the elements of an array.
@@ -208,15 +317,15 @@ func sizeOf(value json.RawMessage) (size int, ok bool) {
 }
 
 func withinLimits(literal string, constraint seed.Constraint) bool {
-	number := parseDecimal(literal)
-	return (constraint.Min == nil || number.compare(parseDecimal(string(constraint.Min))) >= 0) &&
-		(constraint.Max == nil || number.compare(parseDecimal(string(constraint.Max))) <= 0)
+	number := seed.ParseDecimal(literal)
+	return (constraint.Min == nil || number.Compare(seed.ParseDecimal(string(constraint.Min))) >= 0) &&
+		(constraint.Max == nil || number.Compare(seed.ParseDecimal(string(constraint.Max))) <= 0)
 }
 
 // equalScalars compares strings by content and numbers by value.
 func equalScalars(a, b json.RawMessage) bool {
-	if isNumber(a) && isNumber(b) {
-		return parseDecimal(string(a)) == parseDecimal(string(b))
+	if seed.IsNumber(a) && seed.IsNumber(b) {
+		return seed.ParseDecimal(string(a)) == seed.ParseDecimal(string(b))
 	}
 	return isString(a) && isString(b) && asString(a) == asString(b)
 }
@@ -268,60 +377,17 @@ func checkText(path []any, value json.RawMessage, fieldType string, limit int) [
 }
 
 func checkNumber(path []any, value json.RawMessage, fieldType string) []validationError {
-	if !isNumber(value) {
+	if !seed.IsNumber(value) {
 		return []validationError{typeMismatch(path, "value", fieldType, value)}
 	}
-	number := parseDecimal(string(value))
-	if fieldType == "Integer" && len(number.digits) > number.point {
+	number := seed.ParseDecimal(string(value))
+	if fieldType == "Integer" && !number.IsInteger() {
 		return []validationError{typeMismatch(path, "value", fieldType, value)}
 	}
-	if number.exceeds(maxNumber) {
+	if number.Exceeds(maxNumber) {
 		return []validationError{outOfRange(path, value, maxNumber)}
 	}
 	return nil
-}
-
-// decimal is the value sign * 0.<digits> * 10^point without leading or trailing
-// zeros in digits. All properties of zero are empty. Converting to a float64
-// would round values near a limit.
-type decimal struct {
-	sign   int
-	digits string
-	point  int
-}
-
-// parseDecimal expects the literal of a JSON number.
-func parseDecimal(literal string) decimal {
-	mantissa, exponent, _ := strings.Cut(strings.ToLower(strings.TrimPrefix(literal, "-")), "e")
-	whole, fraction, _ := strings.Cut(mantissa, ".")
-	// Atoi returns 0 without an exponent and the nearest int for a huge one.
-	// The clamp prevents an overflow below.
-	point, _ := strconv.Atoi(exponent)
-	point = min(max(point, math.MinInt32/2), math.MaxInt32/2) + len(whole)
-
-	digits := strings.TrimLeft(whole+fraction, "0")
-	if digits == "" {
-		return decimal{}
-	}
-	point -= len(whole+fraction) - len(digits)
-	sign := 1
-	if strings.HasPrefix(literal, "-") {
-		sign = -1
-	}
-	return decimal{sign: sign, digits: strings.TrimRight(digits, "0"), point: point}
-}
-
-func (number decimal) compare(other decimal) int {
-	if number.sign != other.sign {
-		return cmp.Compare(number.sign, other.sign)
-	}
-	return number.sign * cmp.Or(cmp.Compare(number.point, other.point), cmp.Compare(number.digits, other.digits))
-}
-
-// exceeds reports whether the magnitude is above the limit.
-func (number decimal) exceeds(limit int) bool {
-	number.sign *= number.sign
-	return number.compare(parseDecimal(strconv.Itoa(limit))) > 0
 }
 
 func checkLocation(path []any, value json.RawMessage) []validationError {
@@ -337,9 +403,9 @@ func checkLocation(path []any, value json.RawMessage) []validationError {
 		coordinate, found := location[axis.name]
 		if !found {
 			problems = append(problems, missingProperty(path, axis.name))
-		} else if !isNumber(coordinate) {
+		} else if !seed.IsNumber(coordinate) {
 			problems = append(problems, typeMismatch(within(path, axis.name), axis.name, "Number", coordinate))
-		} else if parseDecimal(string(coordinate)).exceeds(axis.limit) {
+		} else if seed.ParseDecimal(string(coordinate)).Exceeds(axis.limit) {
 			problems = append(problems, outOfRange(within(path, axis.name), coordinate, axis.limit))
 		}
 	}
@@ -477,8 +543,4 @@ func asString(value json.RawMessage) string {
 	var text string
 	_ = json.Unmarshal(value, &text)
 	return text
-}
-
-func isNumber(value json.RawMessage) bool {
-	return len(value) > 0 && (value[0] == '-' || (value[0] >= '0' && value[0] <= '9'))
 }

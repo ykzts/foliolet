@@ -9,13 +9,12 @@ import (
 
 func TestLoadExportMatchesNativeSeed(t *testing.T) {
 	root := filepath.Join("..", "..", "testdata")
-	const linkRule = `contentTypes[0] "article": field "related" items: validation "linkContentType" is not supported for type "Link"`
 	for _, tc := range []struct {
 		name     string
 		warnings []string
 	}{
-		{"management", []string{linkRule, `entries[1] "edited": version 7 has changes after published version 4`}},
-		{"delivery", []string{linkRule}},
+		{"management", []string{`entries[1] "edited": version 7 has changes after published version 4`}},
+		{"delivery", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			native, nativeWarnings, err := Load(filepath.Join(root, "seeds", "exported-"+tc.name))
@@ -29,7 +28,7 @@ func TestLoadExportMatchesNativeSeed(t *testing.T) {
 			if got, want := encodeSeed(t, imported), encodeSeed(t, native); got != want {
 				t.Errorf("imported fixture differs from the native fixture:\n got %s\nwant %s", got, want)
 			}
-			if len(nativeWarnings) != 1 || !strings.Contains(nativeWarnings[0], linkRule) {
+			if len(nativeWarnings) != 0 {
 				t.Errorf("unexpected warnings for the native fixture: %q", nativeWarnings)
 			}
 			if len(warnings) != len(tc.warnings) {

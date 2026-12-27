@@ -21,13 +21,20 @@ const (
 )
 
 // RegisterGraphQL serves the immutable startup model and executes each query
-// against a single transaction over the published Delivery data.
+// against a single transaction over the published Delivery data. It rejects
+// selections of drafts, because its clients can be on any site.
 func RegisterGraphQL(mux *http.ServeMux, database *store.Store, library *files.Library, fixture *seed.Seed) {
+	registerGraphQL(mux, database, library, fixture, anyOrigin, false)
+}
+
+// registerGraphQL lets queries select drafts if allowPreview is set. Fields
+// without a preview argument still read the published data.
+func registerGraphQL(mux *http.ServeMux, database *store.Store, library *files.Library, fixture *seed.Seed, origins originPolicy, allowPreview bool) {
 	scope := store.Scope{Space: fixture.Space, Environment: fixture.Environment}
 	catalog := store.Catalog{Locales: fixture.Locales, ContentTypes: fixture.ContentTypes}
 	schema, schemaErr := buildGraphQLSchema(catalog.ContentTypes)
 	handle := func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
+		origins.allow(w, r)
 		switch r.Method {
 		case http.MethodOptions:
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST")
@@ -67,7 +74,7 @@ func RegisterGraphQL(mux *http.ServeMux, database *store.Store, library *files.L
 		err = database.Transact(r.Context(), func(tx *store.Tx) error {
 			read := &graphRead{
 				tx: tx, scope: scope, catalog: catalog, library: library, assetBase: library.Base(r),
-				locales: make(map[string]localeSelection),
+				locales: make(map[string]localeSelection), allowPreview: allowPreview,
 			}
 			execution := graphExecution{schema: schema, operation: operation, read: read, remaining: maxGraphQLCost}
 			data := execution.object("Query", nil, operation.Operation.SelectionSet, nil)
@@ -96,7 +103,7 @@ func readGraphQLRequest(r *http.Request) (*graphRequest, int, error) {
 	}
 	for _, preview := range params["preview"] {
 		if preview != "false" {
-			return nil, http.StatusBadRequest, errGraphQLPreview
+			return nil, http.StatusBadRequest, errors.New("The preview query parameter is unsupported. Set the preview argument of a GraphQL field")
 		}
 	}
 

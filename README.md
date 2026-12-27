@@ -107,17 +107,22 @@ usable do change it. Startup fails and leaves the file unchanged in these cases.
 | File | With `--reset-database` |
 | --- | --- |
 | Created from a seed with different content, space, or environment | Replaced with the current seed |
-| Created with another schema version | Replaced with the current seed |
+| Created with [another schema version](#upgrade-with-a-database-file) | Replaced with the current seed |
 | Not created by Foliolet | Startup still fails |
 | In use by another process | Startup still fails |
 
+To keep the contents of a file from v0.1.2 or earlier,
+[upgrade it](#upgrade-with-a-database-file) instead.
+
 The digest includes the [validations](#custom-validations) of the content types.
 A file created from an export by a version that ignored them therefore needs
-`--reset-database` once.
+`--reset-database` once, or the export without them.
 
-Add `--reset-database` to a single start to discard the stored state. The
-[reset control](#local-test-controls) also replaces the contents of the file
-with the startup seed.
+Add `--reset-database` to a single start to discard the stored state and
+initialize the file from the seed again. This deletes all stored drafts and
+publications and invalidates [sync tokens](#synchronization). It cannot be
+undone. The [reset control](#local-test-controls) also replaces the contents of
+the file with the startup seed.
 
 Webhook jobs and delivery history last for one process. Queued events,
 scheduled retries, and remaining duplicates are dropped when the process stops
@@ -129,6 +134,75 @@ Webhook definitions also last for one process. Every start uses the current
 `--webhooks` file, which can differ from the previous one, and discards the
 definitions and changes made through the Management API. Run setup scripts
 again after a restart.
+
+### Upgrade with a database file
+
+A release opens only files with its own schema version, even if the seed is the
+same.
+
+| Release | Schema version |
+| --- | --- |
+| `v0.1.0` to `v0.1.2` | 2 |
+| `v0.1.3` | 3 |
+
+This affects you only if you pass `--database` with a file from a release with
+another schema version. Without `--database`, every process starts from the seed
+in memory, so there is no file to upgrade.
+
+If the versions differ, startup fails with an error like this and leaves the
+file unchanged.
+
+```text
+the database uses schema version 2, but this build requires version 3; back up the file and pass --upgrade-database to keep its contents, or pass --reset-database to replace them
+```
+
+Releases after `v0.1.3` can upgrade a file from schema version 2 to 3. `v0.1.3`
+itself cannot, and no other schema version can be upgraded.
+
+1. Stop the process that uses the file.
+2. Back up the file. If the last process was killed, `foliolet.db-journal` can
+   exist next to it. Copy it as well, to `foliolet-backup.db-journal`.
+
+   ```sh
+   cp foliolet.db foliolet-backup.db
+   ```
+
+3. Add `--upgrade-database` to a single start with the original seed or export.
+
+   ```sh
+   ./foliolet serve --seed testdata/seeds/populated --database foliolet.db --upgrade-database
+   ```
+
+The upgrade keeps drafts, published versions, version numbers, and publication
+history. The first synchronization returns the published entries and assets.
+Resources that were unpublished before the upgrade are not reported as deleted.
+As on every start, Webhook definitions come from `--webhooks`, and the event and
+delivery history is cleared.
+
+Later starts need no option. `--upgrade-database` has no effect on a file that is
+already upgraded, and creates a file that does not exist.
+
+The upgrade is a single transaction. If it fails or the process is killed, the
+file keeps its previous contents. Start again with the same command, or run the
+file with the earlier release. Earlier releases reject an upgraded file, so
+restore the backup to go back after a successful upgrade.
+
+If the seed digest does not match, startup fails and names the space and
+environment. Foliolet does not merge a changed seed with the stored edits, so
+restore the original seed. `v0.1.2` and earlier ignored the `validations` of an
+export. To keep edits based on such an export, remove every `validations`
+property of its content types from a copy, and pass that copy on this and every
+later start. The validations are then not enforced.
+
+If you do not upgrade the file, choose one of these options.
+
+- To start again from the seed, keep the original file and pass a path that does
+  not exist yet. The new file does not contain your edits.
+- To continue with the stored edits, run the original file with the binary or
+  image of a release that has the same schema version. Pass the same seed as
+  before.
+- To discard the stored edits, pass `--reset-database`. It replaces the contents
+  of the file with the seed and cannot be combined with `--upgrade-database`.
 
 ## Run the editorial example
 
@@ -157,7 +231,7 @@ environment `main`.
 | Area | Local support |
 | --- | --- |
 | Delivery | Published entries, asset metadata and local asset files, locale fallback, includes, filters, field selection, pagination and synchronization |
-| GraphQL | Published entry and asset queries, linked resources, filters, ordering and pagination |
+| GraphQL | Published entry and asset queries, drafts on the preview address, linked resources, filters, ordering and pagination |
 | Preview | Drafts of the same resources on a separate address, if enabled |
 | Management | Seeded catalog lookups, entry and asset metadata drafts, version checks, publish and unpublish |
 | Webhooks | Entry and asset subscriptions from a file or the Management API, optional retries and duplicates, and outcome checks |
@@ -202,9 +276,10 @@ These operators are available:
 
 | Fields | Operators |
 | --- | --- |
-| Symbol, Boolean | equality, `[ne]`, `[in]`, `[nin]`, `[exists]` |
-| Integer, Number, Date | the above, `[lt]`, `[lte]`, `[gt]`, `[gte]` |
-| Text | `[exists]` |
+| Symbol | equality, `[ne]`, `[in]`, `[nin]`, `[exists]`, `[match]` |
+| Boolean | equality, `[ne]`, `[in]`, `[nin]`, `[exists]` |
+| Integer, Number, Date | those of Boolean, `[lt]`, `[lte]`, `[gt]`, `[gte]` |
+| Text | `[exists]`, `[match]` |
 | Array of Symbol | equality, `[ne]`, `[in]`, `[nin]`, `[all]`, `[exists]` |
 | Other fields, including links and arrays of links | `[exists]` |
 | `sys.id` | equality, `[ne]`, `[in]`, `[nin]`, `[exists]` |
@@ -232,6 +307,7 @@ As in [Contentful](https://www.contentful.com/developers/docs/references/content
 
 Field comparisons use the values that the selected locale returns. When
 requesting `locale=*`, comparisons use the default locale.
+[Full-text search](#full-text-search-on-a-field) describes `[match]`.
 
 Entry collections can filter by a single Entry link on the source content
 type. Use `fields.<link>.sys.id` to compare the ID stored in the link. It
@@ -257,6 +333,11 @@ linked properties return `400 InvalidQuery`. Reference matching works with
 `include=0` and with selections that omit the link. The collection's `total`
 counts the matches before paging.
 
+A stored Integer can have any JSON notation of a number without a fraction, so
+`1`, `1.0`, and `1e0` are the same value in filters and sort orders. Responses
+return the stored notation unchanged. Integers in queries are plain digits with
+an optional sign.
+
 Dates in fields and queries are ISO 8601 and can omit the time, the seconds, or
 the zone, as in `2024-01-01`, `2024-01-01T10:00`, and `2024-01-01T10:00+09:00`.
 As in [Contentful](https://www.contentful.com/developers/docs/references/content-management-api/overview/),
@@ -272,9 +353,8 @@ Set `order=sys.id` to sort by ID alone.
 Set `order` to a comma-separated list of system fields and declared Symbol,
 Boolean, Integer, Number, or Date fields. Prefix a key with `-` for descending
 order. Missing sort values come last, and ID breaks ties.
-Value filters and sort keys on Text fields return `400 InvalidQuery`, even on
-queries with no matching entries. Full-text options (`query` and `[match]`)
-also return `400 InvalidQuery`.
+Value filters other than `[match]` and sort keys on Text fields return
+`400 InvalidQuery`, even on queries with no matching entries.
 
 `skip` defaults to 0 and `limit` defaults to 100, with a maximum of 1000.
 The collection's `total` counts matches before paging. Unsupported options
@@ -291,6 +371,42 @@ selected. An unknown property returns `400 InvalidQuery`, and so does
 `metadata`, which Foliolet does not serve.
 As in [Contentful](https://www.contentful.com/developers/docs/references/content-delivery-api/search-parameters/),
 reads of a single entry or asset ignore `select`.
+
+### Full-text search on a field
+
+Add `[match]` to a Symbol or Text field to search its words, as in
+`content_type=article&fields.title[match]=content`. The operator also works on
+the fields of a [linked entry](#delivery-api). It follows
+[Contentful's rules](https://www.contentful.com/developers/docs/references/content-delivery-api/search-parameters/).
+
+- Every search term must start a word of the field, in any order. `cat` finds
+  "Cats" and "caterpillar" but not "concatenate".
+- A phrase in double quotes finds the same whole words side by side.
+  `"my cat"` does not find "my caterpillar" or "cat, my". Phrases and other
+  terms can be combined, as in `"my cat" summer`.
+- Case does not matter. Terms with fewer than two characters are ignored.
+
+Only the requested field counts, in the locale and fallback that other filters
+use. An entry without a value in the field does not match. Search takes place
+before `total` and paging, and the field does not have to be in `select`.
+
+Words are runs of letters and digits, separated by white space, punctuation, or
+symbols. Foliolet does not reproduce Contentful's own tokenization, which can
+differ in these cases:
+
+- A term with punctuation inside, such as `lo-master` or a part of a URL, needs
+  its words side by side. Only the last one can be the start of a longer word.
+- Text without spaces, as in Japanese, is one word up to the next punctuation
+  mark. `コンテンツ` finds 「コンテンツ管理」, but `管理` does not. There is no
+  dictionary, so inflected forms, accents, kana types, and character widths all
+  count as different.
+- A double quote without a counterpart is punctuation.
+- A search without any term of two or more characters returns
+  `400 InvalidQuery`.
+
+`[match]` returns `400 InvalidQuery` for other fields, including Rich Text and
+arrays, and for system fields. The global `query` search over all fields is not
+supported and returns the same error.
 
 ### Synchronization
 
@@ -399,7 +515,8 @@ docker run --rm --read-only -p 127.0.0.1:8080:8080 -p 127.0.0.1:8081:8081 \
 
 The paths and the query options are those of the [Delivery API](#delivery-api),
 except for [synchronization](#synchronization), which Preview does not support.
-Links, locale fallback, filters, ordering, and paging use the drafts.
+Links, locale fallback, filters, ordering, and paging use the drafts. The same
+address also answers [GraphQL queries for drafts](#graphql-previews).
 
 | | Delivery | Preview |
 | --- | --- | --- |
@@ -445,8 +562,8 @@ curl -sS "$graphql" -H 'Content-Type: application/json' --data-binary @- <<'JSON
 JSON
 ```
 
-The detail query requests `second`, whose author link initially resolves to
-`null`.
+The detail query requests `second`, whose author does not exist yet. The response
+has the title, `null` for `author`, and an [error for the link](#partial-graphql-responses).
 
 ```sh
 curl -sS "$graphql/environments/main" -H 'Content-Type: application/json' --data-binary @- <<'JSON'
@@ -460,8 +577,9 @@ JSON
 
 Create and publish the missing author through Management, then rerun the
 detail query. The draft leaves `author` at `null` until publication, when
-`author.name` becomes `Ada`. The [reset control](#local-test-controls) restores
-the missing-link response. The commands use `jq` to extract the draft version.
+`author.name` becomes `Ada` and the error disappears. The
+[reset control](#local-test-controls) restores the missing-link response. The
+commands use `jq` to extract the draft version.
 
 ```sh
 author=http://127.0.0.1:8080/spaces/fixtures/environments/main/entries/missing
@@ -475,8 +593,8 @@ curl -fsS -X PUT "$author/published" \
 ```
 
 Array fields of the same model list an article's tags, related articles and
-image gallery. The links to `missing` and to the draft leave `null` in their
-positions.
+image gallery. The links to `missing` and to the drafts leave `null` in their
+positions and add an [error](#partial-graphql-responses) each.
 
 ```sh
 curl -sS "$graphql" -H 'Content-Type: application/json' --data-binary @- <<'JSON'
@@ -493,6 +611,109 @@ the same model.
 curl -sS --get "$graphql" --data-urlencode 'query={ article(id: "second") { unknownField } }'
 ```
 
+### Partial GraphQL responses
+
+A broken link does not fail the query. The response keeps status 200 and the
+available `data`, sets the link field to `null`, and adds one item to `errors` for
+each affected position. The detail query above returns this error.
+
+```json
+{
+  "message": "Query execution error. Link to entry 'missing' on field 'author' within type 'Article' cannot be resolved (linking entry 'second')",
+  "path": ["article", "author"],
+  "locations": [{"line": 1, "column": 66}],
+  "extensions": {
+    "contentful": {
+      "code": "UNRESOLVABLE_LINK",
+      "details": {
+        "type": "Article",
+        "field": "author",
+        "linkType": "Entry",
+        "linkId": "missing",
+        "linkingEntryId": "second"
+      }
+    }
+  }
+}
+```
+
+| Link field | `errors` item with the path of the field |
+| --- | --- |
+| Not set, or `null` in the selected locale | None |
+| Target missing or not published, unless [`preview`](#graphql-previews) selects its draft | `UNRESOLVABLE_LINK` |
+| Target found, but not one of the types in `linkContentType` | `UNEXPECTED_LINKED_CONTENT_TYPE` |
+
+To tell an unset field from a broken reference, look for an error whose `path`
+matches the `null` field. The path uses aliases and collection indexes, as in
+`["articleCollection", "items", 0, "author"]`, while `details.field` is always the
+name in the schema. For a link in an array, the path ends with its index in the
+returned page, as in `["article", "relatedCollection", "items", 1]`. Match on `code` and `details`, because the message can differ
+from Contentful's. Foliolet does not send Contentful's `requestId`. Clients that
+reject every response with `errors` need to accept partial data to read the rest.
+
+Root fields such as `article(id: "missing")` are lookups, not links. They return
+`null` without an error if the selected view has no entry of that type and ID.
+
+### GraphQL previews
+
+Start Foliolet with [`--preview-addr`](#preview-api) and send draft queries to
+that address, on the same GraphQL paths. There, `preview: true` on a resource or
+a collection selects the latest drafts, including those of unpublished
+resources. Without the argument, a query reads the published data, as it does on
+the Delivery address.
+
+```sh
+./foliolet serve --seed testdata/seeds/graphql --preview-addr 127.0.0.1:8081
+```
+
+A frontend can use one query for both cases. It only changes the address and a
+variable.
+
+```js
+const document = `
+  query ArticlePage($id: String!, $preview: Boolean!) {
+    article(id: $id, preview: $preview) {
+      title
+      author { name }
+      liveAuthor: author(preview: false) { name }
+    }
+    published: articleCollection(order: rank_DESC, limit: 3) { items { title } }
+  }
+`;
+
+async function articlePage(id, preview) {
+  const host = preview ? "127.0.0.1:8081" : "127.0.0.1:8080";
+  const response = await fetch(`http://${host}/content/v1/spaces/fixtures`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ query: document, variables: { id, preview } }),
+  });
+  const { data, errors } = await response.json();
+  // Broken links have this extension. The rest of the data is still usable.
+  const failure = errors?.find((error) => !error.extensions?.contentful);
+  if (failure) throw new Error(failure.message);
+  return data;
+}
+
+(await articlePage("draft", false)).article; // null
+(await articlePage("draft", true)).article.title; // "Draft"
+```
+
+- Linked resources inherit `preview` from the closest field that sets it.
+  `author` above follows `$preview`, `liveAuthor` is always the publication, and
+  `published` does not use drafts. All selections of a request read the same state
+  of the database.
+- A link whose target is not in the selected view returns `null` with an
+  [error](#partial-graphql-responses). `liveAuthor` therefore reports an author
+  that was never published.
+- Locale fallback, filters, ordering, `total`, links, and assets use the view that
+  their field selects. The default order of drafts is that of their last change.
+- The address authorizes drafts, not the token. On the Delivery address, which any
+  site can read, a field with `preview: true` is `null` and returns a GraphQL
+  error. The preview address accepts the same hosts and web pages as the REST
+  Preview API and returns `403` to others.
+- Queries do not publish anything, change versions, or send Webhooks.
+
 ### Supported GraphQL subset
 
 - Each model ID gives an object type such as `Article` and root fields such
@@ -505,11 +726,12 @@ curl -sS --get "$graphql" --data-urlencode 'query={ article(id: "second") { unkn
   Asset links. Add `"validations": [{"linkContentType": ["author"]}]` to
   a Link field to expose one declared target type directly. Other Entry links
   use the `Entry` interface with `sys` and inline fragments for model fields.
-  Missing, unpublished, and wrong-type targets return `null`. Assets expose
-  `sys.id`, `title`, `description`, and `url`, plus `asset` and `assetCollection`
-  root fields. Asset URLs expand local paths and use HTTPS for protocol-relative
-  URLs. Location, object, rich text, and cross-space references are omitted
-  from the schema.
+  Missing and wrong-type targets, and unpublished ones without `preview`, return
+  `null` with an [error](#partial-graphql-responses). Assets expose `sys.id`,
+  `title`, `description`, and `url`, plus `asset` and `assetCollection` root
+  fields. Asset URLs expand local paths and use HTTPS for protocol-relative URLs.
+  Location, object, rich text, and cross-space references are omitted from the
+  schema.
 - An array of symbols such as `tags` is a `[String]` that accepts `locale`. An
   array of links such as `related` becomes `relatedCollection`, which accepts
   `locale`, `preview`, `skip`, and `limit` with the same rules as the root
@@ -518,8 +740,8 @@ curl -sS --get "$graphql" --data-urlencode 'query={ article(id: "second") { unkn
   `ArticleCollection`. Several types give a union, as in `ArticleSourcesItem`.
   Without the validation, items use the `Entry` interface. Asset links use
   `AssetCollection`.
-- Link collections keep the stored order and duplicate links. Targets that a
-  single link would return as `null` are `null` in `items` and count toward
+- Link collections keep the stored order and duplicate links. Each broken link is
+  `null` in `items` with an [error](#partial-graphql-responses), and counts toward
   `total`. An unset or `null` array gives an empty collection for links and
   `null` for symbols. Link collections do not support `where` and `order`, and
   root collections cannot be filtered or ordered by array fields.
@@ -534,9 +756,11 @@ curl -sS --get "$graphql" --data-urlencode 'query={ article(id: "second") { unkn
   matches before pagination.
 - `locale` cascades from the root through linked resources and can be set on
   individual fields. Delivery's default locale and fallback rules apply,
-  including for filters and sort keys. Only published snapshots are visible.
-  `preview: true`, mutations, and subscriptions return GraphQL errors.
-  To read drafts, use the REST [Preview API](#preview-api).
+  including for filters and sort keys. Mutations and subscriptions return GraphQL
+  errors.
+- `preview` can be set on resources, collections, and links, but
+  `preview: true` requires the [preview address](#graphql-previews). A `preview`
+  URL parameter other than `false` returns `400`.
 
 ## Native seed format
 
@@ -796,7 +1020,9 @@ Drafts can leave out required fields. A null translation counts as missing.
 | `Array` | List of values that match `items` |
 
 A well-formed link can refer to a missing or draft resource, also when
-publishing. Delivery reports such a link as `notResolvable`.
+publishing. Delivery reports such a link as `notResolvable`. Only a
+[`linkContentType` rule](#linked-content-types) restricts the entries that a link
+can refer to.
 
 Undeclared parts of a minimal seed are not checked. A content type without
 `fields` accepts every field, and a field without a `type` or with a type that is
@@ -825,6 +1051,9 @@ The rules are the same for native seeds and imported exports.
 | `size` | `Symbol`, `Text`, `Array` | From `min` to `max` characters or array elements |
 | `range` | `Integer`, `Number` | From `min` to `max` |
 | `in` | `Symbol`, `Text`, `Integer`, `Number` | One of the listed values |
+| `regexp` | `Symbol`, `Text` | String with a match for the [`pattern`](#regular-expressions) and `flags` |
+| `unique` | `Symbol`, `Integer`, `Number`, but not in `items` | Value that [no other published entry has](#unique-values) |
+| `linkContentType` | `Link` to an entry | Link to an entry of one of the [listed content types](#linked-content-types) |
 
 Both limits are inclusive, and either can be omitted or null. The types apply to
 the field or, for rules in `items`, to each array element.
@@ -833,17 +1062,71 @@ Publishing checks every supplied value in every locale. Drafts can be saved with
 values that break a rule. Missing and null values pass, so add
 `"required": true` if a field needs a value. An empty string is a value of size 0.
 A rejected publication keeps the version and the published snapshot. The items of
-`details.errors` have the rule as their `name` and contain the `min` and `max` or
-the `expected` values.
+`details.errors` have the rule as their `name` and contain the `min` and `max`,
+the `expected` values, or the `conflicting` entries.
 
-Foliolet does not enforce other rules, such as `unique`, `regexp`, `dateRange`, and
-`linkContentType`, or a supported rule on another type. For each of them, a
-warning at startup names the content type and the field. A malformed `size`,
-`range`, or `in` rule on a supported type stops the startup.
+Foliolet does not enforce other rules, such as `prohibitRegexp`, `dateRange`, and
+`nodes`, or a supported rule on another type. For each of them, a warning at
+startup names the content type and the field. The same applies to a regular
+expression that is not supported. Any other malformed rule from the table stops
+the startup if it is on a supported type.
 
 Management reads of a content type return all rules as supplied, including those
 that are not enforced and the optional `message`. Error details do not contain the
 `message`.
+
+#### Unique values
+
+`{"unique": true}` compares a value with the published snapshots of all other
+entries of the same content type, in the same field and locale. Strings must be
+equal including case, and numbers by value. The same value can appear in another
+content type, field, or locale.
+
+A draft does not reserve its value. The published value of an entry stays in use
+until the entry is published with another value or unpublished. An entry can
+always be published again with its own value. If several entries compete for a
+value, the first publication succeeds. Entries that already share a value in a
+seed or an export stay published, but publishing one of them again fails.
+Contentful documents the check on publication within a content type. The
+separate check of each locale follows the
+[slug editor](https://github.com/contentful/field-editors) of its web app.
+
+#### Regular expressions
+
+The `pattern` uses JavaScript syntax and can match any part of the value. Add `^`
+and `$` to check the whole value. `flags` can be omitted or null.
+
+| Flags | Effect |
+| --- | --- |
+| `i`, `m`, `s` | As in JavaScript, except for the line ends below |
+| `u` | Allows `\u{…}` and `\p{…}` |
+| `g` | None |
+| Others | Not supported |
+
+Like [Contentful](https://www.contentful.com/help/fields/available-validations/regular-expression/),
+Foliolet matches with an RE2 engine. The differences to JavaScript are:
+
+- Matching always uses code points and Unicode case folding, as with the flag `u`.
+  `\b` and `\w` only recognize ASCII letters, digits, and `_`.
+- With the flag `m`, only a line feed ends a line for `^` and `$`.
+- Lookaheads, lookbehinds, backreferences, inline flags, and repeat counts above
+  1000 are not supported.
+- Escaped letters without a special meaning in JavaScript, such as `\A` or `\z`,
+  and class names such as `[[:alpha:]]` are not supported, because RE2 gives them
+  another meaning. The same applies to `\p{…}` without the flag `u` and to
+  `\P{…}` with the flag `i`.
+
+An unsupported or invalid expression is not enforced. The warning at startup
+contains the expression and the reason.
+
+#### Linked content types
+
+`linkContentType` lists the IDs of the accepted content types. Use it in `items`
+to check each link of an array. An empty list accepts every entry. The check
+applies to every existing target, including a draft, because its content type is
+already known. A link to a missing entry passes.
+[GraphQL](#partial-graphql-responses) also checks the rule when it reads a link,
+which covers seeded entries and targets that were created after the publication.
 
 ### Lists
 
@@ -1109,8 +1392,9 @@ docker run --rm --read-only -p 127.0.0.1:9090:9090 \
 [Release Please](https://github.com/googleapis/release-please) keeps a release
 pull request open for unreleased `feat`, `fix`, `perf`, `deps`, `revert`, and
 breaking changes on `main`. It updates `CHANGELOG.md` and
-`.release-please-manifest.json`. Merge it to publish the release. Do not create
-tags or releases by hand.
+`.release-please-manifest.json`. Complete the
+[release checklist](#release-checklist), then merge it to publish the release.
+Do not create tags or releases by hand.
 
 The first version is `v0.1.0`. Before `v1.0.0`, breaking changes increase the
 minor version, and all other changes, including features, increase the patch
@@ -1136,3 +1420,28 @@ settings, under Actions > General, a maintainer must enable "Allow GitHub Action
 to create and approve pull requests". GitHub does not start checks for changes
 made with that token, so the workflow starts CI and packaging on the release
 branch itself.
+
+### Release checklist
+
+Check these points before merging the release pull request.
+
+- [ ] CI and packaging pass on the release branch.
+- [ ] The schema versions of the previous release and `main` are compared.
+
+  ```sh
+  git fetch --tags origin main
+  git grep 'schemaVersion =' v0.1.3 origin/main -- internal/store/file.go
+  ```
+
+- [ ] A disposable database file that the previous release created and that
+  contains a local edit is opened with the new build and the same seed. The edit
+  is still there, or startup fails and leaves the file unchanged.
+- [ ] If the new build rejects the file, the release notes in the pull request
+  have a breaking change that links to the
+  [upgrade options](#upgrade-with-a-database-file), and the table there lists the
+  new schema version.
+
+Release Please creates this note from a `BREAKING CHANGE:` footer in the body of
+the pull request that changed the format. If the footer is missing, add a
+[commit override](https://github.com/googleapis/release-please#how-can-i-fix-release-notes)
+to that merged pull request and run Release Please again.

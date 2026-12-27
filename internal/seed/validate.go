@@ -1,7 +1,6 @@
 package seed
 
 import (
-	"encoding/json"
 	"fmt"
 	"maps"
 	"regexp"
@@ -91,11 +90,11 @@ func validateManifest(input manifest) (validationScope, error) {
 			}
 			fields[field.ID] = true
 			source := fmt.Sprintf("%s %q: field %q", path, contentType.ID, field.ID)
-			if err := scope.checkValidations(source, field.Type, field.Validations); err != nil {
+			if err := scope.checkValidations(source, field); err != nil {
 				return scope, err
 			}
 			if field.Items != nil {
-				if err := scope.checkValidations(source+" items", field.Items.Type, field.Items.Validations); err != nil {
+				if err := scope.checkValidations(source+" items", *field.Items); err != nil {
 					return scope, err
 				}
 			}
@@ -104,14 +103,15 @@ func validateManifest(input manifest) (validationScope, error) {
 	return scope, nil
 }
 
-func (scope *validationScope) checkValidations(source, fieldType string, validations []json.RawMessage) error {
-	_, unsupported, err := Constraints(fieldType, validations)
+func (scope *validationScope) checkValidations(source string, field interface {
+	Constraints() ([]Constraint, []string, error)
+}) error {
+	_, unsupported, err := field.Constraints()
 	if err != nil {
 		return fmt.Errorf("%s: %w", source, err)
 	}
-	for _, name := range unsupported {
-		scope.warnings = append(scope.warnings, fmt.Sprintf(
-			"%s: validation %q is not supported for type %q; publishing does not enforce it", source, name, fieldType))
+	for _, reason := range unsupported {
+		scope.warnings = append(scope.warnings, fmt.Sprintf("%s: %s; publishing does not enforce it", source, reason))
 	}
 	return nil
 }
