@@ -111,9 +111,12 @@ usable do change it. Startup fails and leaves the file unchanged in these cases.
 | Not created by Foliolet | Startup still fails |
 | In use by another process | Startup still fails |
 
+To keep the contents of a file from v0.1.2 or earlier,
+[upgrade it](#upgrade-a-database-file) instead.
+
 The digest includes the [validations](#custom-validations) of the content types.
 A file created from an export by a version that ignored them therefore needs
-`--reset-database` once.
+`--reset-database` once, or the export without them.
 
 Add `--reset-database` to a single start to discard the stored state. The
 [reset control](#local-test-controls) also replaces the contents of the file
@@ -129,6 +132,51 @@ Webhook definitions also last for one process. Every start uses the current
 `--webhooks` file, which can differ from the previous one, and discards the
 definitions and changes made through the Management API. Run setup scripts
 again after a restart.
+
+### Upgrade a database file
+
+v0.1.3 introduced schema version 3 for [synchronization](#synchronization).
+Files from v0.1.0 to v0.1.2 use version 2, and later versions reject them until
+you upgrade them explicitly. No other version can be upgraded.
+
+1. Stop the process that uses the file.
+2. Back up the file. If the last process was killed, `foliolet.db-journal` can
+   exist next to it. Copy it as well, to `foliolet-backup.db-journal`.
+
+   ```sh
+   cp foliolet.db foliolet-backup.db
+   ```
+
+3. Add `--upgrade-database` to a single start with the original seed or export.
+
+   ```sh
+   ./foliolet serve --seed testdata/seeds/populated --database foliolet.db --upgrade-database
+   ```
+
+The upgrade keeps drafts, published versions, version numbers, and publication
+history. The first synchronization returns the published entries and assets.
+Resources that were unpublished before the upgrade are not reported as deleted.
+As on every start, Webhook definitions come from `--webhooks`, and the event and
+delivery history is cleared.
+
+Later starts need no option. `--upgrade-database` has no effect on a file that is
+already upgraded, and creates a file that does not exist.
+
+The upgrade is a single transaction. If it fails or the process is killed, the
+file keeps its previous contents. Start again with the same command, or return
+to the earlier version. Earlier versions reject an upgraded file, so restore the
+backup to go back after a successful upgrade.
+
+If the seed digest does not match, startup fails and names the space and
+environment. Foliolet does not merge a changed seed with the stored edits, so
+restore the original seed. v0.1.2 and earlier ignored the `validations` of an
+export. To keep edits based on such an export, remove every `validations`
+property of its content types from a copy, and pass that copy on this and every
+later start. The validations are then not enforced.
+
+`--reset-database` is the destructive alternative. It discards all edits and
+publications, accepts any seed and schema version, and cannot be combined with
+`--upgrade-database`.
 
 ## Run the editorial example
 

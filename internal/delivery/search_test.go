@@ -96,7 +96,7 @@ func eachStore(t *testing.T, test func(*testing.T, *store.Store, *seed.Seed)) {
 	for name, open := range map[string]func() (*store.Store, error){
 		"memory": func() (*store.Store, error) { return store.Open(t.Context(), fixture) },
 		"file": func() (*store.Store, error) {
-			return store.OpenFile(t.Context(), filepath.Join(directory, "foliolet.db"), false, fixture)
+			return store.OpenFile(t.Context(), filepath.Join(directory, "foliolet.db"), store.FileOptions{}, fixture)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
