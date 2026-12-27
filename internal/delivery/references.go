@@ -118,9 +118,9 @@ func entryLinkID(raw string) string {
 	return link.Sys.ID
 }
 
-func (ref referencePlan) filter(tx *store.Tx, scope store.Scope, sources []store.Candidate) ([]store.Candidate, error) {
-	// Read the requested fields of the distinct published entries linked by
-	// the remaining candidates, in one search.
+func (ref referencePlan) filter(tx *store.Tx, view store.View, scope store.Scope, sources []store.Candidate) ([]store.Candidate, error) {
+	// Read the requested fields of the distinct entries linked by the
+	// remaining candidates, in one search of the same view.
 	targetIDs := make(map[string]bool)
 	for _, source := range sources {
 		if id, ok := ref.link.read(source); ok {
@@ -130,6 +130,7 @@ func (ref referencePlan) filter(tx *store.Tx, scope store.Scope, sources []store
 	if len(targetIDs) == 0 {
 		return sources[:0], nil
 	}
+	ref.search.View = view
 	ref.search.Equalities = append(ref.search.Equalities, store.Equality{
 		Property: ref.targetIDProperty, Texts: slices.Sorted(maps.Keys(targetIDs)),
 	})

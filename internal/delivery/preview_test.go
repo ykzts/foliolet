@@ -26,6 +26,7 @@ func TestPreviewSearchSelectsDraftValues(t *testing.T) {
 			{"content_type=article&fields.slug=unpublished", 1, "c"},
 			{"content_type=article&fields.slug=R%26D <1>", 0, ""},
 			{"content_type=article&fields.slug=guide&locale=en-GB", 2, "deep draft"},
+			{"content_type=article&fields.next.sys.contentType.sys.id=article&fields.next.fields.slug=guide", 2, "a b"},
 			{"content_type=article&order=-fields.rank", 6, "deep b a draft c d"},
 			{"content_type=article&order=-fields.rank&limit=2&skip=3", 6, "draft c"},
 		} {
