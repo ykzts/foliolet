@@ -158,6 +158,37 @@ test("Preview resolves locales, filters, order and pages against drafts", async 
   assert.equal(ids(await preview.getEntries())[0], "intro");
 });
 
+test("Preview reference filters use the drafts of linked entries", async (t) => {
+  const { delivery, management, preview } = await start(t, "reference-search");
+  const find = async (client, filters) => ids(await client.getEntries({
+    content_type: "article", order: "sys.id", "fields.author.sys.contentType.sys.id": "author", ...filters,
+  }));
+  const check = async (cases) => {
+    for (const [filters, published, drafts] of cases) {
+      assert.deepEqual(await find(delivery, filters), published, JSON.stringify(filters));
+      assert.deepEqual(await find(preview, filters), drafts, JSON.stringify(filters));
+    }
+  };
+
+  // The entry "ada" has unpublished edits, and "unpublished" is only a draft.
+  await check([
+    [{ "fields.author.fields.slug": "ada" }, ["ada-first", "ada-second"], ["draft-link"]],
+    [{ "fields.author.fields.slug": "ada-draft" }, [], ["ada-first", "ada-second"]],
+    [{ "fields.author.fields.slug": "ada-uk", locale: "en-GB" }, ["ada-first", "bea-story"], []],
+    [{ "fields.author.fields.slug": "ada-draft", locale: "en-GB" }, [], ["ada-first", "bea-story"]],
+    [{ "fields.author.fields.rank[exists]": false }, [], ["ada-first", "ada-second", "draft-link"]],
+    [{ "fields.author.fields.slug": "zed" }, [], []],
+  ]);
+
+  await management.entry.createWithId(
+    { entryId: "missing", contentTypeId: "author" }, { fields: { slug: { "en-US": "zed" } } },
+  );
+  await check([
+    [{ "fields.author.fields.slug": "zed" }, [], ["missing-link"]],
+    [{ "fields.author.fields.slug[ne]": "ada" }, ["bea-story"], ["ada-first", "ada-second", "bea-story", "missing-link"]],
+  ]);
+});
+
 test("Preview full-text search uses drafts and their locale fallback", async (t) => {
   const { delivery, preview } = await start(t, "text-search");
   const find = async (client, text, locale) => ids(await client.getEntries({

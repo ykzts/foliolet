@@ -506,7 +506,7 @@ func searchSnapshots(tx *store.Tx, view store.View, scope store.Scope, kind stor
 	}
 	candidates = slices.DeleteFunc(candidates, func(candidate store.Candidate) bool { return !plan.matches(candidate) })
 	for _, reference := range plan.references {
-		candidates, err = reference.filter(tx, scope, candidates)
+		candidates, err = reference.filter(tx, view, scope, candidates)
 		if err != nil {
 			return nil, 0, err
 		}

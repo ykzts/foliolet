@@ -326,7 +326,8 @@ two distinct reference fields and combine multiple target filters on each.
 Direct link ID filters do not count toward this limit. Both the link and
 target fields use the requested locale and its fallback. A missing or
 unpublished target fails a reference search even when the target filter uses
-`[ne]`, `[nin]`, or `[exists]=false`.
+`[ne]`, `[nin]`, or `[exists]=false`. The [Preview API](#preview-api) compares
+the drafts of the targets instead, whether they are published or not.
 
 Arrays of links, Asset links, paths through multiple links, and ordering by
 linked properties return `400 InvalidQuery`. Reference matching works with
