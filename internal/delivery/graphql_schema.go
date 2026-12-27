@@ -19,6 +19,10 @@ type graphSchema struct {
 
 type graphResolve func(graphField) (any, error)
 
+// graphDeferred resolves a list item during completion, so that its error has
+// the path of the item and its read counts toward the field limit.
+type graphDeferred func() (any, error)
+
 type graphField struct {
 	read   *graphRead
 	source any
@@ -44,6 +48,7 @@ func buildGraphQLSchema(models []seed.ContentType) (*graphSchema, error) {
 	var types, root strings.Builder
 	types.WriteString(`
 		scalar DateTime
+		scalar JSON
 		type Sys { id: String! }
 		interface Entry { sys: Sys! }
 		input SysFilter { id: String }
@@ -71,8 +76,9 @@ func buildGraphQLSchema(models []seed.ContentType) (*graphSchema, error) {
 		fmt.Fprintf(&types, "type %s implements Entry { sys: Sys!\n", name)
 		fields := map[string]graphResolve{"sys": resolveGraphSys}
 		names := map[string]string{"sys": "the built-in sys field"}
+		var richText []string
 		for _, field := range model.Fields {
-			output, args, resolve := schema.modelField(field)
+			output, args, resolve := schema.modelField(name, field)
 			if resolve == nil {
 				continue
 			}
@@ -85,10 +91,16 @@ func buildGraphQLSchema(models []seed.ContentType) (*graphSchema, error) {
 			}
 			names[fieldName] = fmt.Sprintf("field %q", field.ID)
 			fields[fieldName] = resolve
+			if field.Type == "RichText" {
+				richText = append(richText, output)
+			}
 			fmt.Fprintf(&types, "%s(%s): %s\n", fieldName, args, output)
 		}
 		types.WriteString("}\n")
 		schema.resolvers[name] = fields
+		for _, typeName := range richText {
+			schema.addRichText(&types, typeName)
+		}
 
 		rootName := graphName(model.ID, false)
 		for _, field := range []string{rootName, rootName + "Collection"} {
@@ -124,7 +136,7 @@ func graphName(id string, upper bool) string {
 	return strings.Join(words, "")
 }
 
-func (schema *graphSchema) modelField(field seed.FieldDefinition) (string, string, graphResolve) {
+func (schema *graphSchema) modelField(owner string, field seed.FieldDefinition) (string, string, graphResolve) {
 	const locale = "locale: String"
 	const link = locale + ", preview: Boolean"
 	switch {
@@ -135,6 +147,8 @@ func (schema *graphSchema) modelField(field seed.FieldDefinition) (string, strin
 			return schema.entryNames[target], link, graphLinkField(field.ID, store.Entry, target)
 		}
 		return "Entry", link, graphLinkField(field.ID, store.Entry, "")
+	case field.Type == "RichText":
+		return owner + graphName(field.ID, true), locale, graphRichTextField(field.ID, owner)
 	case field.Type == "Text":
 		return "String", locale, graphScalarField(field.ID, stringValue)
 	default:

@@ -28,6 +28,7 @@ func TestGraphQLSchemaNames(t *testing.T) {
 		{"built-in root", []seed.ContentType{{ID: "asset"}}, "asset"},
 		{"collection root", []seed.ContentType{{ID: "article"}, {ID: "article-collection"}}, "articleCollection"},
 		{"generated type", []seed.ContentType{{ID: "article"}, {ID: "article-filter"}}, "ArticleFilter"},
+		{"rich text type", []seed.ContentType{{ID: "article", Fields: []seed.FieldDefinition{{ID: "body", Type: "RichText"}}}, {ID: "article-body"}}, "ArticleBody"},
 		{"built-in field", []seed.ContentType{{ID: "article", Fields: []seed.FieldDefinition{{ID: "sys", Type: "Symbol"}}}}, "sys"},
 		{"invalid field", []seed.ContentType{{ID: "article", Fields: []seed.FieldDefinition{{ID: "1title", Type: "Symbol"}}}}, "1title"},
 	} {

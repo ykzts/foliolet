@@ -67,12 +67,9 @@ func (execution *graphExecution) object(typeName string, source any, selections 
 	result := make(map[string]any, len(fields))
 	for _, field := range fields {
 		fieldPath := append(slices.Clone(path), ast.PathName(field.Alias))
-		if execution.remaining == 0 {
-			execution.remaining = -1
-			execution.errors = append(execution.errors, gqlerror.ErrorPathf(fieldPath, "GraphQL operation exceeded its field limit"))
+		if !execution.spend(fieldPath) {
 			return nil
 		}
-		execution.remaining--
 		if field.Name == "__typename" {
 			result[field.Alias] = typeName
 			continue
@@ -81,7 +78,7 @@ func (execution *graphExecution) object(typeName string, source any, selections 
 		args := field.ArgumentMap(execution.operation.Variables)
 		value, err := execution.resolve(typeName, field.Name, graphField{read: execution.read, source: source, args: args})
 		if err != nil {
-			execution.errors = append(execution.errors, gqlerror.WrapPath(fieldPath, err))
+			execution.fail(fieldPath, err)
 		} else {
 			value = execution.complete(field.Definition.Type, value, field.Selections, fieldPath)
 		}
@@ -99,7 +96,36 @@ func (execution *graphExecution) object(typeName string, source any, selections 
 	return result
 }
 
+func (execution *graphExecution) spend(path ast.Path) bool {
+	if execution.remaining == 0 {
+		execution.remaining = -1
+		execution.errors = append(execution.errors, gqlerror.ErrorPathf(path, "GraphQL operation exceeded its field limit"))
+		return false
+	}
+	execution.remaining--
+	return true
+}
+
+func (execution *graphExecution) fail(path ast.Path, err error) {
+	graphErr, ok := err.(*gqlerror.Error)
+	if !ok {
+		graphErr = gqlerror.Wrap(err)
+	}
+	graphErr.Path = path
+	execution.errors = append(execution.errors, graphErr)
+}
+
 func (execution *graphExecution) complete(typ *ast.Type, value any, selections ast.SelectionSet, path ast.Path) any {
+	if resolve, ok := value.(graphDeferred); ok {
+		if !execution.spend(path) {
+			return nil
+		}
+		var err error
+		if value, err = resolve(); err != nil {
+			execution.fail(path, err)
+			return nil
+		}
+	}
 	if value == nil {
 		return nil
 	}
