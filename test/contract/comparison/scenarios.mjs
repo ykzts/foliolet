@@ -105,6 +105,13 @@ async function compareEntries({ read, readDraft, write }, { type, ids, fields, p
   await list("page after the last entry", { limit: 2, skip: 10 });
   await list("empty page", { limit: 0 });
   await list("ordered by ID", { order: "sys.id" });
+  await list("select metadata", { order: "sys.id", select: "sys.id,metadata" });
+  await list("select tags", { order: "sys.id", select: "sys.id,metadata.tags" });
+  await list("select concepts", { order: "sys.id", select: "sys.id,metadata.concepts" });
+  await list("select without metadata", { order: "sys.id", select: "sys.id,fields.title" });
+  await read("list, select metadata without a content type", (client) => (
+    client.readEntries({ "sys.id": ids.alpha, select: "metadata" })
+  ));
   await list("ordered by a field with ties and a missing value", { order: "fields.rank" });
   await list("descending order by the same field", { order: "-fields.rank" });
 

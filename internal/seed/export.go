@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+
+	"github.com/ykzts/foliolet/internal/metadata"
 )
 
 // exportDocument lists the parts of a contentful-export file that Foliolet
@@ -49,8 +51,9 @@ type exportContentType struct {
 }
 
 type exportResource struct {
-	Sys    exportResourceSys `json:"sys"`
-	Fields Fields            `json:"fields"`
+	Sys      exportResourceSys `json:"sys"`
+	Fields   Fields            `json:"fields"`
+	Metadata metadata.Resource `json:"metadata"`
 }
 
 type exportResourceSys struct {
@@ -126,6 +129,9 @@ func LoadExport(path string, checkDownload func(name string) error) (*Seed, []st
 			if resource.Sys.ArchivedVersion != nil {
 				warn("%s %q: skipped because it is archived", source, resource.Sys.ID)
 				continue
+			}
+			if tags, concepts := len(resource.Metadata.Tags), len(resource.Metadata.Concepts); tags > 0 || concepts > 0 {
+				warn("%s %q: dropped metadata assignments (tags: %d, concepts: %d)", source, resource.Sys.ID, tags, concepts)
 			}
 			document, ambiguity := resource.document()
 			if ambiguity != "" {
