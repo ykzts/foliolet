@@ -13,9 +13,9 @@ import (
 	"github.com/ykzts/foliolet/internal/seed"
 )
 
-// filesSchema is created on demand, because it is not part of schema version 3
-// as of its release. Earlier releases open a file with this table and ignore
-// it. They delete catalogs during a reset, so the table must not refer to them.
+// filesSchema is created on demand, so that an upgraded file receives it as
+// well. A reset deletes catalogs but keeps the files, so the table must not
+// refer to them.
 const filesSchema = `
 CREATE TABLE IF NOT EXISTS asset_files (
 	space TEXT NOT NULL,

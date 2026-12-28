@@ -20,7 +20,7 @@ func TestUpgradeKeepsResourcesAndStartsSynchronization(t *testing.T) {
 	fixture := loadUpgradeSeed(t)
 	fixture.Webhooks = []seed.Webhook{{ID: "current", Name: "current"}}
 	scope := Scope{Space: fixture.Space, Environment: fixture.Environment}
-	path := writeVersion2File(t, "")
+	path := writeReleasedFile(t, "v0.1.2", "")
 	stored := readTable(t, path, "resources")
 	if len(stored) != 7 || len(readTable(t, path, "events")) == 0 || len(readTable(t, path, "deliveries")) == 0 {
 		t.Fatal("expected resources, events, and deliveries in the original file")
@@ -88,12 +88,39 @@ func TestUpgradeKeepsResourcesAndStartsSynchronization(t *testing.T) {
 	closeStore(t, db)
 }
 
+func TestUpgradeKeepsSynchronizationState(t *testing.T) {
+	fixture := loadUpgradeSeed(t)
+	scope := Scope{Space: fixture.Space, Environment: fixture.Environment}
+	path := writeReleasedFile(t, "v0.1.4", "")
+	resources, changes := readTable(t, path, "resources"), readTable(t, path, "changes")
+	keys := readTable(t, path, "(SELECT sync_key FROM catalogs)")
+
+	db := openUpgraded(t, path, fixture)
+	if err := db.Transact(t.Context(), func(tx *Tx) error {
+		catalog, err := tx.Catalog(scope)
+		if !reflect.DeepEqual(catalog, Catalog{Locales: fixture.Locales, ContentTypes: fixture.ContentTypes}) {
+			t.Errorf("unexpected upgraded catalog %+v", catalog)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	closeStore(t, db)
+	for table, want := range map[string][]string{
+		"resources": resources, "changes": changes, "(SELECT sync_key FROM catalogs)": keys,
+	} {
+		if got := readTable(t, path, table); len(got) == 0 || !reflect.DeepEqual(got, want) {
+			t.Errorf("the upgrade changed %s from %v to %v", table, want, got)
+		}
+	}
+	closeStore(t, openFile(t, path, false, fixture))
+}
+
 // The upgrade cannot leave out the default of a new column. Everything else has
 // to match, so that later versions can treat both kinds of files alike.
 func TestUpgradedSchemaMatchesNewFile(t *testing.T) {
 	fixture := loadUpgradeSeed(t)
-	upgraded, created := writeVersion2File(t, ""), filepath.Join(t.TempDir(), "new.db")
-	closeStore(t, openUpgraded(t, upgraded, fixture))
+	created := filepath.Join(t.TempDir(), "new.db")
 	closeStore(t, openFile(t, created, false, fixture))
 
 	const columns = `(SELECT tables.name AS "table", columns.cid, columns.name, columns.type, columns."notnull", columns.pk
@@ -101,9 +128,16 @@ func TestUpgradedSchemaMatchesNewFile(t *testing.T) {
 	const constraints = `(SELECT tables.name AS "table", tables.wr, tables.strict, keys."from", keys."table", keys."to", indexes.name, indexes."unique"
 		FROM pragma_table_list AS tables LEFT JOIN pragma_foreign_key_list(tables.name) AS keys
 			LEFT JOIN pragma_index_list(tables.name) AS indexes ORDER BY 1, 4, 7)`
-	for _, table := range []string{columns, constraints, "pragma_application_id", "pragma_user_version", "pragma_foreign_key_check", "pragma_integrity_check"} {
-		if got, want := readTable(t, upgraded, table), readTable(t, created, table); !reflect.DeepEqual(got, want) {
-			t.Errorf("%s:\ngot  %v\nwant %v", table, got, want)
+	for _, release := range []string{"v0.1.2", "v0.1.4"} {
+		upgraded := writeReleasedFile(t, release, "")
+		closeStore(t, openUpgraded(t, upgraded, fixture))
+		for _, table := range []string{
+			columns, constraints, "content_types",
+			"pragma_application_id", "pragma_user_version", "pragma_foreign_key_check", "pragma_integrity_check",
+		} {
+			if got, want := readTable(t, upgraded, table), readTable(t, created, table); !reflect.DeepEqual(got, want) {
+				t.Errorf("%s of %s:\ngot  %v\nwant %v", table, release, got, want)
+			}
 		}
 	}
 }
@@ -118,29 +152,33 @@ func TestRejectedUpgradeLeavesTheFileUnchanged(t *testing.T) {
 
 	for _, tc := range []struct {
 		name       string
+		release    string
 		alter      string
 		options    FileOptions
 		fixtures   []*seed.Seed
 		diagnostic string
 	}{
-		{"without the option", "", FileOptions{}, []*seed.Seed{fixture}, "pass --upgrade-database to keep"},
-		{"seed content", "", upgrade, []*seed.Seed{changed}, `different seed for space "fixtures" and environment "main"`},
-		{"seed scope", "", upgrade, []*seed.Seed{&moved}, "different seed"},
-		{"additional seed", "", upgrade, []*seed.Seed{fixture, &moved}, "does not contain every seed"},
-		{"earlier version", "PRAGMA user_version = 1", upgrade, []*seed.Seed{fixture}, "schema version 1"},
-		{"later version", "PRAGMA user_version = 99", upgrade, []*seed.Seed{fixture}, "schema version 99"},
-		{"application", "PRAGMA application_id = 1", upgrade, []*seed.Seed{fixture}, "not a Foliolet database"},
-		{"failure during the upgrade", "CREATE TABLE changes (id)", upgrade, []*seed.Seed{fixture}, "upgrade SQLite schema"},
-		{"failure after the upgrade", "DROP TABLE webhooks", upgrade, []*seed.Seed{fixture}, "clear webhooks"},
+		{"without the option", "v0.1.2", "", FileOptions{}, []*seed.Seed{fixture}, "pass --upgrade-database to keep"},
+		{"seed content", "v0.1.2", "", upgrade, []*seed.Seed{changed}, `different seed for space "fixtures" and environment "main"`},
+		{"seed scope", "v0.1.2", "", upgrade, []*seed.Seed{&moved}, "different seed"},
+		{"additional seed", "v0.1.2", "", upgrade, []*seed.Seed{fixture, &moved}, "does not contain every seed"},
+		{"earlier version", "v0.1.2", "PRAGMA user_version = 1", upgrade, []*seed.Seed{fixture}, "schema version 1"},
+		{"later version", "v0.1.2", "PRAGMA user_version = 99", upgrade, []*seed.Seed{fixture}, "schema version 99"},
+		{"application", "v0.1.2", "PRAGMA application_id = 1", upgrade, []*seed.Seed{fixture}, "not a Foliolet database"},
+		{"failure during the upgrade", "v0.1.2", "CREATE TABLE changes (id)", upgrade, []*seed.Seed{fixture}, "upgrade SQLite schema"},
+		{"failure after the upgrade", "v0.1.2", "DROP TABLE webhooks", upgrade, []*seed.Seed{fixture}, "clear webhooks"},
+		{"schema 3 without the option", "v0.1.4", "", FileOptions{}, []*seed.Seed{fixture}, "schema version 3, but this build requires version 4"},
+		{"schema 3 seed content", "v0.1.4", "", upgrade, []*seed.Seed{changed}, "different seed"},
+		{"failure during the upgrade of schema 3", "v0.1.4", "CREATE TABLE content_types (id)", upgrade, []*seed.Seed{fixture}, "upgrade SQLite schema"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			path := writeVersion2File(t, tc.alter)
+			path := writeReleasedFile(t, tc.release, tc.alter)
 			checkRejected(t, path, tc.options, tc.diagnostic, tc.fixtures...)
 		})
 	}
 
 	t.Run("in use", func(t *testing.T) {
-		path := writeVersion2File(t, "")
+		path := writeReleasedFile(t, "v0.1.2", "")
 		dsn, err := fileDSN(path, "rw")
 		if err != nil {
 			t.Fatal(err)
@@ -158,7 +196,7 @@ func TestRejectedUpgradeLeavesTheFileUnchanged(t *testing.T) {
 // A copy of the files during the transaction is what a killed process leaves.
 func TestInterruptedUpgradeIsRecoverable(t *testing.T) {
 	fixture := loadUpgradeSeed(t)
-	path := writeVersion2File(t, "")
+	path := writeReleasedFile(t, "v0.1.2", "")
 	original, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -221,10 +259,10 @@ func loadUpgradeSeed(t *testing.T) *seed.Seed {
 	return fixture
 }
 
-// writeVersion2File restores the database of v0.1.2 and alters it.
-func writeVersion2File(t *testing.T, alter string) string {
+// writeReleasedFile restores the database that a release wrote and alters it.
+func writeReleasedFile(t *testing.T, release, alter string) string {
 	t.Helper()
-	dump, err := os.ReadFile(filepath.Join("..", "..", "testdata", "upgrades", "v0.1.2", "database.sql"))
+	dump, err := os.ReadFile(filepath.Join("..", "..", "testdata", "upgrades", release, "database.sql"))
 	if err != nil {
 		t.Fatal(err)
 	}

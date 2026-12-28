@@ -36,6 +36,7 @@ with an explicit projection when the raw and SDK representations differ.
 | Browser access | Cross-origin reads, errors, preflights for the headers that the Delivery SDK sends, and no access to other APIs | Implemented |
 | Preview | Creation, draft edits, publication, unpublication, deletion, and reset next to Delivery, linked drafts and assets, locales, filters, ordering, paging, local files, no Webhooks, and rejected sites | Implemented |
 | Management entries | Space, environment, and content type lookups; create, read, update, and delete drafts; reject stale writes | Implemented |
+| Content types | Creation with both ID modes, activation, publication and reads through Delivery, Preview, and GraphQL, drafts without effect, paging, stale writes, unchanged state after a rejection, omitted and deleted fields with their values, deactivation and deletion, restart, reset, and no Webhooks | Implemented |
 | Management assets | Metadata edits, stale writes, publication through a linked entry, tombstones, reset, separate ID namespaces, rejected uploads, and no image requests | Implemented |
 | Local asset files | URLs through both SDKs and a linked asset, HEAD, ranges, other origins, unlisted paths, edits, Webhook payloads, restart, reset, configured directory and address, and startup errors | Implemented |
 | Management lists | Paging through more than 100 entries, assets, and webhook definitions, content type filters, and rejected options | Implemented |
@@ -47,7 +48,7 @@ with an explicit projection when the raw and SDK representations differ.
 | Webhook retries | Recovery after 500 and 429, exhausted retries, a non-retryable 400, timeout, duplicate success, and reset between attempts | Implemented |
 | Webhook signatures | `verifyRequest` of the official toolkit with non-ASCII bodies, query strings, changed parts, wrong and replaced secrets, retries, duplicates, and redirects, secret management, reset, restart, malformed secrets, and output without the secret | Implemented |
 | Webhook definitions | Registration, topic and environment matching, deactivation, stale updates, deletion, queued events, reset, and rejected features | Implemented |
-| Database file | First start, restart after edits, different seed, startup and runtime reset, upgrade of a v0.1.2 file with a subsequent synchronization, concurrent use, discarded webhook jobs and definitions, and default in-memory state | Implemented |
+| Database file | First start, restart after edits, different seed, startup and runtime reset, upgrade of v0.1.2 and v0.1.4 files with a subsequent synchronization, concurrent use, discarded webhook jobs and definitions, and default in-memory state | Implemented |
 | Database file without a seed | Edits through every API after a restart, rejected reset, unsuitable files and options that change nothing, unavailable and moved local asset files, and files from an earlier release | Implemented |
 | Local controls | Event-specific wait, timeout, reset during delivery with failing readiness, and independent processes | Implemented |
 | Contentful export import | Native and imported Delivery and Management reads, reset, inactive exported webhooks, and downloaded asset files with their locales, escaped names, database restart, and warnings for unusable files | Implemented |

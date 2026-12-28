@@ -225,3 +225,31 @@ test("a database file of v0.1.2 keeps its contents after an explicit upgrade", a
   assert.deepEqual(ids(delta.deletedEntries), ["untouched"]);
   assert.deepEqual(delta.deletedAssets, []);
 });
+
+test("a database file of v0.1.4 keeps its contents and sync state after an explicit upgrade", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "foliolet-upgrade-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const upgrades = new URL("../../testdata/upgrades/", import.meta.url);
+  const databaseFile = join(directory, "state.db");
+  const original = new DatabaseSync(databaseFile);
+  original.exec(await readFile(new URL("v0.1.4/database.sql", upgrades), "utf8"));
+  original.close();
+  const options = { seedDirectory: fileURLToPath(new URL("v0.1.2/seed/", upgrades)), databaseFile };
+
+  await assert.rejects(startFoliolet(t, options), /schema version 3.*--upgrade-database/);
+  let server = await startFoliolet(t, { ...options, upgradeDatabase: true });
+  let { management, delivery } = createClients(server.baseURL);
+  const initial = await delivery.withoutLinkResolution.sync({ initial: true, type: "Deletion" });
+  assert.deepEqual(initial.deletedEntries.map((item) => item.sys.id), ["removed"]);
+  assert.deepEqual(initial.deletedAssets.map((item) => item.sys.id), ["removed-image"]);
+  assert.equal((await management.entry.get({ entryId: "edited" })).fields.title["en-US"], "Unpublished edit");
+  const article = await management.contentType.get({ contentTypeId: "article" });
+  const updated = await management.contentType.update({ contentTypeId: "article" }, { ...article, name: "Page" });
+  const activated = await management.contentType.publish({ contentTypeId: "article" }, updated);
+  await server.stop();
+
+  server = await startFoliolet(t, options);
+  ({ management, delivery } = createClients(server.baseURL));
+  assert.deepEqual(await management.contentType.get({ contentTypeId: "article" }), activated);
+  assert.equal((await delivery.getEntry("edited")).fields.title, "Published locally");
+});

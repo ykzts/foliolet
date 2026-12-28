@@ -26,7 +26,7 @@ const (
 	// A new seed property that is omitted when empty does not require this. The
 	// seed digest rejects files whose seed has the property. Without a seed, such
 	// a file opens and lacks the property.
-	schemaVersion = 3
+	schemaVersion = 4
 )
 
 // FileOptions permits OpenFile to change what an existing database stores.
@@ -34,7 +34,7 @@ type FileOptions struct {
 	// Reset replaces the contents of any database created by Foliolet with the
 	// fixtures. It takes precedence over Upgrade.
 	Reset bool
-	// Upgrade converts a database of the upgradable version and keeps its
+	// Upgrade converts a database of an upgradable version and keeps its
 	// resources. It has no effect on a database of the current version.
 	Upgrade bool
 }
@@ -113,7 +113,7 @@ func (header fileHeader) empty() bool {
 
 // versionError describes the options for a file of another schema version.
 func (header fileHeader) versionError() error {
-	if header.version == upgradableVersion {
+	if upgradable(header.version) {
 		return fmt.Errorf("the database uses schema version %d, but this build requires version %d; "+
 			"back up the file and pass --upgrade-database to keep its contents, "+
 			"or pass --reset-database to replace them", header.version, schemaVersion)
@@ -127,7 +127,7 @@ func (tx *Tx) prepareFile(options FileOptions, fixtures []*seed.Seed) error {
 	if err != nil {
 		return err
 	}
-	upgrade := header.version == upgradableVersion && options.Upgrade
+	upgrade := upgradable(header.version) && options.Upgrade
 	switch {
 	case header.empty():
 		return tx.bootstrapFile(fixtures)
@@ -146,7 +146,7 @@ func (tx *Tx) prepareFile(options FileOptions, fixtures []*seed.Seed) error {
 	}
 	if upgrade {
 		// checkSeeds confirmed that the fixtures cover every stored catalog.
-		if err := tx.upgradeFile(fixtures); err != nil {
+		if err := tx.upgradeFile(header.version, fixtures); err != nil {
 			return err
 		}
 	}

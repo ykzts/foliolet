@@ -49,6 +49,12 @@ type FieldDefinition struct {
 	Localized bool       `json:"localized,omitempty"`
 	LinkType  string     `json:"linkType,omitempty"`
 	Items     *FieldType `json:"items,omitempty"`
+	// Omitted fields are only available through the Management API.
+	Omitted bool `json:"omitted,omitempty"`
+	// The Management API returns these settings, but they have no effect here.
+	Disabled         bool                       `json:"disabled,omitempty"`
+	DefaultValue     map[string]json.RawMessage `json:"defaultValue,omitempty"`
+	AllowedResources []json.RawMessage          `json:"allowedResources,omitempty"`
 	// Validations keep their source JSON, including rules that are not
 	// enforced. The Constraints method reads the others.
 	Validations []json.RawMessage `json:"validations,omitempty"`

@@ -86,8 +86,8 @@ func (api management) writeResource(kind store.Kind) http.HandlerFunc {
 				}
 				return 0, nil, conflict("An " + noun(kind) + " with that ID already exists.")
 			default:
-				if _, seeded := findContentType(catalog, contentType); kind == store.Entry && !seeded {
-					return 0, nil, invalid(contentTypeHeader + " must identify a seeded content type.")
+				if _, activated := findContentType(catalog, contentType); kind == store.Entry && !activated {
+					return 0, nil, invalid(contentTypeHeader + " must identify an activated content type.")
 				}
 				resource = seed.Resource{
 					ID: id, ContentType: contentType, Version: 1, CreatedAt: now, UpdatedAt: now,

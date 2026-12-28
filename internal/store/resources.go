@@ -103,9 +103,14 @@ func (tx *Tx) Get(key Key) (seed.Resource, error) {
 }
 
 func (tx *Tx) List(scope Scope, kind Kind) ([]seed.Resource, error) {
+	return tx.list(scope, kind, "")
+}
+
+// list returns the resources of every content type if contentType is empty.
+func (tx *Tx) list(scope Scope, kind Kind, contentType string) ([]seed.Resource, error) {
 	rows, err := tx.sql.QueryContext(tx.ctx, "SELECT "+resourceColumns+`
-		FROM resources WHERE space = ? AND environment = ? AND kind = ? ORDER BY id`,
-		scope.Space, scope.Environment, kind)
+		FROM resources WHERE space = ? AND environment = ? AND kind = ? AND (? = '' OR content_type = ?) ORDER BY id`,
+		scope.Space, scope.Environment, kind, contentType, contentType)
 	if err != nil {
 		return nil, fmt.Errorf("list %s in %q/%q: %w", kind, scope.Space, scope.Environment, err)
 	}

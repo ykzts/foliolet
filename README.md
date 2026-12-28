@@ -109,7 +109,8 @@ SQLite file. Omit it in CI so that every process starts from the seed.
 ```
 
 The first start creates the file and imports the seed once. Later starts keep
-the stored drafts, published versions, and version numbers. Foliolet only reads
+the stored drafts, published versions, and version numbers, including those of
+[content types](#content-types). Foliolet only reads
 the seed files. The directory of the database must exist and be writable.
 
 Later starts [do not need the seed](#start-without-the-seed). If you pass
@@ -184,10 +185,6 @@ file is unavailable, Foliolet still starts and writes a warning with its URL pat
 to stderr. The API returns the same URL as before, and a request to it returns
 HTTP 404. Startup fails if the directory of `--asset-files` cannot be opened.
 
-Database files that `v0.1.4` or earlier created do not have these names. Their
-local asset files stay unavailable until you start this version once with the
-seed.
-
 ### Upgrade with a database file
 
 A release opens only files with its own schema version, even if the seed is the
@@ -196,7 +193,8 @@ same.
 | Release | Schema version |
 | --- | --- |
 | `v0.1.0` to `v0.1.2` | 2 |
-| `v0.1.3` | 3 |
+| `v0.1.3` and `v0.1.4` | 3 |
+| Later than `v0.1.4` | 4 |
 
 This affects you only if you pass `--database` with a file from a release with
 another schema version. Without `--database`, every process starts from the seed
@@ -206,11 +204,12 @@ If the versions differ, startup fails with an error like this and leaves the
 file unchanged.
 
 ```text
-the database uses schema version 2, but this build requires version 3; back up the file and pass --upgrade-database to keep its contents, or pass --reset-database to replace them
+the database uses schema version 3, but this build requires version 4; back up the file and pass --upgrade-database to keep its contents, or pass --reset-database to replace them
 ```
 
-Releases after `v0.1.3` can upgrade a file from schema version 2 to 3. `v0.1.3`
-itself cannot, and no other schema version can be upgraded.
+Releases after `v0.1.4` can upgrade a file from schema version 2 or 3 to 4.
+`v0.1.4` can only upgrade version 2 to 3, and `v0.1.3` cannot upgrade a file. No
+other schema version can be upgraded.
 
 1. Stop the process that uses the file.
 2. Back up the file. If the last process was killed, `foliolet.db-journal` can
@@ -227,8 +226,10 @@ itself cannot, and no other schema version can be upgraded.
    ```
 
 The upgrade keeps drafts, published versions, version numbers, and publication
-history. The first synchronization returns the published entries and assets.
-Resources that were unpublished before the upgrade are not reported as deleted.
+history. The content types come from the seed, because earlier releases could not
+change them. Sync tokens stay valid for a file with schema version 3. Version 2
+had no synchronization, so the first one returns the published entries and
+assets, and does not report resources that were unpublished before the upgrade.
 As on every start, Webhook definitions come from `--webhooks`, and the event and
 delivery history is cleared.
 
@@ -286,7 +287,7 @@ environment `main`.
 | Delivery | Published entries, asset metadata and local asset files, locale fallback, includes, filters, field selection, pagination and synchronization |
 | GraphQL | Published entry and asset queries, drafts on the preview address, linked resources, Rich Text, filters, ordering and pagination |
 | Preview | Drafts of the same resources on a separate address, if enabled |
-| Management | Seeded catalog lookups, entry and asset metadata drafts, version checks, publish and unpublish |
+| Management | Space and environment lookups, content types, entry and asset metadata drafts, version checks, publish and unpublish |
 | Webhooks | Entry and asset subscriptions from a file or the Management API, optional signatures, retries, and duplicates, and outcome checks |
 | Test controls | Event-specific wait and reset to the startup seed |
 
@@ -489,7 +490,7 @@ curl 'http://127.0.0.1:8080/spaces/fixtures/sync?initial=true&limit=100'
 | `initial` | `true` to start without a token |
 | `limit` | Maximum number of items per page, from 1 to 1000. Defaults to 100 |
 | `type` | `all` (default), `Entry`, `Asset`, `Deletion`, `DeletedEntry`, or `DeletedAsset` |
-| `content_type` | ID of a content type in the seed. Requires `type=Entry`, which the SDK adds |
+| `content_type` | ID of an activated content type. Requires `type=Entry`, which the SDK adds |
 | `sync_token` | Token from a link. It keeps the other options, so it cannot be combined with them |
 
 Entries and assets always contain the locale maps that `locale=*` returns, and
@@ -856,6 +857,7 @@ Text fields cannot be used in `where` or `order`.
   lower camel case, and type names use PascalCase. Dashes, underscores, and
   periods separate words. Invalid generated names and name collisions return a
   GraphQL schema error for the catalog. Introspection exposes the generated schema.
+  It follows the activated [content types](#content-types) without a restart.
 - Entries expose `sys.id`, Symbol and Text as `String`, Integer as 32-bit
   `Int`, Number as `Float`, Boolean, Date as `DateTime`, and single Entry and
   Asset links. Add `"validations": [{"linkContentType": ["author"]}]` to
@@ -930,8 +932,11 @@ give its `id`, `name`, `type`, `required`, `localized`, `linkType`, and for
 arrays, `items` with a `type` and optional `linkType`. Fields and `items` can
 also have a list of `validations`, which [limit the values](#custom-validations)
 that can be published. A field without `"localized": true` is not localized, and
-Delivery reads it from the default locale. Entries reference a declared content
-type with `contentType`.
+Delivery reads it from the default locale. A field with `"omitted": true` is only
+available through the Management API. `disabled`, `defaultValue`, and
+`allowedResources` are returned by that API and have no other effect. Entries
+reference a declared content type with `contentType`. All content types of a seed
+are activated.
 
 Store resources inline in the manifest's `entries` and `assets` arrays or as
 individual JSON objects in `entries/*.json` and `assets/*.json`. The `id` inside
@@ -1100,10 +1105,10 @@ with a warning.
 
 ## Management API
 
-The Management API serves seeded space, environment, and content type lookups
-and allows creation, reading, replacement, and deletion of entry and asset
-drafts. The official Management SDK selects this API through its user-agent
-header.
+The Management API serves lookups of the seeded space and environment and allows
+creation, reading, replacement, and deletion of [content types](#content-types)
+and of entry and asset drafts. The official Management SDK selects this API
+through its user-agent header.
 Raw HTTP clients can select it by sending
 `Accept: application/vnd.contentful.management.v1+json`.
 
@@ -1114,7 +1119,8 @@ the same host and port as the request. The `Host` header must be an IP address,
 or `host.docker.internal`. To use another host name, pass `--allow-host <name>`
 without a port. Repeat the option to allow several names.
 
-Supply `X-Contentful-Content-Type` to create an entry. A collection POST
+Supply `X-Contentful-Content-Type` with an activated content type to create an
+entry. A collection POST
 generates an ID, and a PUT to an unused entry ID uses that ID. Send the
 current `X-Contentful-Version` to replace an existing draft. A stale version
 returns `409 VersionMismatch`. Updating a draft preserves the published
@@ -1128,9 +1134,86 @@ allow its required translations to be omitted. A validation failure returns
 snapshot. DELETE on the same path removes the snapshot while keeping the
 draft and publication history.
 
+### Content types
+
+Setup scripts can manage the content model with the official Management SDK under
+`/spaces/<space>/environments/<environment>/content_types`.
+
+```js
+const draft = await client.contentType.createWithId({ contentTypeId: "article" }, {
+  name: "Article",
+  displayField: "title",
+  fields: [{ id: "title", name: "Title", type: "Symbol", required: true, localized: false }],
+});
+await client.contentType.publish({ contentTypeId: "article" }, draft);
+```
+
+| Operation | Request |
+| --- | --- |
+| List with `skip` and `limit`, and read | `GET /content_types` and `GET /content_types/<id>` |
+| Create with a generated ID | `POST /content_types` |
+| Create with an ID, or update with `X-Contentful-Version` | `PUT /content_types/<id>` |
+| Activate, which requires `X-Contentful-Version` | `PUT /content_types/<id>/published` |
+| Deactivate | `DELETE /content_types/<id>/published` |
+| Delete | `DELETE /content_types/<id>` |
+
+A stale version returns `409 VersionMismatch`, and a PUT without a version returns
+`409 Conflict` for a used ID. Reads and lists return the latest draft. Delivery,
+Preview, GraphQL, and the [validation of entries](#field-validation) only use the
+definition that was activated last, from the next request on.
+
+An invalid definition returns `422 ValidationFailed` and changes nothing.
+`details.errors` lists every problem with a `path` such as `["fields", 0, "type"]`.
+
+- The content type and its fields need a `name`, and field IDs must be unique.
+  `displayField` must name one of the fields.
+- Fields need one of the [listed types](#field-validation). A `Link` needs the
+  `linkType` `Asset` or `Entry`, and an `Array` needs `items` of the type `Symbol`,
+  `Link`, or `ResourceLink`.
+- The type of an activated field cannot change, including its `linkType` and
+  `items`. Delete the field first, or use another ID.
+- Malformed [validations](#custom-validations) are rejected as at startup. Rules
+  that are not enforced are accepted without a warning.
+
+A seed can leave out names and types. An update accepts these gaps as long as it
+does not change the affected property. Other properties, such as `metadata`,
+return `400 BadRequest`.
+
+#### Delete a field
+
+[As in Contentful](https://www.contentful.com/developers/changelog/field-deletion/),
+an activated field must be omitted before it can be deleted.
+
+1. Set `"omitted": true` on the field and activate the content type. Delivery,
+   Preview, and GraphQL no longer return the field, and queries that use it fail.
+   The Management API still returns its values, and entries can still be edited.
+   Remove the property and activate again to undo this step.
+2. Update the content type without the field, or with `"deleted": true` on it. The
+   response no longer contains the field.
+3. Activate the content type again. This deletes the values of the field from the
+   drafts and published versions of all its entries and cannot be undone.
+
+Entries keep their versions, timestamps, and publication status in all steps.
+[Synchronization](#synchronization) therefore does not report them, and a client
+keeps the old values until an entry is published again or it starts over with
+`initial=true`. `omitAndDeleteField` of the SDK covers steps 1 and 2.
+
+#### Delete a content type
+
+A content type must be deactivated before it can be deleted, and it can only be
+deactivated without entries. Unpublish and delete all entries of the type first,
+including drafts. Otherwise the request returns `400 BadRequest` and changes
+nothing, so no entry is ever left without its content type.
+
+Changes last as long as those to entries. A [database file](#keep-state-across-restarts)
+keeps them, whether or not a later start has the original seed. A
+[reset](#local-test-controls) restores the content types of the seed. Content types
+do not send Webhooks. Editor interfaces, snapshots, and the `contentful-migration`
+tool are not supported.
+
 ### Field validation
 
-Entry fields are checked against the content type in the seed. A rejected
+Entry fields are checked against the activated content type. A rejected
 request changes nothing and sends no Webhook. `details.errors` lists every
 problem with a `path` such as `["fields", "title", "en-US"]`. Array elements add
 their index to the path.
@@ -1166,7 +1249,8 @@ Undeclared parts of a minimal seed are not checked. A content type without
 not in the table accepts every value. An `Array` without `items` accepts every
 list, and a `Link` without a `linkType` accepts entries and assets.
 Startup does not apply these checks to seeds and imported exports, so an entry
-that does not match its content type can be read but not published again.
+that does not match its content type can be read but not published again. The same
+applies to entries that do not match a newly activated definition.
 
 ### Custom validations
 
@@ -1267,17 +1351,18 @@ which covers seeded entries and targets that were created after the publication.
 
 ### Lists
 
-Entry, asset, and webhook definition lists accept these query options.
+Content type, entry, asset, and webhook definition lists accept these query
+options.
 
 | Option | Lists | Value |
 | --- | --- | --- |
 | `skip` | All | Number of items to pass over. Defaults to 0 |
 | `limit` | All | Maximum number of items to return, from 0 to 1000. Defaults to 100 |
-| `content_type` | Entries | ID of a content type in the seed |
+| `content_type` | Entries | ID of an activated content type |
 
 The response repeats the applied `skip` and `limit`, and `total` counts the
-matches before paging. Entries and assets are ordered by ID and webhook
-definitions by creation, so increasing `skip` by the page size reads every item
+matches before paging. Entries and assets are ordered by ID and content types and
+webhook definitions by creation, so increasing `skip` by the page size reads every item
 once while the list does not change. Other options, repeated options, and
 invalid values return `400 BadRequest`.
 
@@ -1485,8 +1570,8 @@ can reach the port can then reset the instance, so keep the port on a trusted
 network. The `Host` header must still be one that the
 [Management API](#management-api) accepts, including names from `--allow-host`.
 
-A successful Management write returns an `X-Foliolet-Event` header containing
-the committed event ID.
+A successful Management write to an entry or asset returns an `X-Foliolet-Event`
+header containing the committed event ID.
 Use `GET /__foliolet/deliveries/<event-id>` to inspect its matching subscriptions
 and their outcomes. The response includes the topic, subscription names, and
 available HTTP status codes. Each subscription lists its `attempts` in order
@@ -1505,7 +1590,7 @@ curl -X POST -H 'X-Foliolet-Control: reset' http://127.0.0.1:8080/__foliolet/res
 ```
 
 Reset waits for the current HTTP attempt, discards queued work and scheduled
-retries, restores the startup seed, Webhook definitions, and
+retries, restores the startup seed with its content types, Webhook definitions, and
 [signing secret](#request-signatures), clears event and delivery history, and
 invalidates [sync tokens](#synchronization) in a single transaction. It returns
 HTTP 204 on success. Previous event IDs then return HTTP 404. A concurrent mutation or reset can
