@@ -937,9 +937,10 @@ arrays, `items` with a `type` and optional `linkType`. Fields and `items` can
 also have a list of `validations`, which [limit the values](#custom-validations)
 that can be published. A field without `"localized": true` is not localized, and
 Delivery reads it from the default locale. A field with `"omitted": true` is only
-available through the Management API. `disabled`, `defaultValue`, and
-`allowedResources` are returned by that API and have no other effect. Entries
-reference a declared content type with `contentType`. All content types of a seed
+available through the Management API. `defaultValue` applies to
+[entries that this API creates](#default-values), but not to those of the seed.
+`disabled` and `allowedResources` are returned by the API and have no other
+effect. Entries reference a declared content type with `contentType`. All content types of a seed
 are activated.
 
 Store resources inline in the manifest's `entries` and `assets` arrays or as
@@ -1039,7 +1040,7 @@ Remove personal data and secrets from an export before sharing it.
 | Export section | Handling |
 | --- | --- |
 | `locales` | Code, default, fallback, and optional settings |
-| `contentTypes` | ID, name, description, display field, and field definitions with their [validations](#custom-validations), including unpublished model changes |
+| `contentTypes` | ID, name, description, display field, and field definitions with their [validations](#custom-validations), including unpublished model changes, but without [default values](#default-values) |
 | `entries`, `assets` | Localized fields, links, versions, timestamps, and publication counters |
 | All others | Ignored, including `webhooks`, `roles`, `tags`, `editorInterfaces`, and `releases` |
 
@@ -1155,6 +1156,38 @@ allow its required translations to be omitted. A validation failure returns
 `422 ValidationFailed`. After a successful publish, Delivery reads the new
 snapshot. DELETE on the same path removes the snapshot while keeping the
 draft and publication history.
+
+### Default values
+
+A new entry gets the `defaultValue` of each field that the request leaves out.
+It comes from the activated content type and maps locales to values.
+
+```json
+{
+  "id": "title",
+  "name": "Title",
+  "type": "Symbol",
+  "localized": true,
+  "defaultValue": {"en-US": "Untitled", "en-GB": null}
+}
+```
+
+- Fields of the type `Symbol`, `Text`, `Integer`, `Number`, `Date`, or `Boolean`,
+  and arrays of `Symbol` can have default values. They are ignored for other types
+  and for unknown locales.
+- A field that is not localized only gets the value of the default locale.
+- A `null` is stored as the value of its locale, so Delivery does not use the
+  fallback locale.
+- A field in the request gets no default values, even if it is null or empty or
+  lacks some locales. This follows the
+  [reference](https://www.contentful.com/developers/docs/references/content-management-api/content-types/),
+  which applies them to fields that are not provided. It has not been compared with
+  Contentful for a field with only some locales.
+- Invalid default values do not prevent the creation of an entry, but its
+  [publication](#field-validation).
+
+Updates do not add default values, and a changed default does not affect existing
+entries.
 
 ### Content types
 

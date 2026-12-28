@@ -44,6 +44,7 @@ with an explicit projection when the raw and SDK representations differ.
 | Field validation | Undeclared fields, types and limits of draft values, and the validations of equivalent native and imported models with inclusive limits, locales, a database restart, unchanged state after a rejection, and a corrected publication | Implemented |
 | Publication rules | `unique`, `regexp`, and `linkContentType` of equivalent native and imported models with their scope across locales and content types, competing publications, released values, missing and draft targets, and an unchanged snapshot, version, sync delta, and event sequence after a rejection | Implemented |
 | Integer notations | Decimals and exponents from raw Management writes and native seeds, equality, ranges, and ordering in Delivery and Preview, GraphQL results, inexact and out-of-range values, and rejected query operands | Implemented |
+| Default values | Creation with both ID modes, locales and null, supplied and partly supplied fields, updates, seeded entries, a changed default, and a rejected publication of an invalid one | Implemented |
 | Webhooks | Topic selection, event payloads, committed Delivery reads, redirect restrictions, and failed receivers | Implemented |
 | Webhook retries | Recovery after 500 and 429, exhausted retries, a non-retryable 400, timeout, duplicate success, and reset between attempts | Implemented |
 | Webhook signatures | `verifyRequest` of the official toolkit with non-ASCII bodies, query strings, changed parts, wrong and replaced secrets, retries, duplicates, and redirects, secret management, reset, restart, malformed secrets, and output without the secret | Implemented |
@@ -96,6 +97,7 @@ others with a comma-separated list, for example
 | `sync` | The cache after an initial synchronization with several pages, after an edit, a publication, and an unpublication, and after recovering from an invalid token | None |
 | `graphql` | Data and errors of queries with filters, locales, links, unresolved links, a disabled field, and invalid requests | None |
 | `validation` | Rejected drafts and publications with the paths of their problems, and the draft, version, and published snapshot that remain | None |
+| `defaults` | Drafts created without fields, with fields for only some locales, and with null, an update, and the publication of valid and invalid default values | None |
 | `webhooks` | Topics and payloads of the events for each accepted Management write | Receiver, and a Management token that can manage Webhooks |
 
 For `preview`, set `FOLIOLET_COMPARE_PREVIEW_TOKEN` to the Preview token of the

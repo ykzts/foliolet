@@ -102,6 +102,10 @@ func (api management) writeResource(kind store.Kind) http.HandlerFunc {
 				if err := validateEntryDraft(fields, model); err != nil {
 					return 0, nil, err
 				}
+				if status == http.StatusCreated {
+					// An invalid default prevents publication, not creation.
+					applyDefaults(fields, model, catalog.Locales)
+				}
 			}
 			resource.Draft = fields
 			if err := tx.Save(scope, kind, resource); err != nil {

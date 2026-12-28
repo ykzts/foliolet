@@ -140,8 +140,8 @@ function readReceiver(env) {
 }
 
 async function compare({ remote, scenarios, receiver: receiverOptions, run, timing, signal, log }) {
-  const resources = planResources(run, scenarios);
   const plan = await inspectEnvironment(remote, timing);
+  const resources = planResources(run, plan, scenarios);
   signal?.throwIfAborted();
   const cleanups = [];
   let mismatches = 0;
