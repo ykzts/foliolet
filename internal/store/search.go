@@ -72,6 +72,8 @@ type Snapshot struct {
 	Fields           seed.Fields
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+	FirstPublishedAt time.Time
+	PublishedAt      time.Time
 	Revision         int
 	PublishedVersion int
 }
@@ -237,7 +239,7 @@ func (search Search) readFields(snapshot string, values []sql.NullString) error 
 // arguments are those of the scope and the kind.
 func (view View) selectSnapshots() string {
 	return "SELECT id, content_type, " + view.fields() + ", " + view.column(CreatedAtColumn) + ", " +
-		view.column(UpdatedAtColumn) + `, revision, coalesce(published_version, 0)
+		view.column(UpdatedAtColumn) + `, revision, coalesce(published_version, 0), first_published_at, published_at
 		FROM resources WHERE space = ? AND environment = ? AND kind = ? AND ` + view.fields() + " IS NOT NULL"
 }
 
@@ -294,8 +296,9 @@ func (tx *Tx) ListSnapshots(view View, scope Scope, kind Kind, ids []string) ([]
 
 func readSnapshot(row interface{ Scan(...any) error }) (snapshot Snapshot, err error) {
 	var fields, createdAt, updatedAt string
+	var firstPublishedAt, publishedAt *string
 	if err := row.Scan(&snapshot.ID, &snapshot.ContentType, &fields, &createdAt, &updatedAt,
-		&snapshot.Revision, &snapshot.PublishedVersion); err != nil {
+		&snapshot.Revision, &snapshot.PublishedVersion, &firstPublishedAt, &publishedAt); err != nil {
 		return Snapshot{}, err
 	}
 	if err := json.Unmarshal([]byte(fields), &snapshot.Fields); err != nil {
@@ -306,6 +309,16 @@ func readSnapshot(row interface{ Scan(...any) error }) (snapshot Snapshot, err e
 	}
 	if snapshot.UpdatedAt, err = time.Parse(time.RFC3339Nano, updatedAt); err != nil {
 		return Snapshot{}, fmt.Errorf("decode update time: %w", err)
+	}
+	if firstPublishedAt != nil {
+		if snapshot.FirstPublishedAt, err = time.Parse(time.RFC3339Nano, *firstPublishedAt); err != nil {
+			return Snapshot{}, fmt.Errorf("decode first publication time: %w", err)
+		}
+	}
+	if publishedAt != nil {
+		if snapshot.PublishedAt, err = time.Parse(time.RFC3339Nano, *publishedAt); err != nil {
+			return Snapshot{}, fmt.Errorf("decode publication time: %w", err)
+		}
 	}
 	return snapshot, nil
 }

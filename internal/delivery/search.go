@@ -13,6 +13,7 @@ import (
 
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/store"
+	"github.com/ykzts/foliolet/internal/systime"
 )
 
 var errInvalidSearch = errors.New("invalid search")
@@ -328,6 +329,11 @@ func (field typedField) read(candidate store.Candidate) (scalar, bool) {
 		return readScalar(field.kind, json.RawMessage(value.String))
 	}
 	result, err := parseScalar(field.kind, value.String)
+	// Compare the precision of the sys timestamps that the API exposes, even
+	// when a seed or an existing database stores additional fractional digits.
+	if field.kind == dateValue {
+		result.date = systime.Truncate(result.date)
+	}
 	return result, err == nil
 }
 

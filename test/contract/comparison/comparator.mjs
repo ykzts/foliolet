@@ -7,10 +7,11 @@ const timestamps = new Set([
 const unserved = new Set([
   "createdBy", "updatedBy", "publishedBy", "deletedBy", "fieldStatus", "automationTags", "urn",
 ]);
-const timestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+const timestampPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 // Names of rules and error codes are part of the API and never contain content.
 const identifierPattern = /^[A-Za-z_]{1,64}$/;
 const absent = Symbol("absent");
+const invalidTimestamp = Symbol("invalid sys timestamp");
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -44,7 +45,11 @@ export function compareOutcomes(local, remote, knownStrings = []) {
     return differences;
   }
   diff(local.mediaType ?? absent, remote.mediaType ?? absent, "mediaType", report);
-  diff(normalize(local.body), normalize(remote.body), "body", report);
+  const localInvalid = local.invalidSyncTimestamps ?? 0;
+  const remoteInvalid = remote.invalidSyncTimestamps ?? 0;
+  if (localInvalid || remoteInvalid) report("sync tombstones with invalid sys timestamps", localInvalid, remoteInvalid);
+  const normalizeBody = local.errors && remote.errors ? normalizeGraphQL : normalize;
+  diff(normalizeBody(local.body), normalizeBody(remote.body), "body", report);
   return differences;
 }
 
@@ -131,16 +136,33 @@ function identify(value, known) {
   return value;
 }
 
+// GraphQL selections in the comparison use "sys" for resource metadata.
+function normalizeGraphQL(value) {
+  if (Array.isArray(value)) return value.map(normalizeGraphQL);
+  if (!isObject(value)) return value;
+  return Object.fromEntries(Object.entries(value).map(([name, child]) => [
+    name, name === "sys" && isObject(child) ? normalizeSystem(child) : normalizeGraphQL(child),
+  ]));
+}
+
+function normalizeTimestamp(value) {
+  if (value === undefined || value === null) return value;
+  return typeof value === "string" && timestampPattern.test(value) ? "<timestamp>" : invalidTimestamp;
+}
+
+export function hasInvalidSystemTimestamp(sys) {
+  return Object.entries(sys).some(([name, value]) => timestamps.has(name) &&
+    normalizeTimestamp(value) === invalidTimestamp);
+}
+
 function normalizeSystem(sys) {
   return Object.fromEntries(Object.entries(sys)
     .filter(([name]) => !unserved.has(name))
-    .map(([name, value]) => [
-      name, timestamps.has(name) && timestampPattern.test(value) ? "<timestamp>" : value,
-    ]));
+    .map(([name, value]) => [name, timestamps.has(name) ? normalizeTimestamp(value) : value]));
 }
 
 function diff(local, remote, path, report) {
-  if (Object.is(local, remote)) return;
+  if (Object.is(local, remote) && local !== invalidTimestamp) return;
   if (Array.isArray(local) && Array.isArray(remote)) {
     diffLists(local, remote, path, report);
   } else if (isObject(local) && isObject(remote)) {
@@ -182,6 +204,7 @@ function summarize({ status, error }) {
 }
 
 function describe(value, known) {
+  if (value === invalidTimestamp) return "<invalid sys timestamp>";
   if (value === absent || value === undefined) return "absent";
   if (typeof value === "string") {
     return known.has(value) || value === "<timestamp>" ? JSON.stringify(value) : "<other string>";

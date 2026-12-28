@@ -11,6 +11,7 @@ import (
 
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/store"
+	"github.com/ykzts/foliolet/internal/systime"
 	"github.com/ykzts/foliolet/internal/webhook"
 )
 
@@ -24,7 +25,7 @@ func describeSigningSecret(space string, secret seed.SigningSecret) signingSecre
 	return signingSecretResponse{
 		Sys: system{
 			Type: "WebhookSigningSecret", Version: secret.Version, Space: resourceLink("Space", space),
-			CreatedAt: secret.CreatedAt.Format(time.RFC3339Nano), UpdatedAt: secret.UpdatedAt.Format(time.RFC3339Nano),
+			CreatedAt: systime.Format(secret.CreatedAt), UpdatedAt: systime.Format(secret.UpdatedAt),
 		},
 		RedactedValue: secret.Value[len(secret.Value)-4:],
 	}

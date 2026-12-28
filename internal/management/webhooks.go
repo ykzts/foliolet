@@ -13,6 +13,7 @@ import (
 
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/store"
+	"github.com/ykzts/foliolet/internal/systime"
 	"github.com/ykzts/foliolet/internal/webhook"
 )
 
@@ -30,7 +31,7 @@ func describeWebhook(space string, definition seed.Webhook) webhookResponse {
 	return webhookResponse{
 		Sys: system{
 			Type: "WebhookDefinition", ID: definition.ID, Version: definition.Version, Space: resourceLink("Space", space),
-			CreatedAt: definition.CreatedAt.Format(time.RFC3339Nano), UpdatedAt: definition.UpdatedAt.Format(time.RFC3339Nano),
+			CreatedAt: systime.Format(definition.CreatedAt), UpdatedAt: systime.Format(definition.UpdatedAt),
 		},
 		Name: definition.Name, URL: definition.URL, Topics: definition.Topics, Filters: definition.Filters,
 		Headers: []json.RawMessage{}, Active: definition.Active,

@@ -44,6 +44,7 @@ with an explicit projection when the raw and SDK representations differ.
 | Field validation | Undeclared fields, types and limits of draft values, and the validations of equivalent native and imported models with inclusive limits, locales, a database restart, unchanged state after a rejection, and a corrected publication | Implemented |
 | Publication rules | `unique`, `regexp`, and `linkContentType` of equivalent native and imported models with their scope across locales and content types, competing publications, released values, missing and draft targets, and an unchanged snapshot, version, sync delta, and event sequence after a rejection | Implemented |
 | Integer notations | Decimals and exponents from raw Management writes and native seeds, equality, ranges, and ordering in Delivery and Preview, GraphQL results, inexact and out-of-range values, and rejected query operands | Implemented |
+| `sys` timestamps | UTC with three fractional digits, truncation of sub-millisecond seed and export timestamps, filters and ordering at the returned precision, preserved Date field strings, and reads of existing databases | Implemented |
 | Default values | Creation with both ID modes, locales and null, supplied and partly supplied fields, updates, seeded entries, a changed default, and a rejected publication of an invalid one | Implemented |
 | Webhooks | Topic selection, event payloads, committed Delivery reads, redirect restrictions, and failed receivers | Implemented |
 | Webhook retries | Recovery after 500 and 429, exhausted retries, a non-retryable 400, timeout, duplicate success, and reset between attempts | Implemented |
@@ -166,13 +167,13 @@ Order, status codes, error IDs, field values, and versions always count.
 
 | Value | Handling |
 | --- | --- |
-| `createdAt`, `updatedAt`, `publishedAt`, `firstPublishedAt`, and `deletedAt` in `sys` | Must be present and valid, but can differ |
+| `createdAt`, `updatedAt`, `publishedAt`, `firstPublishedAt`, and `deletedAt` in `sys` | Compared for presence and UTC format with exactly three fractional digits. The instants can differ |
 | `createdBy`, `updatedBy`, `publishedBy`, `deletedBy`, `fieldStatus`, `automationTags`, and `urn` in `sys` | Ignored, because Foliolet does not serve them |
 | Error bodies | Only the error ID counts, not the message, details, or request ID |
 | Problems of a rejected draft or publication | The path, the rule, and its `type`, `min`, `max`, and `expected` count, in any order |
 | GraphQL `errors` | The path, the locations, and `extensions.contentful.code` count, in any order. They are compared together with the data |
 | `includes` | Compared in any order. `asset-urls` compares the asset count and presence of the referenced asset |
-| Synchronizations | The resulting cache counts, not hostnames, tokens, or the order and number of changes. Page boundaries can differ within the limit |
+| Synchronizations | The resulting cache counts, not hostnames, tokens, or the order and number of changes. Page boundaries can differ within the limit. Timestamps on tombstones are also checked for format |
 | Webhook deliveries | Can arrive at any time, in any order, and more than once. A missing or additional event counts |
 
 A report names the path and both values. Remote strings that are not part of the

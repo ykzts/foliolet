@@ -14,6 +14,7 @@ import (
 	"github.com/ykzts/foliolet/internal/metadata"
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/store"
+	"github.com/ykzts/foliolet/internal/systime"
 )
 
 const (
@@ -145,7 +146,7 @@ func (api management) deleteResource(kind store.Kind) http.HandlerFunc {
 				return 0, nil, err
 			}
 			deleted := api.describeResource(r, scope, kind, resource).Sys
-			deleted.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			deleted.UpdatedAt = systime.Format(time.Now().UTC())
 			if err := enqueueEvent(tx, key, "delete", tombstone(deleted)); err != nil {
 				return 0, nil, err
 			}

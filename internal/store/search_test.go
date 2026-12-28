@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestSearchNarrowsCandidatesWithoutLosingMatches(t *testing.T) {
@@ -53,6 +54,7 @@ func TestSnapshotsFollowTheView(t *testing.T) {
 		published := Snapshot{
 			ID: resource.ID, ContentType: resource.ContentType, Fields: resource.Published.Fields,
 			CreatedAt: resource.History.FirstPublishedAt, UpdatedAt: resource.Published.PublishedAt,
+			FirstPublishedAt: resource.History.FirstPublishedAt, PublishedAt: resource.Published.PublishedAt,
 			Revision: resource.History.Revision, PublishedVersion: resource.Published.PublishedVersion,
 		}
 		preview := published
@@ -82,6 +84,7 @@ func TestSnapshotsFollowTheView(t *testing.T) {
 			t.Errorf("published snapshot of an unpublished entry: %v", err)
 		}
 		preview.PublishedVersion = 0
+		preview.PublishedAt = time.Time{}
 		return check("unpublished preview", PreviewView, preview)
 	}); err != nil {
 		t.Fatal(err)

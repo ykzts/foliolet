@@ -109,7 +109,15 @@ test("webhooks deliver selected committed transitions and record unavailable rec
   for (const event of received) {
     assert.equal(event.method, "POST");
     assert.equal(event.headers["content-type"], "application/vnd.contentful.management.v1+json");
-    assert.equal(event.payload.sys.id, "webhook-entry");
+    const { sys } = event.payload;
+    assert.equal(sys.id, "webhook-entry");
+    const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+    assert.match(sys.updatedAt, timestamp);
+    if (sys.type === "Entry") assert.match(sys.createdAt, timestamp);
+    if (event.headers["x-contentful-topic"] === topic("publish")) {
+      assert.match(sys.firstPublishedAt, timestamp);
+      assert.match(sys.publishedAt, timestamp);
+    }
   }
   assert.deepEqual(received[0].payload.fields, {});
   assert.deepEqual(received[1].payload.fields, fields("Committed title"));

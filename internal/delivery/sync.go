@@ -12,11 +12,11 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"time"
 
 	"github.com/ykzts/foliolet/internal/files"
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/store"
+	"github.com/ykzts/foliolet/internal/systime"
 )
 
 var errInvalidSyncToken = errors.New("sync_token is invalid or was issued before a reset; " +
@@ -156,11 +156,11 @@ func (api delivery) readChanges(r *http.Request, tx *store.Tx, scope store.Scope
 }
 
 func deletedItem(scope store.Scope, change store.Change) deletedResource {
-	deletedAt := change.DeletedAt.Format(time.RFC3339Nano)
+	deletedAt := systime.Format(change.DeletedAt)
 	return deletedResource{Sys: deletedSys{
 		ID: change.ID, Type: "Deleted" + string(change.Kind),
 		Space: resourceLink("Space", scope.Space), Environment: resourceLink("Environment", scope.Environment),
-		Revision: change.Revision, CreatedAt: change.FirstPublishedAt.Format(time.RFC3339Nano),
+		Revision: change.Revision, CreatedAt: systime.Format(change.FirstPublishedAt),
 		UpdatedAt: deletedAt, DeletedAt: deletedAt,
 	}}
 }

@@ -2,11 +2,11 @@ package management
 
 import (
 	"net/http"
-	"time"
 
 	"github.com/ykzts/foliolet/internal/metadata"
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/store"
+	"github.com/ykzts/foliolet/internal/systime"
 )
 
 type system struct {
@@ -63,15 +63,15 @@ type contentTypeResponse struct {
 
 func describeContentType(scope store.Scope, contentType store.ContentType) contentTypeResponse {
 	sys := scopedSystem(scope, "ContentType", contentType.Draft.ID, contentType.Version)
-	sys.CreatedAt = contentType.CreatedAt.Format(time.RFC3339Nano)
-	sys.UpdatedAt = contentType.UpdatedAt.Format(time.RFC3339Nano)
+	sys.CreatedAt = systime.Format(contentType.CreatedAt)
+	sys.UpdatedAt = systime.Format(contentType.UpdatedAt)
 	if contentType.PublishedCounter > 0 {
-		sys.FirstPublishedAt = contentType.FirstPublishedAt.Format(time.RFC3339Nano)
+		sys.FirstPublishedAt = systime.Format(contentType.FirstPublishedAt)
 		sys.PublishedCounter = contentType.PublishedCounter
 	}
 	if contentType.Activated != nil {
 		sys.PublishedVersion = contentType.PublishedVersion
-		sys.PublishedAt = contentType.PublishedAt.Format(time.RFC3339Nano)
+		sys.PublishedAt = systime.Format(contentType.PublishedAt)
 	}
 	return describeDefinition(sys, contentType.Draft)
 }
@@ -80,8 +80,8 @@ func describeContentType(scope store.Scope, contentType store.ContentType) conte
 // Contentful, sys describes the activations and has no draft version.
 func describeActivatedContentType(scope store.Scope, contentType store.ContentType) contentTypeResponse {
 	sys := scopedSystem(scope, "ContentType", contentType.Activated.ID, 0)
-	sys.CreatedAt = contentType.FirstPublishedAt.Format(time.RFC3339Nano)
-	sys.UpdatedAt = contentType.PublishedAt.Format(time.RFC3339Nano)
+	sys.CreatedAt = systime.Format(contentType.FirstPublishedAt)
+	sys.UpdatedAt = systime.Format(contentType.PublishedAt)
 	sys.Revision = contentType.PublishedCounter
 	return describeDefinition(sys, *contentType.Activated)
 }
@@ -106,15 +106,15 @@ func (api management) describeResource(r *http.Request, scope store.Scope, kind 
 	if kind == store.Entry {
 		sys.ContentType = resourceLink("ContentType", resource.ContentType)
 	}
-	sys.CreatedAt = resource.CreatedAt.Format(time.RFC3339Nano)
-	sys.UpdatedAt = resource.UpdatedAt.Format(time.RFC3339Nano)
+	sys.CreatedAt = systime.Format(resource.CreatedAt)
+	sys.UpdatedAt = systime.Format(resource.UpdatedAt)
 	if resource.History.Counter > 0 {
-		sys.FirstPublishedAt = resource.History.FirstPublishedAt.Format(time.RFC3339Nano)
+		sys.FirstPublishedAt = systime.Format(resource.History.FirstPublishedAt)
 		sys.PublishedCounter = resource.History.Counter
 	}
 	if published := resource.Published; published != nil {
 		sys.PublishedVersion = published.PublishedVersion
-		sys.PublishedAt = published.PublishedAt.Format(time.RFC3339Nano)
+		sys.PublishedAt = systime.Format(published.PublishedAt)
 	}
 	fields := resource.Draft
 	if kind == store.Asset {
