@@ -52,3 +52,9 @@ Prebuilt binaries are available from
 [GitHub Releases](https://github.com/ykzts/foliolet/releases). Container images
 are available from the [GitHub Container Registry](https://github.com/ykzts/foliolet/pkgs/container/foliolet).
 Run `foliolet serve --help` for configuration options.
+
+## License
+
+Foliolet is licensed under the [Apache License 2.0](LICENSE). Release
+archives include third-party notices. Run `foliolet licenses` to print the
+notices embedded in a release binary.
