@@ -106,9 +106,9 @@ test("imported field settings upgrade a database that predates omissions", async
   note.fields[0].defaultValue = { "en-US": 1 };
   const options = { importFile, preview: true };
   await writeFile(importFile, JSON.stringify({ ...data, contentTypes: [{ ...article, name: "Changed article" }, note] }));
-  const original = await readFile(databaseFile);
+  const databaseBeforeMigration = await readFile(databaseFile);
   await assert.rejects(startFoliolet(t, { ...options, databaseFile }), /different seed/);
-  assert.deepEqual(await readFile(databaseFile), original);
+  assert.deepEqual(await readFile(databaseFile), databaseBeforeMigration);
   assert.deepEqual((await readdir(directory)).sort(), ["export.json", "state.db"]);
   await writeFile(importFile, JSON.stringify(data));
   const read = async (url, path, headers) => {
