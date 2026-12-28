@@ -196,6 +196,7 @@ async function compareWithFake(t, { scenarios, ...options } = {}, { env = {}, ..
     ...scope, locales: [english, german], contentTypes: planResources(run, plan, scenarios).contentTypes,
     ...(needsAssets && { assets: imageAssets }), ...options,
   });
+  const initialAssets = needsAssets ? await contentful.listAssets() : [];
   const port = scenarios?.includes("webhooks") ? await findPort() : undefined;
   const lines = [];
   const code = await main({
@@ -223,7 +224,7 @@ async function compareWithFake(t, { scenarios, ...options } = {}, { env = {}, ..
   ]) {
     assert.ok(!output.includes(secret), `the output does not contain ${secret}`);
   }
-  return { ...contentful, code, output };
+  return { ...contentful, code, output, initialAssets };
 }
 
 async function findPort() {
@@ -235,9 +236,9 @@ async function findPort() {
   return port;
 }
 
-async function assertCleaned({ state, listEntries, listAssets }, localeCount = 2) {
+async function assertCleaned({ state, listEntries, listAssets, initialAssets }, localeCount = 2) {
   assert.deepEqual(await listEntries(), []);
-  assert.deepEqual(await listAssets(), []);
+  assert.deepEqual(await listAssets(), initialAssets);
   assert.equal(state.contentTypes.size, 0);
   assert.equal(state.webhooks.size, 0);
   assert.equal(state.locales.length, localeCount);
