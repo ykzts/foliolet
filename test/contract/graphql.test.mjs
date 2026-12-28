@@ -429,16 +429,22 @@ test("GraphQL link arrays follow publication changes and previews", async (t) =>
 
 test("GraphQL limits the traversal of nested collections", async (t) => {
   const { baseURL } = await startFoliolet(t, { seedDirectory });
-  // The article links to itself, so each level doubles the visited articles.
+  // Each level doubles the visited articles, because the selected link leads back
+  // to the article. The titles use up most of the limit, since following a link
+  // is much slower than reading a field.
+  const titles = Array.from({ length: 100 }, (_, index) => `title${index}: title`);
   const levels = Array.from({ length: 20 }, (_, level) => `fragment Level${level} on Article {
-    a: relatedCollection { items { ...Level${level + 1} } }
-    b: relatedCollection { items { ...Level${level + 1} } }
+    ...Titles
+    a: relatedCollection(skip: 2, limit: 1) { items { ...Level${level + 1} } }
+    b: relatedCollection(skip: 2, limit: 1) { items { ...Level${level + 1} } }
   }`);
   const result = await query(baseURL, `{ article(id: "intro") { ...Level0 } }
+    fragment Titles on Article { ${titles.join(" ")} }
     ${levels.join("\n")}
     fragment Level20 on Article { title }`);
   assert.equal(result.data ?? null, null);
-  assert.match(result.errors.at(-1).message, /limit/i);
+  assert.equal(result.errors.length, 1);
+  assert.match(result.errors[0].message, /limit/i);
 });
 
 test("GraphQL reads publication changes and reset at the same point as Delivery", async (t) => {
