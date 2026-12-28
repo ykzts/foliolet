@@ -187,18 +187,20 @@ test("imported defaults upgrade a database that already has omissions", async (t
 
   title.defaultValue = { "en-US": "Untitled", "en-GB": null };
   await writeFile(importFile, JSON.stringify(data));
-  await assert.rejects(startFoliolet(t, options), /pass --upgrade-database/);
-  for (const [entryId, fileOptions] of [
-    ["after-upgrade", { upgradeDatabase: true }], ["after-restart", {}],
-  ]) {
-    const server = await startFoliolet(t, { ...options, ...fileOptions });
+  for (const entryId of ["after-migration", "after-restart"]) {
+    const server = await startFoliolet(t, options);
     const { delivery, management } = createClients(server.baseURL);
     assert.deepEqual(await management.entry.get({ entryId: "intro" }), imported);
     assert.deepEqual(await management.entry.get({ entryId: "local" }), existing);
     assert.equal(Object.hasOwn((await delivery.getEntry("intro")).fields, "rank"), false);
     const created = await management.entry.createWithId({ ...params, entryId }, { fields: {} });
     assert.deepEqual(created.fields, { title: title.defaultValue });
-    await server.stop();
+    const stderr = await server.stopAndReadStderr();
+    if (entryId === "after-migration") {
+      assert.match(stderr, /pre-migration database backup:/);
+    } else {
+      assert.equal(stderr, "");
+    }
   }
 });
 
