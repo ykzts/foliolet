@@ -37,6 +37,7 @@ type filterSpec struct {
 type sortSpec struct {
 	field      string
 	descending bool
+	foldID     bool
 }
 
 func parseQuery(raw string, kind store.Kind, collection bool) (deliveryQuery, error) {
@@ -99,7 +100,9 @@ func parseQuery(raw string, kind store.Kind, collection bool) (deliveryQuery, er
 				if !validSearchField(field) {
 					return deliveryQuery{}, fmt.Errorf("invalid order field %q", field)
 				}
-				parsed.order = append(parsed.order, sortSpec{field: field, descending: descending})
+				parsed.order = append(parsed.order, sortSpec{
+					field: field, descending: descending, foldID: field == "sys.id",
+				})
 			}
 		case name == "select":
 			// Contentful ignores select when reading a single resource.

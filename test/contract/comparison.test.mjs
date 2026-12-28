@@ -170,7 +170,7 @@ async function compareWithFake(t, { scenarios, ...options } = {}, { env = {}, ..
     ],
     env: {
       [managementVariable]: managementToken, [deliveryVariable]: deliveryToken,
-      ...(scenarios?.includes("preview") && { [previewVariable]: previewToken }),
+      ...(scenarios?.some((name) => name === "preview" || name === "ordering") && { [previewVariable]: previewToken }),
       ...(port && {
         [webhookURLVariable]: `http://127.0.0.1:${port}/synthetic-tunnel`, [webhookPortVariable]: String(port),
       }),
@@ -330,6 +330,14 @@ const reportsOf = (output) => output.split("\n").filter((line) => line.startsWit
 test("each scenario group reports different behavior", async (t) => {
   const quiet = { ...timing, settle: 100 };
   const cases = {
+    "the second Preview page returns entries in the wrong order": ["ordering", {
+      change({ token, path, search }, response) {
+        const query = new URLSearchParams(search);
+        if (token !== previewToken || !path.endsWith("/entries") ||
+          query.get("order") !== "-sys.id" || query.get("skip") !== "2") return response;
+        return { ...response, body: { ...response.body, items: response.body.items.toReversed() } };
+      },
+    }, ["raw: ordering, preview, -sys.id, offset 2"], /body\.items order/],
     "preview serves the publication": ["preview", {
       change({ token, path }, response) {
         if (token !== previewToken || !path.endsWith("-alpha") || !response.body.fields) return response;
@@ -488,12 +496,14 @@ test("Webhook deliveries can be late, repeated, out of order, or unrelated", asy
 });
 
 test("each scenario group deletes its resources after a failure or an interruption", async (t) => {
+  const isEntryPublication = ({ method, path }) => (
+    method === "PUT" && /\/entries\/[^/]+\/published$/.test(path)
+  );
   for (const name of additional) {
-    const isPublication = ({ method, path }) => method === "PUT" && path.endsWith("-alpha/published");
     await t.test(`${name}, server error`, async (t) => {
       const result = await compareWithFake(t, {
         scenarios: [name],
-        change: (request, response) => (isPublication(request) ? { status: 500, body: {} } : response),
+        change: (request, response) => (isEntryPublication(request) ? { status: 500, body: {} } : response),
       });
       assert.equal(result.code, 2);
       assert.match(result.output, /Contentful could not complete a request \(500\)\.$/);
@@ -504,7 +514,7 @@ test("each scenario group deletes its resources after a failure or an interrupti
       const result = await compareWithFake(t, {
         scenarios: [name],
         change(request, response) {
-          if (isPublication(request)) controller.abort();
+          if (isEntryPublication(request)) controller.abort();
           return response;
         },
       }, { signal: controller.signal });

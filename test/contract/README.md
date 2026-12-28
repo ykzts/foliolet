@@ -99,8 +99,9 @@ others with a comma-separated list, for example
 | `validation` | Rejected drafts and publications with the paths of their problems, and the draft, version, and published snapshot that remain | None |
 | `defaults` | Drafts created without fields, with fields for only some locales, and with null, an update, and the publication of valid and invalid default values | None |
 | `webhooks` | Topics and payloads of the events for each accepted Management write | Receiver, and a Management token that can manage Webhooks |
+| `ordering` | Ascending and descending ID order across pages, including mixed case, digits, and punctuation, and Symbol field order in Delivery and Preview | Preview token |
 
-For `preview`, set `FOLIOLET_COMPARE_PREVIEW_TOKEN` to the Preview token of the
+For `preview` and `ordering`, set `FOLIOLET_COMPARE_PREVIEW_TOKEN` to the Preview token of the
 API key. The command checks it before the first write.
 
 For `webhooks`, Contentful must be able to reach a receiver on your computer.
@@ -119,7 +120,7 @@ drops events for other entries. The tunnel can see the synthetic payloads.
 
 ### Remote resources
 
-Each group creates one content type with up to five entries for raw requests,
+Each group creates one content type with up to six entries for raw requests,
 and another one for the SDKs if they support the API. The IDs start with
 `foliolet-compare-` and a random run ID. The `webhooks` group also creates a
 Webhook in the space, whose filters select the environment and the entries of the
