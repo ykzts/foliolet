@@ -81,6 +81,9 @@ jobs:
     needs: package
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    # Moving the shared image tags is not atomic.
+    concurrency:
+      group: publish-release
     permissions:
       contents: write
       packages: write
@@ -116,7 +119,11 @@ jobs:
           )
           bash scripts/stage-image.sh "$PACKAGE_VERSION" dist image-context
           printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          image=ghcr.io/${GITHUB_REPOSITORY,,}
+          image_version=${PACKAGE_VERSION#v}
           docker buildx build --platform linux/amd64,linux/arm64 \
-            --tag "ghcr.io/${GITHUB_REPOSITORY,,}:${PACKAGE_VERSION#v}" --push image-context
+            --label "org.opencontainers.image.version=$image_version" \
+            --tag "$image:$image_version" --push image-context
           gh release upload "$PACKAGE_VERSION" --clobber dist/*.tar.gz dist/*.zip dist/SHA256SUMS
+          bash scripts/move-image-tags.sh "$image" "$image_version"
           gh release edit "$PACKAGE_VERSION" --draft=false

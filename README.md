@@ -24,8 +24,7 @@ binary.
 
 The OCI image supports Linux amd64 and arm64. Set `FOLIOLET_VERSION` to the
 release version without the leading `v`, such as `1.2.3` for the release
-`v1.2.3`, then run the image from the repository root. Image tags up to `v0.1.4`
-include the `v`.
+`v1.2.3`, then run the image from the repository root.
 
 ```sh
 docker run --rm --read-only -p 127.0.0.1:8080:8080 \
@@ -33,6 +32,20 @@ docker run --rm --read-only -p 127.0.0.1:8080:8080 \
   "ghcr.io/ykzts/foliolet:$FOLIOLET_VERSION"
 curl --fail http://127.0.0.1:8080/healthz
 ```
+
+Each release publishes these image tags.
+
+| Tag | Example | Image |
+| --- | --- | --- |
+| Exact version | `1.2.3` | This release |
+| Minor version | `1.2` | Newest release of this minor version |
+| `latest` | `latest` | Newest release |
+
+Use the exact version where results must be reproducible, such as in CI. The
+other tags move to newer releases, and `latest` can move to one with breaking
+changes. There is no tag for a major version. Prereleases only have an exact
+version tag. Releases up to `v0.1.4` only have an exact version tag that
+includes the `v`.
 
 The image runs as user and group `65532`. The mounted seed must be readable to
 that user. The default container command listens on `0.0.0.0:8080`. To use
@@ -1538,7 +1551,9 @@ body of a pull request before merging it.
 
 Merging the release pull request creates the tag and a draft release. The
 workflow then builds that tag, pushes the image to GHCR, uploads the archives
-and `SHA256SUMS`, and publishes the draft.
+and `SHA256SUMS`, moves the `latest` and minor version
+[image tags](#install-a-release), and publishes the draft. It does not move an
+image tag that already points to a newer version.
 
 If publication fails, the release stays a draft. Rerun the failed jobs, or start
 the workflow again with the tag. It refuses a release that is already published.
