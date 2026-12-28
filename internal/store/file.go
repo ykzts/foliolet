@@ -46,8 +46,8 @@ type FileOptions struct {
 // previous contents.
 //
 // Events and deliveries belong to one process. Reopening discards them so that
-// unfinished webhook jobs never resume. It also restores the webhooks of the
-// fixtures, which can differ between processes.
+// unfinished webhook jobs never resume. It also restores the webhooks and the
+// signing secret of the fixtures, which can differ between processes.
 func OpenFile(ctx context.Context, path string, options FileOptions, fixtures ...*seed.Seed) (*Store, error) {
 	dsn, err := fileDSN(path)
 	if err != nil {
@@ -78,7 +78,7 @@ func fileDSN(path string) (string, error) {
 		absolute = "/" + absolute // A Windows drive letter follows the root in a file URI.
 	}
 	location := url.URL{Scheme: "file", Path: absolute, RawQuery: url.Values{
-		"_pragma": {"foreign_keys(1)", "locking_mode(exclusive)"},
+		"_pragma": {"foreign_keys(1)", "locking_mode(exclusive)", "temp_store(memory)"},
 		"_txlock": {"exclusive"},
 	}.Encode()}
 	return location.String(), nil

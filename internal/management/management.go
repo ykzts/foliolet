@@ -53,7 +53,11 @@ func Handler(next http.Handler, database *store.Store, library *files.Library, d
 	mux.HandleFunc("POST "+definitions, api.writeWebhook)
 	mux.HandleFunc("PUT "+definitions+"/{id}", api.writeWebhook)
 	mux.HandleFunc("DELETE "+definitions+"/{id}", api.deleteWebhook)
-	mux.HandleFunc("/spaces/{space}/webhook_settings/{setting}", rejectWebhookSettings)
+	const signingSecret = "/spaces/{space}/webhook_settings/signing_secret"
+	mux.HandleFunc("GET "+signingSecret, api.getSigningSecret)
+	mux.HandleFunc("PUT "+signingSecret, api.writeSigningSecret)
+	mux.HandleFunc("DELETE "+signingSecret, api.deleteSigningSecret)
+	mux.HandleFunc("/spaces/{space}/webhook_settings/retry_policy", rejectRetryPolicy)
 	mux.HandleFunc("/spaces/{space}/webhooks/{id}/{report...}", rejectWebhookCalls)
 	for _, scope := range []string{"/spaces/{space}", environment} {
 		mux.HandleFunc(scope+"/uploads", rejectUpload)

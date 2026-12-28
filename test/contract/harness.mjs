@@ -10,6 +10,7 @@ import { createClient as createManagementClient } from "contentful-management";
 
 export async function startFoliolet(t, {
   seedDirectory, importFile, webhooks, databaseFile, resetDatabase, upgradeDatabase, assetFiles, publicURL, preview,
+  signingSecret,
 } = {}) {
   const binary = process.env.FOLIOLET_BIN;
   if (!binary) {
@@ -69,7 +70,12 @@ export async function startFoliolet(t, {
     await writeFile(config, JSON.stringify(webhooks));
     args.push("--webhooks", config);
   }
-  const child = spawn(resolve(binary), args, { stdio: ["ignore", "pipe", "pipe"] });
+  const env = { ...process.env };
+  delete env.FOLIOLET_WEBHOOK_SIGNING_SECRET;
+  if (signingSecret !== undefined) {
+    env.FOLIOLET_WEBHOOK_SIGNING_SECRET = signingSecret;
+  }
+  const child = spawn(resolve(binary), args, { env, stdio: ["ignore", "pipe", "pipe"] });
   const closed = new Promise((resolveExit) => {
     child.once("close", (code, signal) => resolveExit({ code, signal }));
   });

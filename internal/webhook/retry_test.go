@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -27,6 +29,7 @@ type receiver struct {
 	started  time.Time
 	statuses []int
 	requests []request
+	headers  []http.Header
 }
 
 func (r *receiver) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -41,6 +44,7 @@ func (r *receiver) RoundTrip(req *http.Request) (*http.Response, error) {
 	r.requests = append(r.requests, request{
 		at: time.Since(r.started), key: req.Header.Get("X-Contentful-Idempotency-Key"), body: string(body),
 	})
+	r.headers = append(r.headers, req.Header)
 	return &http.Response{StatusCode: status, Header: http.Header{}, Body: http.NoBody, Request: req}, nil
 }
 
@@ -100,6 +104,33 @@ func TestContentfulPolicyRetriesWithoutHoldingBackLaterEvents(t *testing.T) {
 		}
 		if !slices.Equal(received.requests, want) {
 			t.Errorf("requests = %+v, want %+v", received.requests, want)
+		}
+	})
+}
+
+func TestDelayedRetriesAreSignedWhenTheyAreSent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		policy := seed.Webhook{Retries: contentfulRetries, RetryDelay: contentfulRetryDelay}
+		dispatcher, received := startTest(t, policy, 500, 429, 200)
+		if err := dispatcher.db.Transact(t.Context(), func(tx *store.Tx) error {
+			return tx.SaveSigningSecret("fixtures", seed.SigningSecret{Value: strings.Repeat("0", signingSecretLength)})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		enqueue(t, dispatcher.db, `{}`)
+		time.Sleep(time.Hour)
+		synctest.Wait()
+
+		signatures := make(map[string]bool)
+		for i, header := range received.headers {
+			sent := received.started.Add(received.requests[i].at).UnixMilli()
+			if got := header.Get(timestampHeader); got != strconv.FormatInt(sent, 10) {
+				t.Errorf("attempt %d has the timestamp %s, want %d", i+1, got, sent)
+			}
+			signatures[header.Get(signatureHeader)] = true
+		}
+		if len(signatures) != 3 || signatures[""] {
+			t.Errorf("signatures = %v, want one for each of 3 attempts", signatures)
 		}
 	})
 }
@@ -186,7 +217,7 @@ func TestDeliverDistinguishesTimeoutsFromOtherErrors(t *testing.T) {
 	} {
 		client := &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) { return nil, tc.err })}
 		target := seed.Webhook{URL: "http://127.0.0.1:9000", Timeout: DefaultTimeout}
-		got := deliver(t.Context(), client, target, store.Event{}, "key")
+		got := deliver(t.Context(), client, "", target, store.Event{}, "key")
 		if got.Outcome != tc.want || got.HTTPStatus != 0 || retryable(got) {
 			t.Errorf("deliver with %v = %+v, want a final %s", tc.err, got, tc.want)
 		}

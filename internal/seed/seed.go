@@ -8,9 +8,10 @@ import (
 )
 
 // Seed is a validated startup fixture for one environment. Webhooks come from
-// the --webhooks file and are not part of the native fixture format. Files maps
-// the unescaped URL paths of local asset files, which also appear in the url
-// properties of the assets. Neither is part of the JSON encoding, which
+// the --webhooks file and their signing secret from the environment of the
+// process, so neither is part of the native fixture format. Files maps the
+// unescaped URL paths of local asset files, which also appear in the url
+// properties of the assets. None of them is part of the JSON encoding, which
 // identifies the fixture.
 type Seed struct {
 	Space        string
@@ -19,8 +20,10 @@ type Seed struct {
 	ContentTypes []ContentType
 	Entries      []Resource
 	Assets       []Resource
-	Webhooks     []Webhook            `json:"-"`
-	Files        map[string]LocalFile `json:"-"`
+	Webhooks     []Webhook `json:"-"`
+	// SigningSecret is nil if Webhook requests are not signed.
+	SigningSecret *SigningSecret       `json:"-"`
+	Files         map[string]LocalFile `json:"-"`
 }
 
 type Locale struct {
@@ -114,6 +117,14 @@ type Webhook struct {
 	Retries    int
 	RetryDelay time.Duration
 	Duplicates int
+}
+
+// SigningSecret signs the requests of every webhook in one space.
+type SigningSecret struct {
+	Value     string
+	Version   int
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 type manifest struct {
