@@ -38,8 +38,7 @@ with an explicit projection when the raw and SDK representations differ.
 | Management entries | Space, environment, and content type lookups; create, read, update, and delete drafts; reject stale writes, and updates of entries, assets, and content types without a version | Implemented |
 | Content types | Creation with both ID modes, activation, publication and reads through Delivery, Preview, and GraphQL, drafts without effect, paging, stale writes, unchanged state after a rejection, omitted, deleted, and renamed fields with their values, disabled fields, deactivation and deletion, restart, reset, and no Webhooks | Implemented |
 | Management assets | Metadata edits, stale writes, publication through a linked entry, tombstones, reset, separate ID namespaces, rejected uploads, and no image requests | Implemented |
-| Local asset files | URLs through both SDKs and a linked asset, HEAD, ranges, other origins, unlisted paths, edits, Webhook payloads, restart, reset, configured directory and address, and startup errors | Implemented |
-| Asset URL references | Local file URLs in a Text field, and the opt-in comparison against a local stand-in | Implemented |
+| Local asset files | URLs through both SDKs and a linked asset, HEAD, ranges, other origins, unlisted paths, edits, Webhook payloads, restart, reset, configured directory and address, startup errors, and URLs in Text fields | Implemented |
 | Management lists | Paging through more than 100 entries, assets, and webhook definitions, content type filters, and rejected options | Implemented |
 | Publishing | Publish, edit, republish, unpublish, observe individual and linked entries, and reject invalid transitions | Implemented |
 | Field validation | Undeclared fields, types and limits of draft values, and the validations of equivalent native and imported models with inclusive limits, locales, a database restart, unchanged state after a rejection, and a corrected publication | Implemented |
@@ -119,53 +118,21 @@ Before the first write, the command sends a test request to the URL and stops if
 it does not arrive. The receiver accepts only random paths of the current run and
 drops events for other entries. The tunnel can see the synthetic payloads.
 
-### Asset URL references
-
-[Issue #174](https://github.com/ykzts/foliolet/issues/174) reports one Contentful
-entry whose Text field contained a scheme-relative Markdown image URL. Contentful
-returned the asset in `includes.Asset` with `include=1` and `include=2`. The
-disposable-environment comparison and result are tracked in
+For `asset-urls`, set `FOLIOLET_COMPARE_PUBLISHED_ASSET_URL`,
+`FOLIOLET_COMPARE_DRAFT_ASSET_URL`, and `FOLIOLET_COMPARE_FOREIGN_ASSET_URL`
+to original synthetic `images.ctfassets.net` URLs. Use a published image and
+a processed draft in the target environment's default locale, and a published
+image from another space. Run the command above with `--scenarios=asset-urls`.
+The runner leaves the assets in place. The real Contentful result is tracked in
 [issue #113](https://github.com/ykzts/foliolet/issues/113).
 
-Foliolet follows explicit Asset links for inclusion. A URL in Text or Symbol
-adds no asset, including a URL to a file Foliolet serves under `/files/`. Use an
-Asset Link field when a local file's asset should appear in `includes.Asset`.
-
-For `asset-urls`, upload and process two small synthetic images in the test
-environment's default locale. Publish one and leave the other as a draft.
-Prepare a third published synthetic image in another space. Set these variables
-to the corresponding original file URLs from `images.ctfassets.net`, without
-query parameters:
-
-- `FOLIOLET_COMPARE_PUBLISHED_ASSET_URL`
-- `FOLIOLET_COMPARE_DRAFT_ASSET_URL`
-- `FOLIOLET_COMPARE_FOREIGN_ASSET_URL`
-
-```sh
-FOLIOLET_BIN="$PWD/foliolet" npm --prefix test/contract run compare -- \
-  --allow-remote-writes=<space ID>/<environment ID> --scenarios=asset-urls
-```
-
-The scenario checks the two fixtures in the target environment before any write.
-The foreign fixture is supplied by the tester. The runner uses its URL as text
-and makes no requests to the other space or to the image CDN. All three fixtures
-remain in place for repeat runs.
-
-Each published test entry isolates one reference. For each field type the group
-tests Markdown images, Markdown links, and bare URLs with HTTPS and with no
-scheme, plus Markdown images with Images API parameters, an unpublished asset,
-or an asset from another space. The raw and SDK views check each entry with
-`include=0`, `include=1`, and `include=2`. The SDK view disables link resolution
-so it can inspect the returned `includes` directly. The report compares entry
-visibility, the included asset count, and whether the expected asset was
-included. Wait for both same-space fixtures to reach their final state before
-running, and repeat the scenario to confirm a difference.
+Foliolet includes assets reached through explicit Asset links. Plain URLs in
+Text and Symbol fields, including Foliolet's `/files/` URLs, do not add assets.
 
 ### Remote resources
 
-Each group creates one content type with up to five entries for raw requests,
-and another one for the SDKs if they support the API. The `asset-urls` group
-creates one entry per case (19 per view). The IDs start with
+Each group creates one content type and its synthetic entries for raw requests,
+and another set for the SDKs if they support the API. The IDs start with
 `foliolet-compare-` and a random run ID. The `webhooks` group also creates a
 Webhook in the space, whose filters select the environment and the entries of the
 run. If no locale falls back directly to the default locale, the command also
@@ -201,7 +168,7 @@ Order, status codes, error IDs, field values, and versions always count.
 | Error bodies | Only the error ID counts, not the message, details, or request ID |
 | Problems of a rejected draft or publication | The path, the rule, and its `type`, `min`, `max`, and `expected` count, in any order |
 | GraphQL `errors` | The path, the locations, and `extensions.contentful.code` count, in any order. They are compared together with the data |
-| `includes` | Compared in any order. The `asset-urls` group compares the asset count and whether it includes the referenced asset |
+| `includes` | Compared in any order. `asset-urls` compares the asset count and presence of the referenced asset |
 | Synchronizations | The resulting cache counts, not hostnames, tokens, or the order and number of changes. Page boundaries can differ within the limit |
 | Webhook deliveries | Can arrive at any time, in any order, and more than once. A missing or additional event counts |
 
