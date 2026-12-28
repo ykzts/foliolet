@@ -1179,6 +1179,20 @@ A seed can leave out names and types. An update accepts these gaps as long as it
 does not change the affected property. Other properties, such as `metadata`,
 return `400 BadRequest`.
 
+#### Hide a field from editors
+
+`"disabled": true` corresponds to
+[*Hide field when editing*](https://www.contentful.com/help/fields/hide-field-when-editing/)
+in the Contentful web app. Foliolet has no editor, so it only stores the setting.
+Unlike with `omitted`, Delivery, Preview, and GraphQL still return the field.
+
+A content type with a field that is both `disabled` and `required` can be activated,
+but an entry without a value for the field cannot be published.
+
+The [reference of Contentful's Management API](https://www.contentful.com/developers/docs/references/content-management-api/content-types/)
+says that Delivery and Preview skip disabled fields. Foliolet does not follow it here,
+because recorded responses of both APIs contain them.
+
 #### Delete a field
 
 [As in Contentful](https://www.contentful.com/developers/changelog/field-deletion/),

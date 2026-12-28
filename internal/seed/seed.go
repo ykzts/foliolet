@@ -52,6 +52,7 @@ type FieldDefinition struct {
 	// Omitted fields are only available through the Management API.
 	Omitted bool `json:"omitted,omitempty"`
 	// The Management API returns these settings, but they have no effect here.
+	// Contentful hides disabled fields from editors only and still serves them.
 	Disabled         bool                       `json:"disabled,omitempty"`
 	DefaultValue     map[string]json.RawMessage `json:"defaultValue,omitempty"`
 	AllowedResources []json.RawMessage          `json:"allowedResources,omitempty"`
