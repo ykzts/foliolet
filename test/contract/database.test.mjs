@@ -184,7 +184,7 @@ test("reopening a database file restores the configured webhooks", async (t) => 
   assert.deepEqual(await list(server.baseURL), []);
 });
 
-test("a database file of v0.1.2 keeps its contents after an explicit upgrade", async (t) => {
+test("a database file of v0.1.2 keeps its contents after startup migration", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "foliolet-upgrade-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const source = new URL("../../testdata/upgrades/v0.1.2/", import.meta.url);
@@ -196,10 +196,10 @@ test("a database file of v0.1.2 keeps its contents after an explicit upgrade", a
   const ids = (items) => items.map((item) => item.sys.id).sort();
 
   const contents = await readFile(databaseFile);
-  await assert.rejects(startFoliolet(t, options), /schema version 2.*--upgrade-database/);
+  await assert.rejects(startFoliolet(t, { databaseFile, withoutSeed: true }), /schema version 2.*pass the original/);
   assert.deepEqual(await readFile(databaseFile), contents);
 
-  let server = await startFoliolet(t, { ...options, upgradeDatabase: true });
+  let server = await startFoliolet(t, options);
   let clients = createClients(server.baseURL);
   const initial = await clients.delivery.withoutLinkResolution.sync({ initial: true });
   assert.deepEqual(ids(initial.entries), ["created", "edited", "untouched"]);
@@ -212,7 +212,7 @@ test("a database file of v0.1.2 keeps its contents after an explicit upgrade", a
   });
   await server.stop();
 
-  // The upgraded file needs no option, and its sync tokens survive the restart.
+  // The sync tokens survive the restart.
   server = await startFoliolet(t, options);
   clients = createClients(server.baseURL);
   const { entry, asset } = clients.management;
@@ -226,7 +226,7 @@ test("a database file of v0.1.2 keeps its contents after an explicit upgrade", a
   assert.deepEqual(delta.deletedAssets, []);
 });
 
-test("a database file of v0.1.4 keeps its contents and sync state after an explicit upgrade", async (t) => {
+test("a database file of v0.1.4 keeps its contents and sync state after startup migration", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "foliolet-upgrade-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const upgrades = new URL("../../testdata/upgrades/", import.meta.url);
@@ -236,8 +236,7 @@ test("a database file of v0.1.4 keeps its contents and sync state after an expli
   original.close();
   const options = { seedDirectory: fileURLToPath(new URL("v0.1.2/seed/", upgrades)), databaseFile };
 
-  await assert.rejects(startFoliolet(t, options), /schema version 3.*--upgrade-database/);
-  let server = await startFoliolet(t, { ...options, upgradeDatabase: true });
+  let server = await startFoliolet(t, options);
   let { management, delivery } = createClients(server.baseURL);
   const initial = await delivery.withoutLinkResolution.sync({ initial: true, type: "Deletion" });
   assert.deepEqual(initial.deletedEntries.map((item) => item.sys.id), ["removed"]);

@@ -53,19 +53,32 @@ includes the content model. New entries created through the Management API
 receive the exported default values for fields they leave out. Imported
 entries keep their original values.
 
-If an older Foliolet build created your database before it imported default
-values or field omissions, stop Foliolet and back up the database. Start it
-once with the original export, the same asset file options, and
-`--upgrade-database`.
+To apply omissions or default values to a locally edited type, update and
+activate it through the Management API.
+
+## Persistent databases
+
+Use the original seed directory or Contentful export when starting a new
+release with an existing database.
 
 ```sh
-foliolet serve --import export.json --database state.db --upgrade-database
+./foliolet serve --database ./state.db --seed testdata/seeds/populated
+# If the database was created with a Contentful export:
+./foliolet serve --database ./state.db --import ./export.json
 ```
 
-The upgrade keeps stored entries, assets, and locally edited content types.
-It applies the exported settings to unchanged content types. To add the
-settings to a locally edited type, update and activate it through the
-Management API. Subsequent starts can omit `--upgrade-database`.
+Before reporting readiness, Foliolet applies supported schema migrations and
+updates unchanged content types with exported field omissions and defaults
+while keeping stored edits.
+When a migration is needed, it first writes a SQLite backup beside the database
+and prints its path to standard error. A missing or mismatched input or an
+unsupported schema prevents the migration. After migration, you can reopen the
+database with just `--database ./state.db` if you do not need seed-based resets.
+
+To return to the earlier release, stop Foliolet and start that release with
+the logged backup as its `--database` and the original seed or export options.
+The backup contains the state from before migration. Pass `--reset-database`
+with the seed or export only when you intend to replace stored contents.
 
 ## Releases
 

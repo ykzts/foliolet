@@ -9,7 +9,7 @@ import { createClient as createDeliveryClient } from "contentful";
 import { createClient as createManagementClient } from "contentful-management";
 
 export async function startFoliolet(t, {
-  seedDirectory, importFile, webhooks, databaseFile, resetDatabase, upgradeDatabase, assetFiles, publicURL, preview,
+  seedDirectory, importFile, webhooks, databaseFile, resetDatabase, assetFiles, publicURL, preview,
   signingSecret, withoutSeed,
 } = {}) {
   const binary = process.env.FOLIOLET_BIN;
@@ -62,9 +62,6 @@ export async function startFoliolet(t, {
   }
   if (resetDatabase) {
     args.push("--reset-database");
-  }
-  if (upgradeDatabase) {
-    args.push("--upgrade-database");
   }
   if (webhooks) {
     const config = join(temporaryDirectory, "webhooks.json");

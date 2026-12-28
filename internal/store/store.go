@@ -175,6 +175,12 @@ func Open(ctx context.Context, fixtures ...*seed.Seed) (*Store, error) {
 }
 
 func open(ctx context.Context, dsn string, file bool, prepare func(*Tx) error) (*Store, error) {
+	return openSQLite(dsn, file, func(store *Store) error {
+		return store.initialize(ctx, prepare)
+	})
+}
+
+func openSQLite(dsn string, file bool, initialize func(*Store) error) (*Store, error) {
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open SQLite: %w", err)
@@ -182,15 +188,19 @@ func open(ctx context.Context, dsn string, file bool, prepare func(*Tx) error) (
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	store := &Store{db: db, file: file, eventReady: make(chan struct{}, 1), eventPrefix: rand.Text()}
-	if err := store.Transact(ctx, func(tx *Tx) error {
+	if err := initialize(store); err != nil {
+		return nil, errors.Join(err, store.Close())
+	}
+	return store, nil
+}
+
+func (store *Store) initialize(ctx context.Context, prepare func(*Tx) error) error {
+	return store.Transact(ctx, func(tx *Tx) error {
 		if _, err := tx.sql.ExecContext(tx.ctx, memorySchema); err != nil {
 			return fmt.Errorf("create SQLite memory schema: %w", err)
 		}
 		return prepare(tx)
-	}); err != nil {
-		return nil, errors.Join(err, store.Close())
-	}
-	return store, nil
+	})
 }
 
 func (tx *Tx) bootstrap(fixtures []*seed.Seed) error {

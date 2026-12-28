@@ -103,7 +103,6 @@ test("startup without a seed rejects unsuitable database files and leaves them u
   const assertStateRejected = async (diagnostic) => {
     await assertRejected({}, diagnostic);
     await assertRejected({ resetDatabase: true }, /--reset-database requires/);
-    await assertRejected({ upgradeDatabase: true }, /--upgrade-database requires/);
   };
 
   await assertStateRejected(/does not exist/);
@@ -113,13 +112,12 @@ test("startup without a seed rejects unsuitable database files and leaves them u
   const earlier = new DatabaseSync(databaseFile);
   earlier.exec(await readFile(testdata("upgrades/v0.1.2/database.sql"), "utf8"));
   earlier.close();
-  await assertStateRejected(/schema version 2.*--upgrade-database/);
+  await assertStateRejected(/schema version 2.*pass the original --seed or --import/);
 
   // An unsuitable option does not touch a current file either.
   await rm(databaseFile);
   await create(t, { databaseFile });
   await assertRejected({ resetDatabase: true }, /--reset-database requires/);
-  await assertRejected({ upgradeDatabase: true }, /--upgrade-database requires/);
   await create(t, options);
 });
 

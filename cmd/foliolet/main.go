@@ -12,7 +12,7 @@
 // The commands are:
 //
 //   - serve starts the emulator, by default on 127.0.0.1:8080. An existing
-//     database file does not need the seed or export that created it.
+//     database file can reopen without its seed or export once migrated.
 //   - healthcheck exits with status 0 if a running instance is ready.
 //   - licenses prints the third-party notices.
 //
@@ -56,15 +56,17 @@ const signingSecretEnv = "FOLIOLET_WEBHOOK_SIGNING_SECRET"
 const usage = `Usage: foliolet serve (--seed <path> | --import <file>) [--addr <host:port>]
                       [--preview-addr <host:port>]
                       [--asset-files <directory>] [--public-url <url>]
-                      [--database <path> [--upgrade-database | --reset-database]]
+                      [--database <path> [--reset-database]]
                       [--webhooks <file>] [--allow-external-webhooks]
                       [--allow-external-controls] [--allow-host <name>]...
        foliolet serve --database <path> [options]
        foliolet healthcheck [--addr <host:port>] [--timeout <duration>]
        foliolet licenses
 
-The second form of "serve" opens an existing database file without its seed. It
-accepts the other options except --upgrade-database and --reset-database.
+With the original --seed or --import, serve backs up and migrates compatible
+database files before reporting readiness. Use --reset-database with --seed or
+--import to replace stored contents. An up-to-date file can also open without
+its seed or export.
 
 Set ` + signingSecretEnv + ` to sign the requests of "serve" to webhooks.`
 
@@ -107,7 +109,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	})
 	databasePath := flags.String("database", "", "path to a SQLite file that keeps state across restarts")
-	upgradeDatabase := flags.Bool("upgrade-database", false, "upgrade a database file while keeping local edits")
 	resetDatabase := flags.Bool("reset-database", false, "replace the contents of the database file with the seed")
 	webhookFile := flags.String("webhooks", "", "JSON file of webhook subscriptions")
 	allowExternal := flags.Bool("allow-external-webhooks", false, "allow webhooks outside loopback")
@@ -157,17 +158,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if withoutSeed && *databasePath == "" {
 		return fmt.Errorf("--seed or --import is required without an existing --database file\n%s", usage)
 	}
-	if *upgradeDatabase && *resetDatabase {
-		return fmt.Errorf("--upgrade-database and --reset-database cannot be used together\n%s", usage)
-	}
-	if *upgradeDatabase && *databasePath == "" {
-		return fmt.Errorf("--upgrade-database requires --database\n%s", usage)
-	}
 	if *resetDatabase && *databasePath == "" {
 		return fmt.Errorf("--reset-database requires --database\n%s", usage)
-	}
-	if withoutSeed && *upgradeDatabase {
-		return fmt.Errorf("--upgrade-database requires --seed or --import\n%s", usage)
 	}
 	if withoutSeed && *resetDatabase {
 		return fmt.Errorf("--reset-database requires --seed or --import\n%s", usage)
@@ -204,7 +196,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 					return server.Application{}, err
 				}
 				instance.startup.Webhooks, instance.startup.SigningSecret = webhooks, signingSecret
-				err = instance.open(ctx, *databasePath, *assetFiles, publicURL, store.FileOptions{Reset: *resetDatabase, Upgrade: *upgradeDatabase})
+				err = instance.open(ctx, *databasePath, *assetFiles, publicURL, store.FileOptions{
+					Reset: *resetDatabase,
+					OnBackup: func(path string) {
+						fmt.Fprintf(stderr, "foliolet: pre-migration database backup: %q\n", path)
+					},
+				})
 			}
 			if err != nil {
 				return server.Application{}, err

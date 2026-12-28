@@ -84,7 +84,7 @@ func TestOpenExistingFileRejectsOtherFilesWithoutChangingThem(t *testing.T) {
 		{"empty", content(""), "the file is empty; pass --seed or --import"},
 		{"other file", content(`{"version": 1}`), "file is not a database"},
 		{"application", altered("PRAGMA application_id = 1", fixture), "not a Foliolet database"},
-		{"upgradable version", altered("PRAGMA user_version = 2", fixture), "--upgrade-database to keep its contents, or pass --reset-database to replace them; an upgrade or a reset requires --seed or --import"},
+		{"upgradable version", altered("PRAGMA user_version = 2", fixture), "pass the original --seed or --import to migrate it on startup"},
 		{"later version", altered("PRAGMA user_version = 99", fixture), "schema version 99"},
 		{"several environments", altered("", fixture, &moved), "2 environments"},
 	} {

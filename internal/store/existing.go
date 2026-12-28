@@ -42,18 +42,20 @@ func OpenExistingFile(ctx context.Context, path string, webhooks []seed.Webhook,
 		return nil, nil, fmt.Errorf("open database %q: the file does not exist; pass --seed or --import to create it", path)
 	}
 	var stored *seed.Seed
-	store, err := openPath(ctx, path, "rw", func(tx *Tx) (err error) {
-		if err := tx.checkExistingFile(); err != nil {
-			return err
-		}
-		if stored, err = tx.storedSeed(); err != nil {
-			return err
-		}
-		stored.Webhooks, stored.SigningSecret = webhooks, secret
-		if err := tx.clearEvents(); err != nil {
-			return err
-		}
-		return tx.restoreWebhooks([]*seed.Seed{stored})
+	store, err := openPath(path, "rw", func(store *Store) error {
+		return store.initialize(ctx, func(tx *Tx) (err error) {
+			if err := tx.checkExistingFile(); err != nil {
+				return err
+			}
+			if stored, err = tx.storedSeed(); err != nil {
+				return err
+			}
+			stored.Webhooks, stored.SigningSecret = webhooks, secret
+			if err := tx.clearEvents(); err != nil {
+				return err
+			}
+			return tx.restoreWebhooks([]*seed.Seed{stored})
+		})
 	})
 	if err != nil {
 		return nil, nil, err
@@ -71,7 +73,7 @@ func (tx *Tx) checkExistingFile() error {
 	case header.application != applicationID:
 		return errNotFoliolet
 	case header.version != schemaVersion:
-		return fmt.Errorf("%w; an upgrade or a reset requires --seed or --import", header.versionError())
+		return header.versionError()
 	}
 	return nil
 }

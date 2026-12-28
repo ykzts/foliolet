@@ -58,19 +58,11 @@ func TestUpgradeKeepsResourcesAndStartsSynchronization(t *testing.T) {
 		t.Errorf("the upgrade changed the resources from %v to %v", stored, upgraded)
 	}
 
-	// The option has no effect on an upgraded file, which also opens without it.
-	for _, options := range []FileOptions{{Upgrade: true}, {}} {
-		db, err := OpenFile(t.Context(), path, options, fixture)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if gotKey, _, got := readChanges(t, db, scope); gotKey != key || !reflect.DeepEqual(got, changes) {
-			t.Errorf("reopening with %+v changed the synchronization state to %q and %+v", options, gotKey, got)
-		}
-		closeStore(t, db)
+	db = openFile(t, path, false, fixture)
+	if gotKey, _, got := readChanges(t, db, scope); gotKey != key || !reflect.DeepEqual(got, changes) {
+		t.Errorf("reopening changed the synchronization state to %q and %+v", gotKey, got)
 	}
 
-	db = openFile(t, path, false, fixture)
 	edited.Published = nil
 	edited.UpdatedAt = time.Unix(2000000000, 0).UTC()
 	if err := db.Transact(t.Context(), func(tx *Tx) error {
@@ -142,38 +134,79 @@ func TestUpgradedSchemaMatchesNewFile(t *testing.T) {
 	}
 }
 
+func TestMigrationBackupKeepsOriginalDatabase(t *testing.T) {
+	fixture := loadUpgradeSeed(t)
+	for _, journal := range []string{"delete", "wal"} {
+		t.Run(journal, func(t *testing.T) {
+			path := writeReleasedFile(t, "v0.1.2", "PRAGMA journal_mode = "+journal)
+			tables := []string{"pragma_application_id", "pragma_user_version", "pragma_integrity_check",
+				"catalogs", "resources", "events", "deliveries"}
+			original := make(map[string][]string)
+			for _, table := range tables {
+				original[table] = readTable(t, path, table)
+			}
+			options := FileOptions{
+				OnBackup: func(backup string) {
+					if filepath.Dir(backup) != filepath.Dir(path) {
+						t.Errorf("backup is outside the database directory: %s", backup)
+					}
+					for _, table := range tables {
+						if got := readTable(t, backup, table); !reflect.DeepEqual(got, original[table]) {
+							t.Errorf("backup changed %s from %v to %v", table, original[table], got)
+						}
+					}
+					other, _, err := OpenExistingFile(t.Context(), path, nil, nil)
+					if other != nil {
+						closeStore(t, other)
+					}
+					if err == nil || !strings.Contains(err.Error(), "in use by another process") {
+						t.Errorf("the database must stay locked while making the backup, got %v", err)
+					}
+				},
+			}
+			for range 2 {
+				db, err := OpenFile(t.Context(), path, options, fixture)
+				if err != nil {
+					t.Fatal(err)
+				}
+				closeStore(t, db)
+			}
+			backups, err := filepath.Glob(path + ".backup-*")
+			if err != nil || len(backups) != 1 {
+				t.Fatalf("expected one backup after two starts, got %v (%v)", backups, err)
+			}
+		})
+	}
+}
+
 func TestRejectedUpgradeLeavesTheFileUnchanged(t *testing.T) {
 	fixture := loadUpgradeSeed(t)
 	changed := loadUpgradeSeed(t)
 	changed.Entries[0].Draft["title"]["en-US"] = json.RawMessage(`"Another seed"`)
 	moved := *fixture
 	moved.Environment = "preview"
-	upgrade := FileOptions{Upgrade: true}
 
 	for _, tc := range []struct {
 		name       string
 		release    string
 		alter      string
-		options    FileOptions
 		fixtures   []*seed.Seed
 		diagnostic string
 	}{
-		{"without the option", "v0.1.2", "", FileOptions{}, []*seed.Seed{fixture}, "pass --upgrade-database to keep"},
-		{"seed content", "v0.1.2", "", upgrade, []*seed.Seed{changed}, `different seed for space "fixtures" and environment "main"`},
-		{"seed scope", "v0.1.2", "", upgrade, []*seed.Seed{&moved}, "different seed"},
-		{"additional seed", "v0.1.2", "", upgrade, []*seed.Seed{fixture, &moved}, "does not contain every seed"},
-		{"earlier version", "v0.1.2", "PRAGMA user_version = 1", upgrade, []*seed.Seed{fixture}, "schema version 1"},
-		{"later version", "v0.1.2", "PRAGMA user_version = 99", upgrade, []*seed.Seed{fixture}, "schema version 99"},
-		{"application", "v0.1.2", "PRAGMA application_id = 1", upgrade, []*seed.Seed{fixture}, "not a Foliolet database"},
-		{"failure during the upgrade", "v0.1.2", "CREATE TABLE changes (id)", upgrade, []*seed.Seed{fixture}, "upgrade SQLite schema"},
-		{"failure after the upgrade", "v0.1.2", "DROP TABLE webhooks", upgrade, []*seed.Seed{fixture}, "clear webhooks"},
-		{"schema 3 without the option", "v0.1.4", "", FileOptions{}, []*seed.Seed{fixture}, "schema version 3, but this build requires version 4"},
-		{"schema 3 seed content", "v0.1.4", "", upgrade, []*seed.Seed{changed}, "different seed"},
-		{"failure during the upgrade of schema 3", "v0.1.4", "CREATE TABLE content_types (id)", upgrade, []*seed.Seed{fixture}, "upgrade SQLite schema"},
+		{"seed content", "v0.1.2", "", []*seed.Seed{changed}, `different seed for space "fixtures" and environment "main"`},
+		{"seed scope", "v0.1.2", "", []*seed.Seed{&moved}, "different seed"},
+		{"additional seed", "v0.1.2", "", []*seed.Seed{fixture, &moved}, "does not contain every seed"},
+		{"earlier version", "v0.1.2", "PRAGMA user_version = 1", []*seed.Seed{fixture}, "schema version 1"},
+		{"later version", "v0.1.2", "PRAGMA user_version = 99", []*seed.Seed{fixture}, "schema version 99"},
+		{"application", "v0.1.2", "PRAGMA application_id = 1", []*seed.Seed{fixture}, "not a Foliolet database"},
+		{"failure during the upgrade", "v0.1.2", "CREATE TABLE changes (id)", []*seed.Seed{fixture}, "upgrade SQLite schema"},
+		{"failure after the upgrade", "v0.1.2", "DROP TABLE webhooks", []*seed.Seed{fixture}, "clear webhooks"},
+		{"schema 3 seed content", "v0.1.4", "", []*seed.Seed{changed}, "different seed"},
+		{"failure during the upgrade of schema 3", "v0.1.4", "CREATE TABLE content_types (id)", []*seed.Seed{fixture}, "upgrade SQLite schema"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeReleasedFile(t, tc.release, tc.alter)
-			checkRejected(t, path, tc.options, tc.diagnostic, tc.fixtures...)
+			checkRejected(t, path, FileOptions{}, tc.diagnostic, tc.fixtures...)
 		})
 	}
 
@@ -187,9 +220,24 @@ func TestRejectedUpgradeLeavesTheFileUnchanged(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		checkRejected(t, path, upgrade, "in use by another process", fixture)
+		checkRejected(t, path, FileOptions{}, "in use by another process", fixture)
 		closeStore(t, other)
 		closeStore(t, openUpgraded(t, path, fixture))
+	})
+
+	t.Run("backup unavailable", func(t *testing.T) {
+		path := writeReleasedFile(t, "v0.1.2", "")
+		directory := filepath.Dir(path)
+		if err := os.Chmod(directory, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(directory, 0o700)
+		probe, err := os.CreateTemp(directory, "probe-")
+		if err == nil {
+			probe.Close()
+			t.Skip("directory permissions do not prevent creating a backup")
+		}
+		checkRejected(t, path, FileOptions{}, "create pre-migration backup", fixture)
 	})
 }
 
@@ -213,7 +261,7 @@ func TestInterruptedUpgradeIsRecoverable(t *testing.T) {
 		if _, err := tx.sql.ExecContext(tx.ctx, "PRAGMA cache_size = 1"); err != nil {
 			return err
 		}
-		if err := tx.prepareFile(FileOptions{Upgrade: true}, []*seed.Seed{fixture}); err != nil {
+		if err := tx.migrateFile(fileMigration{version: 2}, []*seed.Seed{fixture}); err != nil {
 			return err
 		}
 		for _, suffix := range []string{"", "-journal"} {
@@ -235,10 +283,7 @@ func TestInterruptedUpgradeIsRecoverable(t *testing.T) {
 	}
 	closeStore(t, db)
 
-	if db, err := OpenFile(t.Context(), interrupted, FileOptions{}, fixture); err == nil || !strings.Contains(err.Error(), "schema version 2") {
-		if err == nil {
-			db.Close()
-		}
+	if _, _, err := OpenExistingFile(t.Context(), interrupted, nil, nil); err == nil || !strings.Contains(err.Error(), "schema version 2") {
 		t.Fatalf("expected the original schema version, got %v", err)
 	}
 	if recovered, err := os.ReadFile(interrupted); err != nil || !bytes.Equal(recovered, original) {
@@ -280,7 +325,7 @@ func writeReleasedFile(t *testing.T, release, alter string) string {
 
 func openUpgraded(t *testing.T, path string, fixture *seed.Seed) *Store {
 	t.Helper()
-	db, err := OpenFile(t.Context(), path, FileOptions{Upgrade: true}, fixture)
+	db, err := OpenFile(t.Context(), path, FileOptions{}, fixture)
 	if err != nil {
 		t.Fatal(err)
 	}
