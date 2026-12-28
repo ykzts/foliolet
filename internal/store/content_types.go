@@ -167,14 +167,14 @@ func (tx *Tx) HasEntries(scope Scope, contentType string) (found bool, err error
 // published snapshots of all entries of a content type. It is not a change of
 // the entries, so their versions and timestamps stay the same.
 func (tx *Tx) RemoveEntryFields(scope Scope, contentType string, fields []string) error {
-	entries, err := tx.List(scope, Entry)
+	if len(fields) == 0 {
+		return nil
+	}
+	entries, err := tx.list(scope, Entry, contentType)
 	if err != nil {
 		return err
 	}
 	for _, entry := range entries {
-		if entry.ContentType != contentType {
-			continue
-		}
 		removed := removeFields(entry.Draft, fields)
 		if entry.Published != nil {
 			removed = removeFields(entry.Published.Fields, fields) || removed

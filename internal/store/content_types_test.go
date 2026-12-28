@@ -63,6 +63,35 @@ func TestContentTypesSurviveReopeningUntilReset(t *testing.T) {
 	closeStore(t, db)
 }
 
+// Decoding every entry of a large environment would block other requests.
+func TestRemoveEntryFieldsReadsOnlyAffectedEntries(t *testing.T) {
+	fixture := loadFixture(t, "unpublished-edits")
+	other := fixture.Entries[0]
+	other.ID, other.ContentType = "other", "other"
+	fixture.ContentTypes = append(fixture.ContentTypes, seed.ContentType{ID: "other"})
+	fixture.Entries = append(fixture.Entries, other)
+	db, err := Open(t.Context(), fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	scope := entryKey(fixture).Scope
+	if err := db.Transact(t.Context(), func(tx *Tx) error {
+		if _, err := tx.sql.ExecContext(tx.ctx, "UPDATE resources SET draft = 'unreadable' WHERE id = 'other'"); err != nil {
+			return err
+		}
+		if err := tx.RemoveEntryFields(scope, "other", nil); err != nil {
+			t.Errorf("entries were read without a field to remove: %v", err)
+		}
+		if err := tx.RemoveEntryFields(scope, fixture.Entries[0].ContentType, []string{"title"}); err != nil {
+			t.Errorf("entries of another content type were read: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRemoveEntryFieldsKeepsVersions(t *testing.T) {
 	fixture := loadFixture(t, "unpublished-edits")
 	entry := &fixture.Entries[0]
