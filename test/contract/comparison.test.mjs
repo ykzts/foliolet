@@ -170,7 +170,7 @@ async function compareWithFake(t, { scenarios, ...options } = {}, { env = {}, ..
     ],
     env: {
       [managementVariable]: managementToken, [deliveryVariable]: deliveryToken,
-      ...(scenarios?.includes("preview") && { [previewVariable]: previewToken }),
+      ...(scenarios?.some((name) => name === "preview" || name === "ordering") && { [previewVariable]: previewToken }),
       ...(port && {
         [webhookURLVariable]: `http://127.0.0.1:${port}/synthetic-tunnel`, [webhookPortVariable]: String(port),
       }),
@@ -330,6 +330,14 @@ const reportsOf = (output) => output.split("\n").filter((line) => line.startsWit
 test("each scenario group reports different behavior", async (t) => {
   const quiet = { ...timing, settle: 100 };
   const cases = {
+    "the second Preview page returns entries in the wrong order": ["ordering", {
+      change({ token, path, search }, response) {
+        const query = new URLSearchParams(search);
+        if (token !== previewToken || !path.endsWith("/entries") ||
+          query.get("order") !== "-sys.id" || query.get("skip") !== "2") return response;
+        return { ...response, body: { ...response.body, items: response.body.items.toReversed() } };
+      },
+    }, ["raw: ordering, preview, -sys.id, offset 2"], /body\.items order/],
     "preview serves the publication": ["preview", {
       change({ token, path }, response) {
         if (token !== previewToken || !path.endsWith("-alpha") || !response.body.fields) return response;
