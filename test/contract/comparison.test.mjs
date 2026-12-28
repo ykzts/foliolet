@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { compareOutcomes, formatDifferences } from "./comparison/comparator.mjs";
 import { deliveryToken, managementToken, previewToken, startFakeContentful } from "./comparison/fake-contentful.mjs";
+import { assetURLVariables } from "./comparison/groups/asset-urls.mjs";
 import {
   deliveryVariable, main, managementVariable, previewVariable, webhookPortVariable, webhookURLVariable,
 } from "./comparison/run.mjs";
@@ -156,10 +157,26 @@ const german = { ...english, code: "de", name: "German", default: false, fallbac
 const plan = { defaultLocale: english.code, fallbackLocale: german.code };
 const timing = { settleAfterWrite: 200, settle: 0, interval: 5, pause: 1 };
 
+const fixtureURL = (space, id) => `//images.ctfassets.net/${space}/${id}/synthetic-token/card.png`;
+const imageFixtures = {
+  published: fixtureURL(scope.space, "published-card"),
+  draft: fixtureURL(scope.space, "draft-card"),
+  foreign: fixtureURL("other-space", "foreign-card"),
+};
+const imageAssets = ["published", "draft"].map((status) => ({
+  id: `${status}-card`, status,
+  fields: {
+    title: { "en-US": "Synthetic card" },
+    file: { "en-US": { url: imageFixtures[status], contentType: "image/png", fileName: "card.png" } },
+  },
+}));
+
 /** Without scenarios, the command line and the variables are those of a run before the groups existed. */
 async function compareWithFake(t, { scenarios, ...options } = {}, { env = {}, ...overrides } = {}) {
+  const needsAssets = scenarios?.includes("asset-urls");
   const contentful = await startFakeContentful(t, {
-    ...scope, locales: [english, german], contentTypes: planResources(run, plan, scenarios).contentTypes, ...options,
+    ...scope, locales: [english, german], contentTypes: planResources(run, plan, scenarios).contentTypes,
+    ...(needsAssets && { assets: imageAssets }), ...options,
   });
   const port = scenarios?.includes("webhooks") ? await findPort() : undefined;
   const lines = [];
@@ -174,6 +191,9 @@ async function compareWithFake(t, { scenarios, ...options } = {}, { env = {}, ..
       ...(port && {
         [webhookURLVariable]: `http://127.0.0.1:${port}/synthetic-tunnel`, [webhookPortVariable]: String(port),
       }),
+      ...(needsAssets && Object.fromEntries(Object.entries(assetURLVariables).map(
+        ([name, variable]) => [variable, imageFixtures[name]],
+      ))),
       FOLIOLET_BIN: process.env.FOLIOLET_BIN, ...env,
     },
     endpoints: contentful.endpoints, print: (text) => lines.push(text), run, timing, ...overrides,
@@ -181,7 +201,7 @@ async function compareWithFake(t, { scenarios, ...options } = {}, { env = {}, ..
   const output = lines.join("\n");
   for (const secret of [
     managementToken, deliveryToken, previewToken, "synthetic-tunnel", "Bearer", "synthetic-account",
-    "synthetic-request", "private",
+    "synthetic-request", "private", ...Object.values(imageFixtures),
   ]) {
     assert.ok(!output.includes(secret), `the output does not contain ${secret}`);
   }
@@ -447,6 +467,43 @@ test("each scenario group reports different behavior", async (t) => {
       await assertCleaned(result);
     });
   }
+});
+
+test("the asset URL comparison reports a URL-only include in both views", async (t) => {
+  const result = await compareWithFake(t, {
+    scenarios: ["asset-urls"],
+    change({ path, search, token }, response) {
+      const { body } = response;
+      if (!path.endsWith("/entries") || token !== deliveryToken ||
+        new URLSearchParams(search).get("include") !== "1" ||
+        body?.items?.[0]?.fields?.text !== `![Card](${imageFixtures.published})`) return response;
+      return {
+        ...response,
+        body: {
+          ...body,
+          includes: { Asset: [{
+            sys: { type: "Asset", id: "published-card", space: link("Space", scope.space) },
+            fields: { file: { url: imageFixtures.published } },
+          }] },
+        },
+      };
+    },
+  });
+  assert.equal(result.code, 1, result.output);
+  assert.deepEqual(reportsOf(result.output), ["raw", "sdk"].map(
+    (view) => `MISMATCH ${view}: asset-urls, text image, scheme-relative, include=1`,
+  ));
+  assert.match(result.output, /body\.referencedAssetIncluded\n {4}Foliolet: {3}false\n {4}Contentful: true/);
+  await assertCleaned(result);
+});
+
+test("asset URL fixtures are checked before remote writes", async (t) => {
+  const result = await compareWithFake(t, { scenarios: ["asset-urls"] }, {
+    env: { [assetURLVariables.draft]: fixtureURL(scope.space, "missing-card") },
+  });
+  assert.equal(result.code, 2, result.output);
+  assert.match(result.output, /The draft image fixture does not match its URL or publication state/);
+  assert.deepEqual(result.state.writes, []);
 });
 
 test("a synchronization ignores unrelated content, also with cyclic links", async (t) => {
