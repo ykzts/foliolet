@@ -25,7 +25,7 @@ func (api management) changePublication(kind store.Kind) http.HandlerFunc {
 			writeError(w, invalid(versionHeader+" is required when publishing an "+noun(kind)+"."))
 			return
 		}
-		if err := validatePublicationBody(kind, r.Body); err != nil {
+		if err := validatePublicationBody(string(kind), r.Body); err != nil {
 			writeError(w, err)
 			return
 		}
@@ -85,7 +85,7 @@ func (api management) changePublication(kind store.Kind) http.HandlerFunc {
 	}
 }
 
-func validatePublicationBody(kind store.Kind, body io.Reader) error {
+func validatePublicationBody(resource string, body io.Reader) error {
 	decoder := json.NewDecoder(body)
 	var payload json.RawMessage
 	err := decoder.Decode(&payload)
@@ -97,7 +97,7 @@ func validatePublicationBody(kind store.Kind, body io.Reader) error {
 			return nil
 		}
 	}
-	return invalid(string(kind) + " publication only supports an empty request body.")
+	return invalid(resource + " publication only supports an empty request body.")
 }
 
 func emptyValue(value json.RawMessage) bool {

@@ -70,6 +70,7 @@ func buildGraphQLSchema(models []seed.ContentType) (*graphSchema, error) {
 		schema.entryNames[model.ID] = name
 	}
 	for _, model := range models {
+		model = withoutOmitted(model)
 		name := schema.entryNames[model.ID]
 		if model.Description != "" {
 			description, _ := json.Marshal(model.Description)

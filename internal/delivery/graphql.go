@@ -7,7 +7,9 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
+	"sync"
 
 	"github.com/vektah/gqlparser/v2/gqlerror"
 	"github.com/ykzts/foliolet/internal/files"
@@ -20,8 +22,8 @@ const (
 	maxGraphQLCost    = 100_000
 )
 
-// RegisterGraphQL serves the immutable startup model and executes each query
-// against a single transaction over the published Delivery data. It rejects
+// RegisterGraphQL serves the activated content types and executes each query in
+// a single transaction over the published Delivery data. It rejects
 // selections of drafts, because its clients can be on any site.
 func RegisterGraphQL(mux *http.ServeMux, database *store.Store, library *files.Library, fixture *seed.Seed) {
 	registerGraphQL(mux, database, library, fixture, anyOrigin, false)
@@ -31,8 +33,7 @@ func RegisterGraphQL(mux *http.ServeMux, database *store.Store, library *files.L
 // without a preview argument still read the published data.
 func registerGraphQL(mux *http.ServeMux, database *store.Store, library *files.Library, fixture *seed.Seed, origins originPolicy, allowPreview bool) {
 	scope := store.Scope{Space: fixture.Space, Environment: fixture.Environment}
-	catalog := store.Catalog{Locales: fixture.Locales, ContentTypes: fixture.ContentTypes}
-	schema, schemaErr := buildGraphQLSchema(catalog.ContentTypes)
+	var schemas graphSchemaCache
 	handle := func(w http.ResponseWriter, r *http.Request) {
 		origins.allow(w, r)
 		switch r.Method {
@@ -59,19 +60,23 @@ func registerGraphQL(mux *http.ServeMux, database *store.Store, library *files.L
 			writeGraphQLError(w, status, err.Error())
 			return
 		}
-		if schemaErr != nil {
-			writeGraphQLError(w, http.StatusOK, "Cannot build GraphQL schema: "+schemaErr.Error())
-			return
-		}
-
-		operation, validationErrors := request.prepare(schema.document)
-		if len(validationErrors) != 0 {
-			writeGraphQL(w, http.StatusOK, &graphResponse{Errors: validationErrors})
-			return
-		}
 
 		var response graphResponse
 		err = database.Transact(r.Context(), func(tx *store.Tx) error {
+			catalog, err := tx.Catalog(scope)
+			if err != nil {
+				return err
+			}
+			schema, err := schemas.get(catalog.ContentTypes)
+			if err != nil {
+				response.Errors = gqlerror.List{gqlerror.Errorf("Cannot build GraphQL schema: %s", err)}
+				return nil
+			}
+			operation, validationErrors := request.prepare(schema.document)
+			if len(validationErrors) != 0 {
+				response.Errors = validationErrors
+				return nil
+			}
 			read := &graphRead{
 				tx: tx, scope: scope, catalog: catalog, library: library, assetBase: library.Base(r),
 				locales: make(map[string]localeSelection), allowPreview: allowPreview,
@@ -91,6 +96,26 @@ func registerGraphQL(mux *http.ServeMux, database *store.Store, library *files.L
 	const path = "/content/v1/spaces/{space}"
 	mux.HandleFunc(path, handle)
 	mux.HandleFunc(path+"/environments/{environment}", handle)
+}
+
+// graphSchemaCache keeps the schema of the latest content types, because most
+// queries follow each other without a change of the model.
+type graphSchemaCache struct {
+	mutex  sync.Mutex
+	built  bool
+	models []seed.ContentType
+	schema *graphSchema
+	err    error
+}
+
+func (cache *graphSchemaCache) get(models []seed.ContentType) (*graphSchema, error) {
+	cache.mutex.Lock()
+	defer cache.mutex.Unlock()
+	if !cache.built || !reflect.DeepEqual(models, cache.models) {
+		cache.schema, cache.err = buildGraphQLSchema(models)
+		cache.built, cache.models = true, models
+	}
+	return cache.schema, cache.err
 }
 
 func readGraphQLRequest(r *http.Request) (*graphRequest, int, error) {

@@ -1,5 +1,5 @@
-// Package management serves the entry, asset, and webhook subset of the
-// Contentful CMA.
+// Package management serves the content type, entry, asset, and webhook subset
+// of the Contentful CMA.
 package management
 
 import (
@@ -30,7 +30,14 @@ func Handler(next http.Handler, database *store.Store, library *files.Library, d
 	const environment = "/spaces/{space}/environments/{environment}"
 	mux.HandleFunc("GET /spaces/{space}", api.lookupSpace)
 	mux.HandleFunc("GET "+environment, api.lookupEnvironment)
-	mux.HandleFunc("GET "+environment+"/content_types/{id}", api.lookupContentType)
+	const contentTypes = environment + "/content_types"
+	mux.HandleFunc("GET "+contentTypes, api.listContentTypes)
+	mux.HandleFunc("GET "+contentTypes+"/{id}", api.getContentType)
+	mux.HandleFunc("POST "+contentTypes, api.writeContentType)
+	mux.HandleFunc("PUT "+contentTypes+"/{id}", api.writeContentType)
+	mux.HandleFunc("DELETE "+contentTypes+"/{id}", api.deleteContentType)
+	mux.HandleFunc("PUT "+contentTypes+"/{id}/published", api.changeActivation)
+	mux.HandleFunc("DELETE "+contentTypes+"/{id}/published", api.changeActivation)
 	for _, route := range []struct {
 		path string
 		kind store.Kind
@@ -141,22 +148,6 @@ func (api management) lookupEnvironment(w http.ResponseWriter, r *http.Request) 
 			Sys:  system{Type: "Environment", ID: scope.Environment, Version: 1, Space: resourceLink("Space", scope.Space)},
 			Name: scope.Environment,
 		}, nil
-	})
-}
-
-func (api management) lookupContentType(w http.ResponseWriter, r *http.Request) {
-	api.run(w, r, func(_ *store.Tx, scope store.Scope, catalog store.Catalog) (int, any, error) {
-		id := r.PathValue("id")
-		for _, model := range catalog.ContentTypes {
-			if model.ID == id {
-				sys := scopedSystem(scope, "ContentType", id, 1)
-				return http.StatusOK, contentTypeResponse{
-					Sys: sys, Name: model.Name, Description: model.Description,
-					DisplayField: model.DisplayField, Fields: append([]seed.FieldDefinition{}, model.Fields...),
-				}, nil
-			}
-		}
-		return 0, nil, sql.ErrNoRows
 	})
 }
 

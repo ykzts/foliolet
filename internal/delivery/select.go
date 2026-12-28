@@ -65,13 +65,12 @@ func compileSelection(query deliveryQuery, kind store.Kind, catalog store.Catalo
 		}
 		sysNames = append(slices.Clone(sysNames), "contentType")
 		fieldNames = nil
-		for _, model := range catalog.ContentTypes {
-			if model.ID == query.contentType {
-				for _, field := range model.Fields {
-					fieldNames = append(fieldNames, field.ID)
-				}
-				break
-			}
+		model, err := searchModel(catalog, query.contentType)
+		if err != nil {
+			return nil, err
+		}
+		for _, field := range model.Fields {
+			fieldNames = append(fieldNames, field.ID)
 		}
 	}
 

@@ -2,6 +2,7 @@ package seed
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -160,4 +161,29 @@ func encodeSeed(t *testing.T, data *Seed) string {
 		t.Fatal(err)
 	}
 	return string(encoded)
+}
+
+// The settings are part of the seed identity, so importing them would reject the
+// database files of earlier releases.
+func TestLoadExportLeavesOutFieldSettings(t *testing.T) {
+	plain := loadExportJSON(t, `{"id": "title", "type": "Symbol"}`)
+	settings := loadExportJSON(t, `{"id": "title", "type": "Symbol", "omitted": true, "disabled": true,
+		"defaultValue": {"en-US": "Untitled"}, "allowedResources": [{"type": "Contentful:Entry"}]}`)
+	if plain != settings {
+		t.Errorf("the settings changed the fixture:\n got %s\nwant %s", settings, plain)
+	}
+}
+
+func loadExportJSON(t *testing.T, field string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "export.json")
+	document := strings.Replace(exportJSON, `{"id": "title", "type": "Symbol"}`, field, 1)
+	if err := os.WriteFile(path, []byte(strings.Replace(document, "ENTRY", "", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fixture, _, err := LoadExport(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encodeSeed(t, fixture)
 }

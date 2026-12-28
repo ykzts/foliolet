@@ -7,14 +7,21 @@ import (
 	"github.com/ykzts/foliolet/internal/seed"
 )
 
-// upgradableVersion is the only earlier format that this build can convert. It
-// was written by v0.1.0 to v0.1.2 and lacks the synchronization state.
-const upgradableVersion = 2
+// oldestUpgradableVersion was written by v0.1.0 to v0.1.2.
+const oldestUpgradableVersion = 2
 
-// upgradeSchema describes schema version 3 as of its release. Keep it unchanged
-// when the current schema moves on. SQLite requires a default for a column that
-// is added to existing rows, but every catalog receives its own key.
-const upgradeSchema = `
+// upgradable reports whether this build can convert an earlier format.
+func upgradable(version int) bool {
+	return version >= oldestUpgradableVersion && version < schemaVersion
+}
+
+// The following statements describe a schema version as of its release. Keep
+// them unchanged when the current schema moves on.
+
+// syncSchema leads from version 2 to 3, which was written by v0.1.3 and v0.1.4
+// and adds the synchronization state. SQLite requires a default for a column
+// that is added to existing rows, but every catalog receives its own key.
+const syncSchema = `
 ALTER TABLE catalogs ADD COLUMN sync_key TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE changes (
@@ -34,11 +41,51 @@ CREATE TABLE changes (
 PRAGMA user_version = 3;
 `
 
-// upgradeFile converts a file of the upgradable version. It does not touch the
-// stored resources. Earlier deletions are unknown, so synchronization starts
-// with the published view, as it does for a new catalog.
-func (tx *Tx) upgradeFile(fixtures []*seed.Seed) error {
-	if _, err := tx.sql.ExecContext(tx.ctx, upgradeSchema); err != nil {
+// contentTypeSchema leads from version 3 to 4, which stores content types with
+// their drafts instead of a list in the catalog.
+const contentTypeSchema = `
+CREATE TABLE content_types (
+	position INTEGER PRIMARY KEY,
+	space TEXT NOT NULL,
+	environment TEXT NOT NULL,
+	id TEXT NOT NULL,
+	draft TEXT NOT NULL,
+	published TEXT,
+	version INTEGER NOT NULL CHECK (version >= 1),
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL,
+	published_version INTEGER,
+	published_counter INTEGER NOT NULL,
+	first_published_at TEXT,
+	published_at TEXT,
+	UNIQUE (space, environment, id),
+	FOREIGN KEY (space, environment) REFERENCES catalogs (space, environment),
+	CHECK ((published_counter = 0) = (first_published_at IS NULL)),
+	CHECK ((published IS NULL AND published_version IS NULL AND published_at IS NULL) OR
+		(published IS NOT NULL AND published_version IS NOT NULL AND published_at IS NOT NULL AND
+			first_published_at IS NOT NULL))
+) STRICT;
+
+ALTER TABLE catalogs DROP COLUMN content_types;
+
+PRAGMA user_version = 4;
+`
+
+// upgradeFile converts a file of an upgradable version one version at a time.
+// It does not touch the stored resources.
+func (tx *Tx) upgradeFile(version int, fixtures []*seed.Seed) error {
+	if version < 3 {
+		if err := tx.addSyncState(fixtures); err != nil {
+			return err
+		}
+	}
+	return tx.addContentTypes(fixtures)
+}
+
+// addSyncState starts synchronization with the published view, as it does for
+// a new catalog, because earlier deletions are unknown.
+func (tx *Tx) addSyncState(fixtures []*seed.Seed) error {
+	if _, err := tx.sql.ExecContext(tx.ctx, syncSchema); err != nil {
 		return fmt.Errorf("upgrade SQLite schema: %w", err)
 	}
 	for _, fixture := range fixtures {
@@ -49,6 +96,20 @@ func (tx *Tx) upgradeFile(fixtures []*seed.Seed) error {
 			return fmt.Errorf("initialize sync state of %q/%q: %w", scope.Space, scope.Environment, err)
 		}
 		if err := tx.recordPublished(scope); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// addContentTypes takes the content types from the fixtures. Earlier versions
+// could not change them, and the seed digest covers them.
+func (tx *Tx) addContentTypes(fixtures []*seed.Seed) error {
+	if _, err := tx.sql.ExecContext(tx.ctx, contentTypeSchema); err != nil {
+		return fmt.Errorf("upgrade SQLite schema: %w", err)
+	}
+	for _, fixture := range fixtures {
+		if err := tx.importContentTypes(fixture); err != nil {
 			return err
 		}
 	}

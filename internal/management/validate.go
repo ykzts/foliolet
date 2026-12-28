@@ -154,7 +154,7 @@ func checkFieldValues(fields seed.Fields, model seed.ContentType) []validationEr
 // its field or, for array elements, of the items.
 func visitConstraints(fields seed.Fields, model seed.ContentType, visit func([]any, json.RawMessage, seed.Constraint)) {
 	for _, field := range model.Fields {
-		// Startup has rejected malformed validations.
+		// Startup and writes have rejected malformed validations.
 		constraints, _, _ := field.Constraints()
 		var itemConstraints []seed.Constraint
 		if field.Type == "Array" && field.Items != nil {

@@ -59,6 +59,25 @@ type contentTypeResponse struct {
 	Fields       []seed.FieldDefinition `json:"fields"`
 }
 
+func describeContentType(scope store.Scope, contentType store.ContentType) contentTypeResponse {
+	draft := contentType.Draft
+	sys := scopedSystem(scope, "ContentType", draft.ID, contentType.Version)
+	sys.CreatedAt = contentType.CreatedAt.Format(time.RFC3339Nano)
+	sys.UpdatedAt = contentType.UpdatedAt.Format(time.RFC3339Nano)
+	if contentType.PublishedCounter > 0 {
+		sys.FirstPublishedAt = contentType.FirstPublishedAt.Format(time.RFC3339Nano)
+		sys.PublishedCounter = contentType.PublishedCounter
+	}
+	if contentType.Activated != nil {
+		sys.PublishedVersion = contentType.PublishedVersion
+		sys.PublishedAt = contentType.PublishedAt.Format(time.RFC3339Nano)
+	}
+	return contentTypeResponse{
+		Sys: sys, Name: draft.Name, Description: draft.Description,
+		DisplayField: draft.DisplayField, Fields: append([]seed.FieldDefinition{}, draft.Fields...),
+	}
+}
+
 type resourceResponse struct {
 	Sys    system      `json:"sys"`
 	Fields seed.Fields `json:"fields"`

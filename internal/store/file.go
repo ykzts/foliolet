@@ -25,7 +25,7 @@ const (
 	// the encoding of stored values, or the JSON encoding of seed.Seed changes.
 	// A new seed property that is omitted when empty does not require this. The
 	// seed digest rejects files whose seed has the property.
-	schemaVersion = 3
+	schemaVersion = 4
 )
 
 // FileOptions permits OpenFile to change what an existing database stores.
@@ -33,7 +33,7 @@ type FileOptions struct {
 	// Reset replaces the contents of any database created by Foliolet with the
 	// fixtures. It takes precedence over Upgrade.
 	Reset bool
-	// Upgrade converts a database of the upgradable version and keeps its
+	// Upgrade converts a database of an upgradable version and keeps its
 	// resources. It has no effect on a database of the current version.
 	Upgrade bool
 }
@@ -102,20 +102,20 @@ func (tx *Tx) prepareFile(options FileOptions, fixtures []*seed.Seed) error {
 			return err
 		}
 		return tx.bootstrapFile(fixtures)
-	case version == upgradableVersion && !options.Upgrade:
+	case version != schemaVersion && !upgradable(version):
+		return fmt.Errorf("the database uses schema version %d, but this build requires version %d; "+
+			"use a matching build or pass --reset-database to replace its contents", version, schemaVersion)
+	case version != schemaVersion && !options.Upgrade:
 		return fmt.Errorf("the database uses schema version %d, but this build requires version %d; "+
 			"back up the file and pass --upgrade-database to keep its contents, "+
 			"or pass --reset-database to replace them", version, schemaVersion)
-	case version != schemaVersion && version != upgradableVersion:
-		return fmt.Errorf("the database uses schema version %d, but this build requires version %d; "+
-			"use a matching build or pass --reset-database to replace its contents", version, schemaVersion)
 	}
 	if err := tx.checkSeeds(fixtures); err != nil {
 		return err
 	}
-	if version == upgradableVersion {
+	if version != schemaVersion {
 		// checkSeeds confirmed that the fixtures cover every stored catalog.
-		if err := tx.upgradeFile(fixtures); err != nil {
+		if err := tx.upgradeFile(version, fixtures); err != nil {
 			return err
 		}
 	}

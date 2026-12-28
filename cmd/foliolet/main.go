@@ -101,7 +101,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return err
 	})
 	databasePath := flags.String("database", "", "path to a SQLite file that keeps state across restarts")
-	upgradeDatabase := flags.Bool("upgrade-database", false, "convert a database file with schema version 2 and keep its contents")
+	upgradeDatabase := flags.Bool("upgrade-database", false, "convert a database file with an earlier schema version and keep its contents")
 	resetDatabase := flags.Bool("reset-database", false, "replace the contents of the database file with the seed")
 	webhookFile := flags.String("webhooks", "", "JSON file of webhook subscriptions")
 	allowExternal := flags.Bool("allow-external-webhooks", false, "allow webhooks outside loopback")

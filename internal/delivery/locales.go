@@ -16,6 +16,7 @@ type localeSelection struct {
 	defaultCode  string
 	chain        []string
 	notLocalized map[fieldKey]bool
+	omitted      map[fieldKey]bool
 	all          bool
 }
 
@@ -37,11 +38,15 @@ func selectLocale(catalog store.Catalog, requested string) (localeSelection, err
 		return localeSelection{}, errors.New("catalog has no default locale")
 	}
 
-	selection := localeSelection{defaultCode: defaultCode, notLocalized: make(map[fieldKey]bool)}
+	selection := localeSelection{defaultCode: defaultCode, notLocalized: make(map[fieldKey]bool), omitted: make(map[fieldKey]bool)}
 	for _, model := range catalog.ContentTypes {
 		for _, field := range model.Fields {
+			key := fieldKey{contentType: model.ID, field: field.ID}
 			if !field.Localized {
-				selection.notLocalized[fieldKey{contentType: model.ID, field: field.ID}] = true
+				selection.notLocalized[key] = true
+			}
+			if field.Omitted {
+				selection.omitted[key] = true
 			}
 		}
 	}
@@ -93,12 +98,16 @@ func (locale localeSelection) value(data store.Snapshot, field string) (json.Raw
 	return nil, false
 }
 
+// fields returns the values for a response, without those of omitted fields.
 func (locale localeSelection) fields(data store.Snapshot) any {
 	if locale.all {
 		return locale.translations(data)
 	}
 	selected := make(map[string]json.RawMessage, len(data.Fields))
 	for name := range data.Fields {
+		if locale.omitted[fieldKey{contentType: data.ContentType, field: name}] {
+			continue
+		}
 		if value, exists := locale.value(data, name); exists {
 			selected[name] = value
 		}
@@ -112,7 +121,11 @@ func (locale localeSelection) fields(data store.Snapshot) any {
 func (locale localeSelection) translations(data store.Snapshot) seed.Fields {
 	selected := make(seed.Fields, len(data.Fields))
 	for name, translations := range data.Fields {
-		if !locale.notLocalized[fieldKey{contentType: data.ContentType, field: name}] {
+		key := fieldKey{contentType: data.ContentType, field: name}
+		if locale.omitted[key] {
+			continue
+		}
+		if !locale.notLocalized[key] {
 			selected[name] = translations
 		} else if value, exists := translations[locale.defaultCode]; exists {
 			selected[name] = map[string]json.RawMessage{locale.defaultCode: value}

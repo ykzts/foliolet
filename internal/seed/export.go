@@ -108,7 +108,11 @@ func LoadExport(path string, checkDownload func(name string) error) (*Seed, []st
 			if field.Omitted {
 				warn("contentTypes[%d] %q: field %q is omitted from Delivery in Contentful, but Foliolet serves it", i, contentType.Sys.ID, field.ID)
 			}
-			fields = append(fields, field.FieldDefinition)
+			// These settings are not imported, so that the identity of the seed in
+			// existing database files stays the same.
+			definition := field.FieldDefinition
+			definition.Disabled, definition.DefaultValue, definition.AllowedResources = false, nil, nil
+			fields = append(fields, definition)
 		}
 		converted.ContentTypes = append(converted.ContentTypes, ContentType{
 			ID: contentType.Sys.ID, Name: contentType.Name, Description: contentType.Description,

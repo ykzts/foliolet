@@ -140,16 +140,22 @@ func compileQuery(query deliveryQuery, catalog store.Catalog, locale localeSelec
 	return plan, nil
 }
 
+// searchModel leaves out the omitted fields, so that queries cannot use them.
 func searchModel(catalog store.Catalog, id string) (seed.ContentType, error) {
 	if id == "" {
 		return seed.ContentType{}, nil
 	}
 	for _, model := range catalog.ContentTypes {
 		if model.ID == id {
-			return model, nil
+			return withoutOmitted(model), nil
 		}
 	}
 	return seed.ContentType{}, fmt.Errorf("unknown content type %q", id)
+}
+
+func withoutOmitted(model seed.ContentType) seed.ContentType {
+	model.Fields = slices.DeleteFunc(slices.Clone(model.Fields), func(field seed.FieldDefinition) bool { return field.Omitted })
+	return model
 }
 
 func newFilterPlan(contentType string) filterPlan {
