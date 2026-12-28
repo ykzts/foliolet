@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/ykzts/foliolet/internal/metadata"
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/store"
 	"github.com/ykzts/foliolet/internal/systime"
@@ -156,8 +157,9 @@ func (api management) deleteResource(kind store.Kind) http.HandlerFunc {
 
 func decodeFields(kind store.Kind, body io.Reader) (seed.Fields, error) {
 	var payload struct {
-		Fields seed.Fields     `json:"fields"`
-		Sys    json.RawMessage `json:"sys"`
+		Fields   seed.Fields       `json:"fields"`
+		Sys      json.RawMessage   `json:"sys"`
+		Metadata metadata.Resource `json:"metadata"`
 	}
 	decoder := json.NewDecoder(body)
 	decoder.DisallowUnknownFields()
@@ -166,6 +168,9 @@ func decodeFields(kind store.Kind, body io.Reader) (seed.Fields, error) {
 	}
 	if payload.Fields == nil {
 		return nil, invalid("The " + noun(kind) + " payload must contain a fields object.")
+	}
+	if len(payload.Metadata.Tags) > 0 || len(payload.Metadata.Concepts) > 0 {
+		return nil, invalid("Assigning tags or concepts is not supported.")
 	}
 	var trailing json.RawMessage
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {

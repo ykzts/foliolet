@@ -3,6 +3,7 @@ package management
 import (
 	"net/http"
 
+	"github.com/ykzts/foliolet/internal/metadata"
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/store"
 	"github.com/ykzts/foliolet/internal/systime"
@@ -93,8 +94,9 @@ func describeDefinition(sys system, definition seed.ContentType) contentTypeResp
 }
 
 type resourceResponse struct {
-	Sys    system      `json:"sys"`
-	Fields seed.Fields `json:"fields"`
+	Metadata metadata.Resource `json:"metadata"`
+	Sys      system            `json:"sys"`
+	Fields   seed.Fields       `json:"fields"`
 }
 
 // describeResource gives local asset files a URL that this client can fetch.
@@ -118,7 +120,7 @@ func (api management) describeResource(r *http.Request, scope store.Scope, kind 
 	if kind == store.Asset {
 		fields = api.library.ExpandFields(api.library.Base(r), fields)
 	}
-	return resourceResponse{Sys: sys, Fields: fields}
+	return resourceResponse{Metadata: metadata.Empty(), Sys: sys, Fields: fields}
 }
 
 type collection[T any] struct {

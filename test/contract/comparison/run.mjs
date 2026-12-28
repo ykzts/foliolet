@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 import { startFoliolet } from "../harness.mjs";
 import { OperationalError } from "./clients.mjs";
 import { formatDifferences } from "./comparator.mjs";
+import { assetURLVariables, prepareAssetURLFixtures, readAssetURLs } from "./groups/asset-urls.mjs";
 import { cleanUp, inspectEnvironment, provision } from "./environment.mjs";
 import { localTopics, startReceiver } from "./receiver.mjs";
 import { groups, planResources, runScenarios } from "./scenarios.mjs";
@@ -18,6 +19,7 @@ export const webhookPortVariable = "FOLIOLET_COMPARE_WEBHOOK_PORT";
 /** Variables that the local Foliolet process must not inherit. */
 export const privateVariables = [
   managementVariable, deliveryVariable, previewVariable, webhookURLVariable, webhookPortVariable,
+  ...Object.values(assetURLVariables),
 ];
 export const usage = `Usage: npm run compare -- --allow-remote-writes=<space ID>/<environment ID>
          [--scenarios=<group>[,<group>...]]
@@ -28,9 +30,10 @@ resources in it. Set ${managementVariable},
 ${deliveryVariable}, and FOLIOLET_BIN.
 
 Scenario groups: ${[...groups.keys()].join(", ")}. The default is entries.
-The preview group also needs ${previewVariable}. The webhooks
+The preview and ordering groups also need ${previewVariable}. The webhooks
 group needs ${webhookURLVariable}, a public URL that forwards to
-the loopback port in ${webhookPortVariable}.`;
+the loopback port in ${webhookPortVariable}. The asset-urls group
+needs the image fixtures described in the contract README.`;
 
 const contentful = {
   managementURL: new URL("https://api.contentful.com"),
@@ -50,8 +53,12 @@ export async function main({
   args, env, print, signal, endpoints = contentful, timing = defaultTiming,
   run = createRunID(),
 }) {
-  const secrets = [managementVariable, deliveryVariable, previewVariable, webhookURLVariable]
-    .map((name) => env[name]).filter(Boolean);
+  const assetSecrets = Object.values(assetURLVariables).map((name) => env[name]).filter(Boolean)
+    .map((url) => url.replace(/^https:/, ""));
+  const secrets = [
+    ...[managementVariable, deliveryVariable, previewVariable, webhookURLVariable].map((name) => env[name]).filter(Boolean),
+    ...assetSecrets.flatMap((url) => [`https:${url}`, url]),
+  ];
   const log = (text) => print(secrets.reduce((line, secret) => line.replaceAll(secret, "<redacted>"), text));
   try {
     const options = parseOptions(args);
@@ -63,7 +70,8 @@ export async function main({
       name: "Contentful", ...endpoints, ...options.scope, ...readTokens(env, options.scenarios),
     };
     const receiver = options.scenarios.includes("webhooks") ? readReceiver(env) : undefined;
-    return await compare({ remote, scenarios: options.scenarios, receiver, run, timing, signal, log });
+    const assetURLFixtures = options.scenarios.includes("asset-urls") ? readAssetURLs(env, remote.space) : undefined;
+    return await compare({ remote, scenarios: options.scenarios, receiver, assetURLFixtures, run, timing, signal, log });
   } catch (error) {
     log(explain(error, signal));
     return 2;
@@ -113,7 +121,7 @@ function requireVariables(env, names) {
 }
 
 function readTokens(env, scenarios) {
-  const preview = scenarios.includes("preview");
+  const preview = scenarios.includes("preview") || scenarios.includes("ordering");
   requireVariables(env, [
     managementVariable, deliveryVariable, "FOLIOLET_BIN", ...(preview ? [previewVariable] : []),
   ]);
@@ -139,8 +147,12 @@ function readReceiver(env) {
   return { publicURL, port };
 }
 
-async function compare({ remote, scenarios, receiver: receiverOptions, run, timing, signal, log }) {
+async function compare({ remote, scenarios, receiver: receiverOptions, assetURLFixtures, run, timing, signal, log }) {
   const plan = await inspectEnvironment(remote, timing);
+  const assets = assetURLFixtures
+    ? await prepareAssetURLFixtures(remote, plan.defaultLocale, assetURLFixtures, timing)
+    : [];
+  plan.assetURLFixtures = assetURLFixtures;
   const resources = planResources(run, plan, scenarios);
   signal?.throwIfAborted();
   const cleanups = [];
@@ -157,7 +169,7 @@ async function compare({ remote, scenarios, receiver: receiverOptions, run, timi
       await receiver.probe(signal);
       resources.webhook = describeWebhook(run, remote, receiver.remoteURL, entryIDs);
     }
-    const local = await startLocal(cleanups, remote, plan, resources.contentTypes, receiver);
+    const local = await startLocal(cleanups, remote, plan, resources.contentTypes, assets, receiver);
     log(`Run ${run}`);
     try {
       await provision(remote, run, plan, resources, { timing, signal });
@@ -202,12 +214,12 @@ function describeWebhook(run, { environment }, url, entryIDs) {
 }
 
 /** Starts Foliolet with the locales and content types of the remote environment. */
-async function startLocal(cleanups, remote, plan, contentTypes, receiver) {
+async function startLocal(cleanups, remote, plan, contentTypes, assets, receiver) {
   const seedDirectory = await mkdtemp(join(tmpdir(), "foliolet-compare-"));
   cleanups.push(() => rm(seedDirectory, { recursive: true, force: true }));
   await writeFile(join(seedDirectory, "seed.json"), JSON.stringify({
     version: 1, space: remote.space, environment: remote.environment,
-    locales: plan.locales, contentTypes,
+    locales: plan.locales, contentTypes, assets,
   }));
   const lifecycle = { after: (stop) => cleanups.push(stop) };
   const { baseURL, previewURL } = await startFoliolet(lifecycle, {

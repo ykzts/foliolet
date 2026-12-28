@@ -97,6 +97,7 @@ export function createRawClient(target) {
   const manage = (path, options) => sendRaw(target, "management", path, options);
   return {
     readEntries: (query, api = "delivery") => sendRaw(target, api, "/entries", { query }),
+    readEntriesUnresolved: (query) => sendRaw(target, "delivery", "/entries", { query }),
     readEntry: (id, query, api = "delivery") => sendRaw(target, api, `/entries/${id}`, { query }),
     sync: (query) => syncRaw(target, query),
     queryGraphQL: (query, variables) => sendGraphQL(target, query, variables),
@@ -112,6 +113,7 @@ export function createRawClient(target) {
     }),
     unpublishEntry: (id) => manage(`/entries/${id}/published`, { method: "DELETE" }),
     deleteEntry: (id) => manage(`/entries/${id}`, { method: "DELETE" }),
+    createAsset: (id, fields) => manage(`/assets/${id}`, { method: "PUT", body: { fields } }),
   };
 }
 
@@ -154,7 +156,7 @@ export function createSDKClient(target) {
     delivery: createReader("delivery"),
     ...(target.previewToken && { preview: createReader("preview") }),
   };
-  const { entry } = createManagementClient({
+  const { asset, entry } = createManagementClient({
     ...connection(target.managementURL), accessToken: target.managementToken,
   }, {
     type: "plain", defaults: { spaceId: target.space, environmentId: target.environment },
@@ -190,6 +192,7 @@ export function createSDKClient(target) {
       const [client, query] = read(options, api);
       return client.getEntries(query);
     }),
+    readEntriesUnresolved: (query) => project(() => readers.delivery.withoutLinkResolution.getEntries(query)),
     readEntry: (id, options, api) => project(() => {
       const [client, query] = read(options, api);
       return client.getEntry(id, query);
@@ -210,6 +213,7 @@ export function createSDKClient(target) {
     createEntry: (contentTypeId, entryId, fields) => manage(() => (
       entry.createWithId({ contentTypeId, entryId }, { fields })
     )),
+    createAsset: (assetId, fields) => manage(() => asset.createWithId({ assetId }, { fields })),
     readDraft: (entryId) => manage(() => entry.get({ entryId })),
     updateEntry: (entryId, version, fields) => manage(() => (
       entry.update({ entryId }, { sys: { version }, fields })

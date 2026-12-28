@@ -122,6 +122,9 @@ test("webhooks deliver selected committed transitions and record unavailable rec
   assert.deepEqual(received[0].payload.fields, {});
   assert.deepEqual(received[1].payload.fields, fields("Committed title"));
   assert.deepEqual(received[2].payload.fields, fields("Committed title"));
+  for (const { payload } of received.slice(0, 3)) {
+    assert.deepEqual(payload.metadata, { tags: [], concepts: [] });
+  }
   for (const { payload } of received.slice(3)) {
     assert.deepEqual(Object.keys(payload), ["sys"]);
     assert.equal(payload.sys.type, "DeletedEntry");

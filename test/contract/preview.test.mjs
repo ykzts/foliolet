@@ -25,6 +25,16 @@ async function reset(baseURL) {
   assert.equal(response.status, 204);
 }
 
+test("Preview includes draft assets linked from the last included entry", async (t) => {
+  const { preview } = await start(t, "linked");
+  const page = await preview.withoutLinkResolution.getEntries({ "sys.id": "root", include: 2 });
+  assert.deepEqual(page.includes.Entry.map(({ sys }) => sys.id), ["child", "draft", "grandchild"]);
+  assert.deepEqual(page.includes.Asset.map(({ sys }) => sys.id), ["root", "draft-image", "other-image"]);
+  assert.deepEqual(page.errors.map(({ details }) => [details.linkType, details.id]), [
+    ["Entry", "missing"], ["Asset", "missing-image"],
+  ]);
+});
+
 test("Preview follows drafts while Delivery follows publications", { timeout: 10000 }, async (t) => {
   const topics = [];
   const receiver = createServer((incoming, response) => {
@@ -56,6 +66,7 @@ test("Preview follows drafts while Delivery follows publications", { timeout: 10
     }
     const entry = await client.getEntry("missing");
     assert.equal(entry.fields.title, title);
+    assert.deepEqual(entry.metadata, { tags: [], concepts: [] });
     assert.deepEqual([page.total, page.items, linked], [1, [entry], [entry]]);
     return entry.sys;
   }
@@ -102,7 +113,9 @@ test("Preview follows drafts while Delivery follows publications", { timeout: 10
   const editedAsset = await management.asset.update({ assetId: "intro" }, asset);
   assert.equal((await delivery.getAsset("intro")).fields.title, "Sample image");
   assert.equal(await heroTitle(delivery), "Sample image");
-  assert.equal((await preview.getAsset("intro")).fields.title, "Edited image");
+  const previewAsset = await preview.getAsset("intro");
+  assert.equal(previewAsset.fields.title, "Edited image");
+  assert.deepEqual(previewAsset.metadata, { tags: [], concepts: [] });
   assert.equal(await heroTitle(preview), "Edited image");
   await management.asset.publish({ assetId: "intro" }, editedAsset);
   assert.equal(await heroTitle(delivery), "Edited image");

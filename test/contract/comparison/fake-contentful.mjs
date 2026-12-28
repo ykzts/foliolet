@@ -20,7 +20,7 @@ const user = { sys: { type: "Link", linkType: "User", id: "synthetic-account" } 
  * relay function gets an event and the function that delivers it.
  */
 export async function startFakeContentful(t, {
-  space, environment, locales, contentTypes, environmentSys = {},
+  space, environment, locales, contentTypes, assets, environmentSys = {},
   seedLocales = locales, change = (_, response) => response,
   relay = (event, deliver) => deliver(event),
 }) {
@@ -37,7 +37,7 @@ export async function startFakeContentful(t, {
   const seedDirectory = await mkdtemp(join(tmpdir(), "foliolet-fake-"));
   t.after(() => rm(seedDirectory, { recursive: true, force: true }));
   await writeFile(join(seedDirectory, "seed.json"), JSON.stringify({
-    version: 1, space, environment, contentTypes,
+    version: 1, space, environment, contentTypes, assets,
     locales: seedLocales.map((locale) => ({
       code: locale.code, default: locale.default,
       ...(locale.fallbackCode && { fallback: locale.fallbackCode }), optional: locale.optional,
@@ -167,6 +167,7 @@ export async function startFakeContentful(t, {
     endpoints: { managementURL: url, deliveryURL: url, previewURL: url, graphqlURL: url },
     state,
     listEntries: async () => (await forward({ method: "GET", path: `${prefix}/entries` }, true)).body.items,
+    listAssets: async () => (await forward({ method: "GET", path: `${prefix}/assets` }, true)).body.items,
   };
 }
 
@@ -184,7 +185,6 @@ function decorate(body, management) {
   }
   return {
     ...body,
-    metadata: { tags: [], concepts: [] },
     sys: { ...body.sys, ...(management && { createdBy: user, updatedBy: user, automationTags: [] }) },
   };
 }

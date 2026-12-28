@@ -3,6 +3,7 @@ package delivery
 import (
 	"time"
 
+	"github.com/ykzts/foliolet/internal/metadata"
 	"github.com/ykzts/foliolet/internal/store"
 )
 
@@ -36,8 +37,9 @@ type resourceSys struct {
 }
 
 type resource struct {
-	Sys    resourceSys `json:"sys"`
-	Fields any         `json:"fields"`
+	Metadata metadata.Resource `json:"metadata"`
+	Sys      resourceSys       `json:"sys"`
+	Fields   any               `json:"fields"`
 }
 
 type collection struct {
@@ -82,5 +84,5 @@ func describeResource(scope store.Scope, kind store.Kind, data store.Snapshot, l
 		contentType := resourceLink("ContentType", data.ContentType)
 		sys.ContentType = &contentType
 	}
-	return resource{Sys: sys, Fields: locale.fields(data)}
+	return resource{Metadata: metadata.Empty(), Sys: sys, Fields: locale.fields(data)}
 }

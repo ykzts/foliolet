@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { compareOutcomes, formatDifferences } from "./comparison/comparator.mjs";
 import { deliveryToken, managementToken, previewToken, startFakeContentful } from "./comparison/fake-contentful.mjs";
+import { assetURLVariables } from "./comparison/groups/asset-urls.mjs";
 import {
   deliveryVariable, main, managementVariable, previewVariable, webhookPortVariable, webhookURLVariable,
 } from "./comparison/run.mjs";
@@ -18,6 +19,7 @@ const entry = (id, title, sys = {}) => ({
     createdAt: "2024-01-01T00:00:00.520Z", updatedAt: "2024-01-01T00:00:00.500Z", ...sys,
   },
   fields: { title },
+  metadata: { tags: [], concepts: [] },
 });
 
 const page = (...items) => ({
@@ -27,10 +29,10 @@ const page = (...items) => ({
 
 test("comparator accepts outcomes that differ only in variable values", () => {
   const remote = page(
-    { ...entry("a", "Alpha", {
+    entry("a", "Alpha", {
       createdAt: "2026-05-04T03:02:01.000Z", updatedAt: "2026-05-04T03:02:02.000Z",
       createdBy: link("User", "account"), automationTags: [], urn: "crn:contentful:::content:synthetic",
-    }), metadata: { tags: [], concepts: [] } },
+    }),
     entry("b", "Bravo"),
   );
   assert.deepEqual(compareOutcomes(page(entry("a", "Alpha"), entry("b", "Bravo")), remote), []);
@@ -51,6 +53,8 @@ test("comparator reports each meaningful difference by its path", () => {
       { path: "body.items[a].sys.publishedVersion", local: "1", remote: "3" }],
     ["missing timestamp", page(entry("a", "Alpha", { updatedAt: undefined }), entry("b", "Bravo")),
       { path: "body.items[a].sys.updatedAt", local: '"<timestamp>"', remote: "absent" }],
+    ["missing metadata", page({ ...entry("a", "Alpha"), metadata: undefined }, entry("b", "Bravo")),
+      { path: "body.items[a].metadata", local: "<object>", remote: "absent" }],
     ["media type", { ...local, mediaType: "text/html" },
       { path: "mediaType", local: '"application/json"', remote: "<other string>" }],
     ["status", { status: 400, mediaType: "application/json", error: "InvalidQuery" },
@@ -93,7 +97,7 @@ test("comparator leaves field values alone and keeps unknown remote values out o
   assert.equal(report, [
     "MISMATCH raw: example",
     "  body.fields.title", '    Foliolet:   "Alpha"', "    Contentful: <other string>",
-    "  body.metadata", "    Foliolet:   absent", "    Contentful: <object>",
+    "  body.metadata.tags order", "    Foliolet:   []", "    Contentful: [<other string>]",
     "  body.sys.archivedBy", "    Foliolet:   absent", "    Contentful: <object>",
   ].join("\n"));
   const reused = compareOutcomes(local, { status: 200, body: entry("a", "Bravo") }, ["Bravo"]);
@@ -171,10 +175,26 @@ const german = { ...english, code: "de", name: "German", default: false, fallbac
 const plan = { defaultLocale: english.code, fallbackLocale: german.code };
 const timing = { settleAfterWrite: 200, settle: 0, interval: 5, pause: 1 };
 
+const fixtureURL = (space, id) => `//images.ctfassets.net/${space}/${id}/synthetic-token/card.png`;
+const imageFixtures = {
+  published: fixtureURL(scope.space, "published-card"),
+  draft: fixtureURL(scope.space, "draft-card"),
+  foreign: fixtureURL("other-space", "foreign-card"),
+};
+const imageAssets = ["published", "draft"].map((status) => ({
+  id: `${status}-card`, status,
+  fields: {
+    title: { "en-US": "Synthetic card" },
+    file: { "en-US": { url: imageFixtures[status], contentType: "image/png", fileName: "card.png" } },
+  },
+}));
+
 /** Without scenarios, the command line and the variables are those of a run before the groups existed. */
 async function compareWithFake(t, { scenarios, ...options } = {}, { env = {}, ...overrides } = {}) {
+  const needsAssets = scenarios?.includes("asset-urls");
   const contentful = await startFakeContentful(t, {
-    ...scope, locales: [english, german], contentTypes: planResources(run, plan, scenarios).contentTypes, ...options,
+    ...scope, locales: [english, german], contentTypes: planResources(run, plan, scenarios).contentTypes,
+    ...(needsAssets && { assets: imageAssets }), ...options,
   });
   const port = scenarios?.includes("webhooks") ? await findPort() : undefined;
   const lines = [];
@@ -185,10 +205,13 @@ async function compareWithFake(t, { scenarios, ...options } = {}, { env = {}, ..
     ],
     env: {
       [managementVariable]: managementToken, [deliveryVariable]: deliveryToken,
-      ...(scenarios?.includes("preview") && { [previewVariable]: previewToken }),
+      ...(scenarios?.some((name) => name === "preview" || name === "ordering") && { [previewVariable]: previewToken }),
       ...(port && {
         [webhookURLVariable]: `http://127.0.0.1:${port}/synthetic-tunnel`, [webhookPortVariable]: String(port),
       }),
+      ...(needsAssets && Object.fromEntries(Object.entries(assetURLVariables).map(
+        ([name, variable]) => [variable, imageFixtures[name]],
+      ))),
       FOLIOLET_BIN: process.env.FOLIOLET_BIN, ...env,
     },
     endpoints: contentful.endpoints, print: (text) => lines.push(text), run, timing, ...overrides,
@@ -196,7 +219,7 @@ async function compareWithFake(t, { scenarios, ...options } = {}, { env = {}, ..
   const output = lines.join("\n");
   for (const secret of [
     managementToken, deliveryToken, previewToken, "synthetic-tunnel", "Bearer", "synthetic-account",
-    "synthetic-request", "private",
+    "synthetic-request", "private", ...Object.values(imageFixtures),
   ]) {
     assert.ok(!output.includes(secret), `the output does not contain ${secret}`);
   }
@@ -212,8 +235,9 @@ async function findPort() {
   return port;
 }
 
-async function assertCleaned({ state, listEntries }, localeCount = 2) {
+async function assertCleaned({ state, listEntries, listAssets }, localeCount = 2) {
   assert.deepEqual(await listEntries(), []);
+  assert.deepEqual(await listAssets(), []);
   assert.equal(state.contentTypes.size, 0);
   assert.equal(state.webhooks.size, 0);
   assert.equal(state.locales.length, localeCount);
@@ -345,6 +369,14 @@ const reportsOf = (output) => output.split("\n").filter((line) => line.startsWit
 test("each scenario group reports different behavior", async (t) => {
   const quiet = { ...timing, settle: 100 };
   const cases = {
+    "the second Preview page returns entries in the wrong order": ["ordering", {
+      change({ token, path, search }, response) {
+        const query = new URLSearchParams(search);
+        if (token !== previewToken || !path.endsWith("/entries") ||
+          query.get("order") !== "-sys.id" || query.get("skip") !== "2") return response;
+        return { ...response, body: { ...response.body, items: response.body.items.toReversed() } };
+      },
+    }, ["raw: ordering, preview, -sys.id, offset 2"], /body\.items order/],
     "preview serves the publication": ["preview", {
       change({ token, path }, response) {
         if (token !== previewToken || !path.endsWith("-alpha") || !response.body.fields) return response;
@@ -464,6 +496,43 @@ test("each scenario group reports different behavior", async (t) => {
   }
 });
 
+test("the asset URL comparison reports a URL-only include in both views", async (t) => {
+  const result = await compareWithFake(t, {
+    scenarios: ["asset-urls"],
+    change({ path, search, token }, response) {
+      const { body } = response;
+      if (!path.endsWith("/entries") || token !== deliveryToken ||
+        new URLSearchParams(search).get("include") !== "1" ||
+        body?.items?.[0]?.fields?.text !== `![Card](${imageFixtures.published})`) return response;
+      return {
+        ...response,
+        body: {
+          ...body,
+          includes: { Asset: [{
+            sys: { type: "Asset", id: "published-card", space: link("Space", scope.space) },
+            fields: { file: { url: imageFixtures.published } },
+          }] },
+        },
+      };
+    },
+  });
+  assert.equal(result.code, 1, result.output);
+  assert.deepEqual(reportsOf(result.output), ["raw", "sdk"].map(
+    (view) => `MISMATCH ${view}: asset-urls, text image, scheme-relative, include=1`,
+  ));
+  assert.match(result.output, /body\.referencedAssetIncluded\n {4}Foliolet: {3}false\n {4}Contentful: true/);
+  await assertCleaned(result);
+});
+
+test("asset URL fixtures are checked before remote writes", async (t) => {
+  const result = await compareWithFake(t, { scenarios: ["asset-urls"] }, {
+    env: { [assetURLVariables.draft]: fixtureURL(scope.space, "missing-card") },
+  });
+  assert.equal(result.code, 2, result.output);
+  assert.match(result.output, /The draft image fixture does not match its URL or publication state/);
+  assert.deepEqual(result.state.writes, []);
+});
+
 test("a synchronization ignores unrelated content, also with cyclic links", async (t) => {
   const unrelated = [["private-a", "private-b"], ["private-b", "private-a"]].map(([id, target]) => ({
     ...entry(id, "private text"), fields: { related: { "en-US": link("Entry", target) } },
@@ -503,12 +572,14 @@ test("Webhook deliveries can be late, repeated, out of order, or unrelated", asy
 });
 
 test("each scenario group deletes its resources after a failure or an interruption", async (t) => {
+  const isEntryPublication = ({ method, path }) => (
+    method === "PUT" && /\/entries\/[^/]+\/published$/.test(path)
+  );
   for (const name of additional) {
-    const isPublication = ({ method, path }) => method === "PUT" && path.endsWith("-alpha/published");
     await t.test(`${name}, server error`, async (t) => {
       const result = await compareWithFake(t, {
         scenarios: [name],
-        change: (request, response) => (isPublication(request) ? { status: 500, body: {} } : response),
+        change: (request, response) => (isEntryPublication(request) ? { status: 500, body: {} } : response),
       });
       assert.equal(result.code, 2);
       assert.match(result.output, /Contentful could not complete a request \(500\)\.$/);
@@ -519,7 +590,7 @@ test("each scenario group deletes its resources after a failure or an interrupti
       const result = await compareWithFake(t, {
         scenarios: [name],
         change(request, response) {
-          if (isPublication(request)) controller.abort();
+          if (isEntryPublication(request)) controller.abort();
           return response;
         },
       }, { signal: controller.signal });

@@ -43,12 +43,14 @@ test("management SDK looks up the catalog and creates entries with both ID modes
   });
   assert.equal(provided.sys.id, "provided");
   assert.equal(provided.sys.version, 1);
+  assert.deepEqual(provided.metadata, { tags: [], concepts: [] });
 
   const raw = await request(baseURL, `${prefix}/entries/provided`, { headers: cmaHeaders });
   assert.equal(raw.status, 200);
   assert.deepEqual(await raw.json(), provided.toPlainObject());
   const entries = await environment.getEntries();
   assert.ok(entries.items.some((entry) => entry.sys.id === "draft"));
+  assert.ok(entries.items.every((entry) => Array.isArray(entry.metadata.tags) && Array.isArray(entry.metadata.concepts)));
   assert.deepEqual((await environment.getEntry("provided")).fields, provided.fields);
 
   await assert.rejects(environment.createEntryWithId("article", "provided", {
@@ -59,6 +61,10 @@ test("management SDK looks up the catalog and creates entries with both ID modes
   }), errorStatus(400, "BadRequest"));
   await assert.rejects(environment.createEntry("article", {
     fields: { title: { "de-DE": "Unknown locale" } },
+  }), errorStatus(400, "BadRequest"));
+  await assert.rejects(environment.createEntry("article", {
+    fields: fields("Tagged"),
+    metadata: { tags: [{ sys: { type: "Link", linkType: "Tag", id: "local" } }] },
   }), errorStatus(400, "BadRequest"));
   assert.equal((await environment.getEntries()).total, entries.total);
   assert.deepEqual((await environment.getEntry("provided")).fields, provided.fields);
