@@ -1167,6 +1167,9 @@ An invalid definition returns `422 ValidationFailed` and changes nothing.
 
 - The content type and its fields need a `name`, and field IDs must be unique.
   `displayField` must name one of the fields.
+- A draft can have up to 50 fields. Fields with `"omitted": true` count toward
+  the limit. Fields removed from the draft, including those marked
+  `"deleted": true`, do not count.
 - Fields need one of the [listed types](#field-validation). A `Link` needs the
   `linkType` `Asset` or `Entry`, and an `Array` needs `items` of the type `Symbol`,
   `Link`, or `ResourceLink`.
@@ -1176,8 +1179,10 @@ An invalid definition returns `422 ValidationFailed` and changes nothing.
   that are not enforced are accepted without a warning.
 
 A seed can leave out names and types. An update accepts these gaps as long as it
-does not change the affected property. Other properties, such as `metadata`,
-return `400 BadRequest`.
+does not change the affected property. Seeds and imported exports can start with
+more than 50 fields in a content type. While a draft is over the limit, it can be
+updated as long as its field count stays the same or decreases. Other properties,
+such as `metadata`, return `400 BadRequest`.
 
 #### Delete a field
 
