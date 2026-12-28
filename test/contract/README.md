@@ -36,7 +36,7 @@ with an explicit projection when the raw and SDK representations differ.
 | Browser access | Cross-origin reads, errors, preflights for the headers that the Delivery SDK sends, and no access to other APIs | Implemented |
 | Preview | Creation, draft edits, publication, unpublication, deletion, and reset next to Delivery, linked drafts and assets, locales, filters, ordering, paging, local files, no Webhooks, and rejected sites | Implemented |
 | Management entries | Space, environment, and content type lookups; create, read, update, and delete drafts; reject stale writes, and updates of entries, assets, and content types without a version | Implemented |
-| Content types | Creation with both ID modes, activation, publication and reads through Delivery, Preview, and GraphQL, drafts without effect, paging, stale writes, unchanged state after a rejection, omitted and deleted fields with their values, deactivation and deletion, restart, reset, and no Webhooks | Implemented |
+| Content types | Creation with both ID modes, activation, publication and reads through Delivery, Preview, and GraphQL, drafts without effect, paging, stale writes, unchanged state after a rejection, omitted and deleted fields with their values, disabled fields, deactivation and deletion, restart, reset, and no Webhooks | Implemented |
 | Management assets | Metadata edits, stale writes, publication through a linked entry, tombstones, reset, separate ID namespaces, rejected uploads, and no image requests | Implemented |
 | Local asset files | URLs through both SDKs and a linked asset, HEAD, ranges, other origins, unlisted paths, edits, Webhook payloads, restart, reset, configured directory and address, and startup errors | Implemented |
 | Management lists | Paging through more than 100 entries, assets, and webhook definitions, content type filters, and rejected options | Implemented |
@@ -92,9 +92,9 @@ others with a comma-separated list, for example
 | Group | Compares | Additional setup |
 | --- | --- | --- |
 | `entries` | Default ordering and pagination, locale fallback, invalid queries, an edit, publish, and unpublish cycle, and writes without a version | None |
-| `preview` | Preview and Delivery next to each other through edits, publication of an entry and its linked entry, unpublication, and deletion | Preview token |
+| `preview` | Preview and Delivery next to each other through edits, publication of an entry and its linked entry, unpublication, and deletion, including a disabled field | Preview token |
 | `sync` | The cache after an initial synchronization with several pages, after an edit, a publication, and an unpublication, and after recovering from an invalid token | None |
-| `graphql` | Data and errors of queries with filters, locales, links, unresolved links, and invalid requests | None |
+| `graphql` | Data and errors of queries with filters, locales, links, unresolved links, a disabled field, and invalid requests | None |
 | `validation` | Rejected drafts and publications with the paths of their problems, and the draft, version, and published snapshot that remain | None |
 | `webhooks` | Topics and payloads of the events for each accepted Management write | Receiver, and a Management token that can manage Webhooks |
 

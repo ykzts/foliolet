@@ -75,6 +75,73 @@ test("newer draft values reach Delivery only through the published export", asyn
   assert.equal(await delivery.stopAndReadStderr(), "");
 });
 
+test("imported omissions apply to reads and upgrade an existing database", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "foliolet-import-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const importFile = join(directory, "export.json");
+  const databaseFile = join(directory, "state.db");
+  const data = JSON.parse(await readFile(testdata("exports/delivery.json"), "utf8"));
+  const article = data.contentTypes.find(({ sys }) => sys.id === "article");
+  const rank = article.fields.find(({ id }) => id === "rank");
+  const note = { sys: { ...article.sys, id: "note" }, name: "Note", fields: [{ ...rank }] };
+  data.contentTypes.push(note);
+  // Before this upgrade the import treated "omitted": true as false.
+  await writeFile(importFile, JSON.stringify(data));
+  const legacy = await startFoliolet(t, { importFile, databaseFile });
+  const { delivery, management } = createClients(legacy.baseURL);
+  assert.equal((await delivery.getEntry("intro")).fields.rank, 5);
+  const draft = await management.entry.get({ entryId: "intro" });
+  draft.fields.rank["en-US"] = 42;
+  const edited = await management.entry.update({ entryId: "intro" }, draft);
+  const noteParams = { contentTypeId: "note" };
+  const noteDraft = await management.contentType.get(noteParams);
+  const editedNote = await management.contentType.update(noteParams, { ...noteDraft, name: "Local note" });
+  await legacy.stop();
+
+  rank.omitted = true;
+  note.fields[0].omitted = true;
+  const options = { importFile, preview: true };
+  await writeFile(importFile, JSON.stringify({ ...data, contentTypes: [{ ...article, name: "Changed article" }, note] }));
+  await assert.rejects(startFoliolet(t, { ...options, databaseFile, upgradeDatabase: true }), /different seed/);
+  await writeFile(importFile, JSON.stringify(data));
+  await assert.rejects(startFoliolet(t, { ...options, databaseFile }), /pass --upgrade-database/);
+  const read = async (url, path, headers) => {
+    const response = await request(url, path, { headers });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  for (const [fileOptions, expectedRank] of [
+    [{}, 5], [{ databaseFile, upgradeDatabase: true }, 42], [{ databaseFile }, 42],
+  ]) {
+    const server = await startFoliolet(t, { ...options, ...fileOptions });
+    const path = `${scope}/entries/intro`;
+    for (const url of [server.baseURL, server.previewURL]) {
+      const { fields } = await read(url, path);
+      assert.ok(fields.title);
+      assert.equal(Object.hasOwn(fields, "rank"), false);
+      const response = await request(url, "/content/v1/spaces/fixtures", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: '{ __type(name: "Article") { fields { name } } }' }),
+      });
+      assert.equal(response.status, 200);
+      const schema = await response.json();
+      const names = schema.data.__type.fields.map(({ name }) => name);
+      assert.ok(names.includes("title"));
+      assert.ok(!names.includes("rank"));
+    }
+    const stored = await read(server.baseURL, path, cma);
+    assert.equal(stored.fields.rank["en-US"], expectedRank);
+    const model = await read(server.baseURL, `${scope}/content_types/article`, cma);
+    assert.equal(model.fields.find(({ id }) => id === "rank").omitted, true);
+    if (fileOptions.databaseFile) {
+      assert.deepEqual(stored, edited);
+      assert.deepEqual(await read(server.baseURL, `${scope}/content_types/note`, cma), editedNote);
+    }
+    assert.equal(await server.stopAndReadStderr(), "");
+  }
+});
+
 test("exported webhooks and asset URLs receive no requests", async (t) => {
   const received = [];
   const receiver = createServer((req, res) => {

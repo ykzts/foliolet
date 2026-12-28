@@ -7,6 +7,7 @@ export const preview = {
     { id: "title", name: "Title", type: "Symbol", localized: true, required: false },
     { id: "rank", name: "Rank", type: "Integer", localized: false, required: false },
     { id: "related", name: "Related", type: "Link", linkType: "Entry", localized: false, required: false },
+    { id: "note", name: "Note", type: "Symbol", localized: false, required: false, disabled: true },
   ],
   createFields({ defaultLocale, fallbackLocale }, ids) {
     const related = { sys: { type: "Link", linkType: "Entry", id: ids.bravo } };
@@ -14,6 +15,7 @@ export const preview = {
       title: { [defaultLocale]: title, [fallbackLocale]: translation },
       rank: { [defaultLocale]: rank },
       related: { [defaultLocale]: related },
+      note: { [defaultLocale]: `Note of ${title}` },
     });
     return {
       alpha: alpha("Alpha", "Alpha translated", 1),

@@ -13,12 +13,14 @@ export const graphql = {
       id: "related", name: "Related", type: "Link", linkType: "Entry", localized: false, required: false,
       validations: [{ linkContentType: [id] }],
     },
+    { id: "note", name: "Note", type: "Symbol", localized: false, required: false, disabled: true },
   ],
   createFields({ defaultLocale, fallbackLocale }, ids) {
     const fields = (title, rank, featured, related) => ({
       title: { [defaultLocale]: title },
       rank: { [defaultLocale]: rank },
       featured: { [defaultLocale]: featured },
+      note: { [defaultLocale]: `Note of ${title}` },
       ...(related && { related: { [defaultLocale]: link(related) } }),
     });
     const alpha = fields("Alpha", 1, true, ids.bravo);
@@ -61,6 +63,7 @@ export const graphql = {
 }`, { featured: true, skip: 1, limit: 1 });
     await query("entry with a link", detail, { id: ids.alpha });
     await query("entry with an unresolved link", detail, { id: ids.charlie });
+    await query("disabled field", `{ entry: ${root}(id: "${ids.alpha}") { note } }`);
     await query("unpublished entry", detail, { id: ids.delta });
     await query("missing entry", detail, { id: `${type}-missing` });
     await query("unknown field", `{ entry: ${root}(id: "${ids.alpha}") { missing } }`);
