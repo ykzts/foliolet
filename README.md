@@ -1272,6 +1272,39 @@ Entries keep their versions, timestamps, and publication status in all steps.
 keeps the old values until an entry is published again or it starts over with
 `initial=true`. `omitAndDeleteField` of the SDK covers steps 1 and 2.
 
+#### Change a field ID
+
+[As in Contentful](https://www.contentful.com/developers/docs/references/content-management-api/content-types/),
+the `newId` property of a field in an update replaces its ID.
+
+```js
+const current = await client.contentType.get({ contentTypeId: "article" });
+const renamed = await client.contentType.update({ contentTypeId: "article" }, {
+  ...current,
+  fields: current.fields.map((field) => (field.id === "title" ? { ...field, newId: "headline" } : field)),
+});
+await client.contentType.publish({ contentTypeId: "article" }, renamed);
+```
+
+1. The update renames the field in the draft, and the response already has the new
+   ID. Later updates must use it too. A `displayField` with the previous ID changes
+   to the new one. Entries, Delivery, Preview, and GraphQL keep the previous ID.
+2. The activation moves the values in the drafts and published versions of all
+   entries to the new ID. From then on, every API only knows the new ID, and writes
+   and queries with the previous one fail.
+
+As with a deleted field, entries keep their versions, timestamps, and publication
+status, and synchronization does not report them.
+
+A new ID must start with a letter and have at most 64 letters, digits, or
+underscores. It must not be the ID of a field in the same update or of another
+activated field. Otherwise the update returns `422 ValidationFailed`. The previous
+ID can be used for another field after the activation.
+
+Contentful's reference only describes the property. When values move and that
+entries keep their versions follows the behavior that the `contentful-migration`
+package relies on.
+
 #### Delete a content type
 
 A content type must be deactivated before it can be deleted, and it can only be
