@@ -97,13 +97,12 @@ func LoadExport(path string, checkDownload func(name string) error) (*Seed, []st
 			Code: locale.Code, Default: locale.Default, Fallback: locale.FallbackCode, Optional: locale.Optional,
 		})
 	}
-	var hasOmissions bool
+	var hasOmissions, hasDefaults bool
 	for _, contentType := range input.ContentTypes {
 		for i, field := range contentType.Fields {
 			hasOmissions = hasOmissions || field.Omitted
-			// These settings are not imported, so that the identity of the seed in
-			// existing database files stays the same.
-			field.Disabled, field.DefaultValue, field.AllowedResources = false, nil, nil
+			hasDefaults = hasDefaults || len(field.DefaultValue) > 0
+			field.Disabled, field.AllowedResources = false, nil
 			contentType.Fields[i] = field
 		}
 		converted.ContentTypes = append(converted.ContentTypes, ContentType{
@@ -155,22 +154,30 @@ func LoadExport(path string, checkDownload func(name string) error) (*Seed, []st
 	fixture := converted.seed(entries, assets)
 	fixture.Files = files
 	fixture.hasExportOmissions = hasOmissions
+	fixture.hasExportDefaults = hasDefaults
 	return fixture, warnings, nil
 }
 
-// BeforeExportOmissions returns the fixture as older builds imported it, or
-// nil if importing omission flags did not change this fixture's identity.
-func (fixture *Seed) BeforeExportOmissions() *Seed {
-	if !fixture.hasExportOmissions {
+// BeforeExportFieldSettings returns the fixture without imported defaults.
+// When beforeOmissions is true it also removes imported omission flags, as
+// builds before omission support did. A nil result means the requested step
+// does not change the fixture's identity.
+func (fixture *Seed) BeforeExportFieldSettings(beforeOmissions bool) *Seed {
+	if beforeOmissions && !fixture.hasExportOmissions || !beforeOmissions && !fixture.hasExportDefaults {
 		return nil
 	}
 	legacy := *fixture
-	legacy.hasExportOmissions = false
+	legacy.hasExportDefaults = false
+	legacy.hasExportOmissions = fixture.hasExportOmissions && !beforeOmissions
 	legacy.ContentTypes = slices.Clone(fixture.ContentTypes)
 	for i, model := range legacy.ContentTypes {
 		legacy.ContentTypes[i].Fields = slices.Clone(model.Fields)
 		for j := range model.Fields {
-			legacy.ContentTypes[i].Fields[j].Omitted = false
+			field := &legacy.ContentTypes[i].Fields[j]
+			field.DefaultValue = nil
+			if beforeOmissions {
+				field.Omitted = false
+			}
 		}
 	}
 	return &legacy

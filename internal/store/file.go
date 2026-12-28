@@ -34,8 +34,8 @@ type FileOptions struct {
 	// Reset replaces the contents of any database created by Foliolet with the
 	// fixtures. It takes precedence over Upgrade.
 	Reset bool
-	// Upgrade converts an earlier schema or applies newly imported omission
-	// flags while keeping local edits.
+	// Upgrade converts an earlier schema or applies newly imported field
+	// settings while keeping local edits.
 	Upgrade bool
 }
 
@@ -141,7 +141,7 @@ func (tx *Tx) prepareFile(options FileOptions, fixtures []*seed.Seed) error {
 	case header.version != schemaVersion && !upgrade:
 		return header.versionError()
 	}
-	omissionUpgrades, err := tx.checkSeeds(fixtures, options.Upgrade)
+	exportUpgrades, err := tx.checkSeeds(fixtures, options.Upgrade)
 	if err != nil {
 		return err
 	}
@@ -151,8 +151,8 @@ func (tx *Tx) prepareFile(options FileOptions, fixtures []*seed.Seed) error {
 			return err
 		}
 	}
-	for _, migration := range omissionUpgrades {
-		if err := tx.upgradeExportOmissions(migration, !upgrade); err != nil {
+	for _, migration := range exportUpgrades {
+		if err := tx.upgradeExportFields(migration, !upgrade); err != nil {
 			return err
 		}
 	}
@@ -205,7 +205,7 @@ func (tx *Tx) dropTables() error {
 	return nil
 }
 
-func (tx *Tx) checkSeeds(fixtures []*seed.Seed, allowUpgrade bool) ([]omissionUpgrade, error) {
+func (tx *Tx) checkSeeds(fixtures []*seed.Seed, allowUpgrade bool) ([]exportUpgrade, error) {
 	want := make(map[Scope]*seed.Seed, len(fixtures))
 	for _, fixture := range fixtures {
 		want[Scope{Space: fixture.Space, Environment: fixture.Environment}] = fixture
@@ -215,7 +215,7 @@ func (tx *Tx) checkSeeds(fixtures []*seed.Seed, allowUpgrade bool) ([]omissionUp
 		return nil, fmt.Errorf("read stored seed identity: %w", err)
 	}
 	defer rows.Close()
-	var migrations []omissionUpgrade
+	var migrations []exportUpgrade
 	matched := 0
 	for rows.Next() {
 		var scope Scope
@@ -241,7 +241,7 @@ func (tx *Tx) checkSeeds(fixtures []*seed.Seed, allowUpgrade bool) ([]omissionUp
 	return migrations, nil
 }
 
-func checkSeed(scope Scope, digest string, fixture *seed.Seed, allowUpgrade bool) (*omissionUpgrade, error) {
+func checkSeed(scope Scope, digest string, fixture *seed.Seed, allowUpgrade bool) (*exportUpgrade, error) {
 	if fixture != nil {
 		current, err := seedDigest(fixture)
 		if err != nil {
@@ -250,17 +250,21 @@ func checkSeed(scope Scope, digest string, fixture *seed.Seed, allowUpgrade bool
 		if current == digest {
 			return nil, nil
 		}
-		if legacy := fixture.BeforeExportOmissions(); legacy != nil {
+		for _, beforeOmissions := range []bool{false, true} {
+			legacy := fixture.BeforeExportFieldSettings(beforeOmissions)
+			if legacy == nil {
+				continue
+			}
 			previous, err := seedDigest(legacy)
 			if err != nil {
 				return nil, err
 			}
 			if previous == digest {
 				if !allowUpgrade {
-					return nil, fmt.Errorf("the database was created before export field omissions were imported for space %q and environment %q; "+
+					return nil, fmt.Errorf("the database was created before all export field settings were imported for space %q and environment %q; "+
 						"back up the file and pass --upgrade-database to keep its contents", scope.Space, scope.Environment)
 				}
-				return &omissionUpgrade{scope: scope, fixture: fixture, digest: current}, nil
+				return &exportUpgrade{scope: scope, fixture: fixture, legacy: legacy, digest: current}, nil
 			}
 		}
 	}

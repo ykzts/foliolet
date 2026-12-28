@@ -75,7 +75,7 @@ test("newer draft values reach Delivery only through the published export", asyn
   assert.equal(await delivery.stopAndReadStderr(), "");
 });
 
-test("imported omissions apply to reads and upgrade an existing database", async (t) => {
+test("imported field settings upgrade a database that predates omissions", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "foliolet-import-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const importFile = join(directory, "export.json");
@@ -83,6 +83,7 @@ test("imported omissions apply to reads and upgrade an existing database", async
   const data = JSON.parse(await readFile(testdata("exports/delivery.json"), "utf8"));
   const article = data.contentTypes.find(({ sys }) => sys.id === "article");
   const rank = article.fields.find(({ id }) => id === "rank");
+  const title = article.fields.find(({ id }) => id === "title");
   const note = { sys: { ...article.sys, id: "note" }, name: "Note", fields: [{ ...rank }] };
   data.contentTypes.push(note);
   // Before this upgrade the import treated "omitted": true as false.
@@ -90,7 +91,8 @@ test("imported omissions apply to reads and upgrade an existing database", async
   const legacy = await startFoliolet(t, { importFile, databaseFile });
   const { delivery, management } = createClients(legacy.baseURL);
   assert.equal((await delivery.getEntry("intro")).fields.rank, 5);
-  const draft = await management.entry.get({ entryId: "intro" });
+  const original = await management.entry.get({ entryId: "intro" });
+  const draft = structuredClone(original);
   draft.fields.rank["en-US"] = 42;
   const edited = await management.entry.update({ entryId: "intro" }, draft);
   const noteParams = { contentTypeId: "note" };
@@ -99,7 +101,9 @@ test("imported omissions apply to reads and upgrade an existing database", async
   await legacy.stop();
 
   rank.omitted = true;
+  title.defaultValue = { "en-US": "Untitled" };
   note.fields[0].omitted = true;
+  note.fields[0].defaultValue = { "en-US": 1 };
   const options = { importFile, preview: true };
   await writeFile(importFile, JSON.stringify({ ...data, contentTypes: [{ ...article, name: "Changed article" }, note] }));
   await assert.rejects(startFoliolet(t, { ...options, databaseFile, upgradeDatabase: true }), /different seed/);
@@ -134,11 +138,51 @@ test("imported omissions apply to reads and upgrade an existing database", async
     assert.equal(stored.fields.rank["en-US"], expectedRank);
     const model = await read(server.baseURL, `${scope}/content_types/article`, cma);
     assert.equal(model.fields.find(({ id }) => id === "rank").omitted, true);
+    const { management } = createClients(server.baseURL);
+    const created = await management.entry.create({ contentTypeId: "article" }, { fields: {} });
+    assert.deepEqual(created.fields, { title: title.defaultValue });
+    assert.deepEqual(stored, fileOptions.databaseFile ? edited : original);
     if (fileOptions.databaseFile) {
-      assert.deepEqual(stored, edited);
       assert.deepEqual(await read(server.baseURL, `${scope}/content_types/note`, cma), editedNote);
     }
     assert.equal(await server.stopAndReadStderr(), "");
+  }
+});
+
+test("imported defaults upgrade a database that already has omissions", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "foliolet-import-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const importFile = join(directory, "export.json");
+  const databaseFile = join(directory, "state.db");
+  const options = { importFile, databaseFile };
+  const data = JSON.parse(await readFile(testdata("exports/delivery.json"), "utf8"));
+  const article = data.contentTypes.find(({ sys }) => sys.id === "article");
+  const rank = article.fields.find(({ id }) => id === "rank");
+  const title = article.fields.find(({ id }) => id === "title");
+  rank.omitted = true;
+  await writeFile(importFile, JSON.stringify(data));
+
+  const legacy = await startFoliolet(t, options);
+  const { management } = createClients(legacy.baseURL);
+  const params = { contentTypeId: "article" };
+  const existing = await management.entry.createWithId({ ...params, entryId: "local" }, { fields: {} });
+  const imported = await management.entry.get({ entryId: "intro" });
+  await legacy.stop();
+
+  title.defaultValue = { "en-US": "Untitled", "en-GB": null };
+  await writeFile(importFile, JSON.stringify(data));
+  await assert.rejects(startFoliolet(t, options), /pass --upgrade-database/);
+  for (const [entryId, fileOptions] of [
+    ["after-upgrade", { upgradeDatabase: true }], ["after-restart", {}],
+  ]) {
+    const server = await startFoliolet(t, { ...options, ...fileOptions });
+    const { delivery, management } = createClients(server.baseURL);
+    assert.deepEqual(await management.entry.get({ entryId: "intro" }), imported);
+    assert.deepEqual(await management.entry.get({ entryId: "local" }), existing);
+    assert.equal(Object.hasOwn((await delivery.getEntry("intro")).fields, "rank"), false);
+    const created = await management.entry.createWithId({ ...params, entryId }, { fields: {} });
+    assert.deepEqual(created.fields, { title: title.defaultValue });
+    await server.stop();
   }
 });
 
