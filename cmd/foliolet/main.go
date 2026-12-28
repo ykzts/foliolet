@@ -6,6 +6,7 @@
 //
 //	foliolet serve (--seed <path> | --import <file>) [options]
 //	foliolet serve --database <path> [options]
+//	foliolet validate-seed --seed <path>
 //	foliolet healthcheck [--addr <host:port>] [--timeout <duration>]
 //	foliolet licenses
 //
@@ -13,6 +14,7 @@
 //
 //   - serve starts the emulator, by default on 127.0.0.1:8080. An existing
 //     database file can reopen without its seed or export once migrated.
+//   - validate-seed checks published seed entries against Management rules.
 //   - healthcheck exits with status 0 if a running instance is ready.
 //   - licenses prints the third-party notices.
 //
@@ -60,6 +62,7 @@ const usage = `Usage: foliolet serve (--seed <path> | --import <file>) [--addr <
                       [--webhooks <file>] [--allow-external-webhooks]
                       [--allow-external-controls] [--allow-host <name>]...
        foliolet serve --database <path> [options]
+       foliolet validate-seed --seed <path>
        foliolet healthcheck [--addr <host:port>] [--timeout <duration>]
        foliolet licenses
 
@@ -91,6 +94,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	if len(args) > 0 && args[0] == "healthcheck" {
 		return healthcheck(ctx, args[1:], stdout)
+	}
+	if len(args) > 0 && args[0] == "validate-seed" {
+		return validateSeed(ctx, args[1:], stdout, stderr)
 	}
 	if len(args) == 0 || args[0] != "serve" {
 		return errors.New(usage)
