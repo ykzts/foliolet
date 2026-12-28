@@ -3,6 +3,7 @@ import { OperationalError, callRemote, createRawClient, createSDKClient } from "
 import { collectStrings, compareOutcomes } from "./comparator.mjs";
 import { defaults } from "./groups/defaults.mjs";
 import { graphql } from "./groups/graphql.mjs";
+import { ordering } from "./groups/ordering.mjs";
 import { preview } from "./groups/preview.mjs";
 import { sync } from "./groups/sync.mjs";
 import { validation } from "./groups/validation.mjs";
@@ -29,7 +30,7 @@ const entries = {
  * every view, so a run can select any of them.
  */
 export const groups = new Map(
-  [entries, preview, sync, graphql, validation, defaults, webhooks].map((group) => [group.name, group]),
+  [entries, preview, sync, graphql, validation, defaults, webhooks, ordering].map((group) => [group.name, group]),
 );
 
 /** The synthetic resources of a run. Each view uses its own content type. The plan has the locales. */
@@ -107,6 +108,13 @@ async function compareEntries({ read, readDraft, write }, { type, ids, fields, p
   await list("page after the last entry", { limit: 2, skip: 10 });
   await list("empty page", { limit: 0 });
   await list("ordered by ID", { order: "sys.id" });
+  await list("select metadata", { order: "sys.id", select: "sys.id,metadata" });
+  await list("select tags", { order: "sys.id", select: "sys.id,metadata.tags" });
+  await list("select concepts", { order: "sys.id", select: "sys.id,metadata.concepts" });
+  await list("select without metadata", { order: "sys.id", select: "sys.id,fields.title" });
+  await read("list, select metadata without a content type", (client) => (
+    client.readEntries({ "sys.id": ids.alpha, select: "metadata" })
+  ));
   await list("ordered by a field with ties and a missing value", { order: "fields.rank" });
   await list("descending order by the same field", { order: "-fields.rank" });
 

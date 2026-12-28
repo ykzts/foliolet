@@ -71,12 +71,14 @@ test("asset edits reach the linked entry only through publication and never fetc
     assert.equal(asset.fields.title, title);
     assert.equal(asset.fields.file.fileName, fileName);
     assert.equal(asset.sys.revision, revision);
+    assert.deepEqual(asset.metadata, { tags: [], concepts: [] });
     assert.deepEqual((await delivery.getAssets()).items, [asset]);
     assert.deepEqual(await linkedImage(), asset);
   }
   await checkDelivery("River path", "river.png", 1);
 
   const original = await management.asset.get(params);
+  assert.deepEqual(original.metadata, { tags: [], concepts: [] });
   const draft = structuredClone(original);
   draft.fields.title["en-US"] = "River at dusk";
   draft.fields.file["en-US"] = {
@@ -114,6 +116,7 @@ test("asset edits reach the linked entry only through publication and never fetc
   const outcome = await request(baseURL, `/__foliolet/deliveries/${deleted.headers.get("x-foliolet-event")}?wait_ms=3000`);
   assert.equal((await outcome.json()).outcome, "success");
   assert.deepEqual(events.map((event) => event.topic), ["save", "publish", "unpublish", "delete"].map(topic));
+  assert.deepEqual(events[0].payload.metadata, { tags: [], concepts: [] });
   assert.deepEqual(events[1].payload, published);
   for (const { payload } of events.slice(2)) {
     assert.deepEqual(Object.keys(payload), ["sys"]);

@@ -29,7 +29,7 @@ Ctrl+C in the server terminal to stop Foliolet.
 - **Delivery and Preview.** Read published entries and assets with locale
   fallback, filters, linked resources, and synchronization through Delivery.
   Enable a separate Preview listener with `--preview-addr` to read drafts.
-- **Management.** Edit content types, entries, and asset metadata. Entry and
+- **Management.** Edit content types, entries, and asset fields. Entry and
   asset writes support version checks, publishing, and unpublishing.
 - **GraphQL Content API.** Query single entries, assets, and collections from
   the generated schema, including localized fields, links, and Rich Text.
@@ -46,8 +46,16 @@ level. Use `include=0` to omit linked resources.
 
 Foliolet serves one seeded space and environment per process. It accepts dummy
 tokens for local SDK requests. State is in memory by default. Pass
-`--database <path>` to persist content changes. Assets support metadata and
+`--database <path>` to persist content changes. Assets support
 serving local files. Binary uploads, asset processing, and the Images API are
+unsupported.
+
+Entry and asset responses include `metadata: { "tags": [], "concepts": [] }`
+alongside `sys` and `fields`. This also applies to included resources, published
+resources in Sync, and save and publish Webhook payloads. Sync and Webhook
+tombstones contain only `sys`. In Delivery and Preview collections, `select`
+supports `metadata`, `metadata.tags`, and `metadata.concepts` without a
+`content_type` parameter. Tag and concept assignments and metadata filters are
 unsupported.
 
 ## Import a Contentful export
@@ -55,7 +63,11 @@ unsupported.
 Start Foliolet with `--import export.json` to load a Contentful export that
 includes the content model. New entries created through the Management API
 receive the exported default values for fields they leave out. Imported
-entries keep their original values.
+entries keep their original field values.
+
+If an imported entry or asset has tag or concept assignments, Foliolet drops
+those assignments and prints a warning with the resource ID. Native seeds
+cannot assign tags or concepts.
 
 To apply omissions or default values to a locally edited type, update and
 activate it through the Management API.

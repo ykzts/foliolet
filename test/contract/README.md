@@ -92,15 +92,16 @@ others with a comma-separated list, for example
 
 | Group | Compares | Additional setup |
 | --- | --- | --- |
-| `entries` | Default ordering and pagination, locale fallback, invalid queries, an edit, publish, and unpublish cycle, and writes without a version | None |
+| `entries` | Default ordering and pagination, metadata selections, locale fallback, invalid queries, an edit, publish, and unpublish cycle, and writes without a version | None |
 | `preview` | Preview and Delivery next to each other through edits, publication of an entry and its linked entry, unpublication, and deletion, including a disabled field | Preview token |
 | `sync` | The cache after an initial synchronization with several pages, after an edit, a publication, and an unpublication, and after recovering from an invalid token | None |
 | `graphql` | Data and errors of queries with filters, locales, links, unresolved links, a disabled field, and invalid requests | None |
 | `validation` | Rejected drafts and publications with the paths of their problems, and the draft, version, and published snapshot that remain | None |
 | `defaults` | Drafts created without fields, with fields for only some locales, and with null, an update, and the publication of valid and invalid default values | None |
 | `webhooks` | Topics and payloads of the events for each accepted Management write | Receiver, and a Management token that can manage Webhooks |
+| `ordering` | Ascending and descending ID order across pages, including mixed case, digits, and punctuation, and Symbol field order in Delivery and Preview | Preview token |
 
-For `preview`, set `FOLIOLET_COMPARE_PREVIEW_TOKEN` to the Preview token of the
+For `preview` and `ordering`, set `FOLIOLET_COMPARE_PREVIEW_TOKEN` to the Preview token of the
 API key. The command checks it before the first write.
 
 The `preview` group creates a draft asset per view and compares how Preview and
@@ -122,7 +123,7 @@ drops events for other entries. The tunnel can see the synthetic payloads.
 
 ### Remote resources
 
-Each group creates one content type with up to five entries for raw requests,
+Each group creates one content type with up to six entries for raw requests,
 and another one for the SDKs if they support the API. The IDs start with
 `foliolet-compare-` and a random run ID. The `webhooks` group also creates a
 Webhook in the space, whose filters select the environment and the entries of the
@@ -155,7 +156,6 @@ Order, status codes, error IDs, field values, and versions always count.
 | --- | --- |
 | `createdAt`, `updatedAt`, `publishedAt`, `firstPublishedAt`, and `deletedAt` in `sys` | Must be present and valid, but can differ |
 | `createdBy`, `updatedBy`, `publishedBy`, `deletedBy`, `fieldStatus`, `automationTags`, and `urn` in `sys` | Ignored, because Foliolet does not serve them |
-| `metadata` with only empty lists | Ignored for the same reason |
 | Error bodies | Only the error ID counts, not the message, details, or request ID |
 | Problems of a rejected draft or publication | The path, the rule, and its `type`, `min`, `max`, and `expected` count, in any order |
 | GraphQL `errors` | The path, the locations, and `extensions.contentful.code` count, in any order. They are compared together with the data |

@@ -2,12 +2,14 @@ package delivery
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -120,17 +122,92 @@ func getPage(t *testing.T, database *store.Store, query string) searchPage {
 
 func requestPage(t *testing.T, handler http.Handler, query string) searchPage {
 	t.Helper()
+	return requestCollectionPage(t, handler, "entries", query)
+}
+
+func requestCollectionPage(t *testing.T, handler http.Handler, collection, query string) searchPage {
+	t.Helper()
 	parameters, err := url.ParseQuery(query)
 	if err != nil {
 		t.Fatal(err)
 	}
 	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, httptest.NewRequest("GET", "http://127.0.0.1/spaces/fixtures/entries?"+parameters.Encode(), nil))
+	handler.ServeHTTP(response, httptest.NewRequest("GET", "http://127.0.0.1/spaces/fixtures/"+collection+"?"+parameters.Encode(), nil))
 	var page searchPage
 	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil || response.Code != http.StatusOK {
 		t.Fatalf("%s: status %d, error %v: %.300s", query, response.Code, err, response.Body)
 	}
 	return page
+}
+
+func TestResourceIDOrder(t *testing.T) {
+	fixture := &seed.Seed{
+		Space: "fixtures", Environment: "main",
+		Locales: []seed.Locale{{Code: "en-US", Default: true}},
+		ContentTypes: []seed.ContentType{{ID: "article", Fields: []seed.FieldDefinition{
+			{ID: "title", Type: "Symbol"},
+		}}},
+	}
+	ids := []string{"a_", "Banana", "a.", "apple", "a0", "Apple", "a-"}
+	publishedAt := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, id := range ids {
+		fields := seed.Fields{"title": {"en-US": json.RawMessage(strconv.Quote(id))}}
+		entry := seed.Resource{
+			ID: id, ContentType: "article", Version: 2, Draft: fields,
+			Published: &seed.Publication{Fields: fields, PublishedVersion: 1, PublishedAt: publishedAt},
+			History:   seed.PublicationHistory{Counter: 1, Revision: 1, FirstPublishedAt: publishedAt},
+			CreatedAt: publishedAt, UpdatedAt: publishedAt,
+		}
+		fixture.Entries = append(fixture.Entries, entry)
+		entry.ContentType = ""
+		fixture.Assets = append(fixture.Assets, entry)
+	}
+	database, err := store.Open(t.Context(), fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	delivery := http.NewServeMux()
+	library := &files.Library{}
+	Register(delivery, database, library, fixture.Environment)
+	for api, handler := range map[string]http.Handler{
+		"Delivery": delivery,
+		"Preview":  PreviewHandler(database, library, fixture),
+	} {
+		t.Run(api, func(t *testing.T) {
+			for _, collection := range []string{"entries", "assets"} {
+				t.Run(collection, func(t *testing.T) {
+					for _, order := range []struct {
+						query string
+						ids   string
+					}{
+						{"sys.id", "a- a. a0 a_ Apple apple Banana"},
+						{"-sys.id", "Banana apple Apple a_ a0 a. a-"},
+					} {
+						want := strings.Fields(order.ids)
+						for skip := 0; skip < len(want); skip += 5 {
+							query := fmt.Sprintf("order=%s&skip=%d&limit=5", order.query, skip)
+							page := requestCollectionPage(t, handler, collection, query)
+							wantIDs := strings.Join(want[skip:min(skip+5, len(want))], " ")
+							if page.Total != len(want) || page.ids() != wantIDs {
+								t.Errorf("%s = %d items [%s], want total %d and page [%s]", query, page.Total, page.ids(), len(want), wantIDs)
+							}
+						}
+					}
+					page := requestCollectionPage(t, handler, collection, "sys.id=apple&order=sys.id")
+					if page.Total != 1 || page.ids() != "apple" {
+						t.Errorf("case-sensitive filter = %d items [%s], want only apple", page.Total, page.ids())
+					}
+				})
+			}
+			for _, query := range []string{"order=sys.revision", "content_type=article&order=fields.title"} {
+				page := requestPage(t, handler, query)
+				if want := "Apple Banana a- a. a0 a_ apple"; page.ids() != want {
+					t.Errorf("%s = [%s], want [%s]", query, page.ids(), want)
+				}
+			}
+		})
+	}
 }
 
 func TestSearchSelectsPublishedValues(t *testing.T) {

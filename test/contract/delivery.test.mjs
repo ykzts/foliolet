@@ -809,7 +809,10 @@ test("select returns only the chosen properties", async (t) => {
 
   const path = `${scope}/entries?content_type=article&sys.id=beta`;
   const [whole] = (await getJSON(baseURL, path)).items;
-  assert.deepEqual((await getJSON(baseURL, `${path}&select=sys,fields`)).items, [whole]);
+  assert.deepEqual(whole.metadata, { tags: [], concepts: [] });
+  assert.deepEqual((await getJSON(baseURL, `${path}&select=sys,fields`)).items, [
+    { sys: whole.sys, fields: whole.fields },
+  ]);
   assert.deepEqual((await getJSON(baseURL, `${path}&select=sys`)).items, [{ sys: whole.sys }]);
   assert.deepEqual((await getJSON(baseURL, `${path}&select=fields,fields.slug`)).items, [{ fields: whole.fields }]);
   assert.deepEqual((await getJSON(baseURL, `${path}&select=sys.contentType`)).items, [
@@ -822,6 +825,21 @@ test("select returns only the chosen properties", async (t) => {
     await getJSON(baseURL, `${scope}/entries/beta?select=sys.id`),
     await getJSON(baseURL, `${scope}/entries/beta`),
   );
+
+  const sdkPage = await delivery.getEntries({ "sys.id": "beta", select: ["metadata"] });
+  assert.deepEqual(toJSON(sdkPage.items), [{ sys: { id: "beta", type: "Entry" }, metadata: whole.metadata }]);
+  const untyped = `${scope}/entries?sys.id=beta`;
+  for (const [select, metadata] of [
+    ["metadata", { tags: [], concepts: [] }],
+    ["metadata.tags", { tags: [] }],
+    ["metadata.concepts", { concepts: [] }],
+    ["metadata.tags,metadata.concepts", { tags: [], concepts: [] }],
+    ["metadata,metadata.tags", { tags: [], concepts: [] }],
+  ]) {
+    const result = await getJSON(baseURL, `${untyped}&select=${select}`);
+    assert.deepEqual(result.items, [{ metadata }], select);
+    assert.equal(result.includes, undefined);
+  }
 });
 
 test("select includes only the links of the chosen fields", async (t) => {
@@ -829,10 +847,16 @@ test("select includes only the links of the chosen fields", async (t) => {
   const { delivery } = createClients(baseURL);
   const query = { content_type: "article", "sys.id": "root" };
 
+  const full = await delivery.getEntries(query);
+  for (const item of [...full.items, ...full.includes.Entry, ...full.includes.Asset]) {
+    assert.deepEqual(item.metadata, { tags: [], concepts: [] });
+  }
   const hero = await delivery.getEntries({ ...query, select: ["fields.hero"] });
   assert.deepEqual(Object.keys(hero.items[0].fields), ["hero"]);
   assert.equal(hero.items[0].fields.hero.sys.type, "Asset");
+  assert.equal(hero.items[0].metadata, undefined);
   assert.deepEqual(hero.includes.Asset.map((item) => item.sys.id), ["root"]);
+  assert.deepEqual(hero.includes.Asset[0].metadata, { tags: [], concepts: [] });
   assert.equal(Object.hasOwn(hero.includes, "Entry"), false);
   assert.equal(hero.errors, undefined);
 
@@ -840,6 +864,7 @@ test("select includes only the links of the chosen fields", async (t) => {
   assert.deepEqual(Object.keys(related.items[0].fields), ["related"]);
   assert.deepEqual(related.includes.Asset.map((item) => item.sys.id), ["root"]);
   assert.deepEqual(related.includes.Entry.map((item) => item.sys.id), ["child"]);
+  assert.deepEqual(related.includes.Entry[0].metadata, { tags: [], concepts: [] });
   assert.equal(related.includes.Entry[0].fields.hero.sys.id, "root");
   assert.deepEqual(related.errors.map((item) => item.details.id), ["missing", "draft"]);
 
@@ -855,6 +880,10 @@ test("select applies to asset collections without a content type", async (t) => 
   assert.deepEqual(toJSON(assets.items), [
     { sys: { id: "intro", type: "Asset" }, fields: { title: "Sample image" } },
   ]);
+  const concepts = await delivery.getAssets({ select: ["metadata.concepts"] });
+  assert.deepEqual(toJSON(concepts.items), [
+    { sys: { id: "intro", type: "Asset" }, metadata: { concepts: [] } },
+  ]);
   await getJSON(baseURL, `${scope}/assets?select=sys.contentType`, 400);
   await getJSON(baseURL, `${scope}/assets?select=fields.slug`, 400);
 });
@@ -862,13 +891,14 @@ test("select applies to asset collections without a content type", async (t) => 
 test("invalid selections fail explicitly", async (t) => {
   const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("search") });
   for (const [query, reason] of [
-    ["select=sys.id", /content_type/],
+    ["select=fields.slug", /content_type/],
     ["content_type=article&select=", /list of properties/],
     ["content_type=article&select=sys.id,", /""/],
     ["content_type=article&select=fields.unknown", /"fields\.unknown"/],
     ["content_type=article&select=fields.slug.en-US", /"fields\.slug\.en-US"/],
     ["content_type=article&select=sys.unknown", /"sys\.unknown"/],
-    ["content_type=article&select=metadata.tags", /"metadata\.tags"/],
+    ["content_type=article&select=metadata.unknown", /"metadata\.unknown"/],
+    ["select=metadata.tags.sys", /"metadata\.tags\.sys"/],
     [`content_type=article&select=${Array(101).fill("sys.id")}`, /at most 100/],
   ]) {
     const response = await getJSON(baseURL, `${scope}/entries?${query}`, 400);

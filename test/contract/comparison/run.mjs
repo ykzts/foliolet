@@ -28,7 +28,7 @@ resources in it. Set ${managementVariable},
 ${deliveryVariable}, and FOLIOLET_BIN.
 
 Scenario groups: ${[...groups.keys()].join(", ")}. The default is entries.
-The preview group also needs ${previewVariable}. The webhooks
+The preview and ordering groups also need ${previewVariable}. The webhooks
 group needs ${webhookURLVariable}, a public URL that forwards to
 the loopback port in ${webhookPortVariable}.`;
 
@@ -113,7 +113,7 @@ function requireVariables(env, names) {
 }
 
 function readTokens(env, scenarios) {
-  const preview = scenarios.includes("preview");
+  const preview = scenarios.includes("preview") || scenarios.includes("ordering");
   requireVariables(env, [
     managementVariable, deliveryVariable, "FOLIOLET_BIN", ...(preview ? [previewVariable] : []),
   ]);

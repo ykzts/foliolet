@@ -58,6 +58,7 @@ type condition struct {
 type orderKey struct {
 	field      typedField
 	descending bool
+	foldID     bool
 }
 
 type filterPlan struct {
@@ -135,7 +136,7 @@ func compileQuery(query deliveryQuery, catalog store.Catalog, locale localeSelec
 		if field.kind == unsupportedValue || field.kind == longTextValue || field.array {
 			return queryPlan{}, fmt.Errorf("ordering is unsupported for %s", field.name)
 		}
-		plan.order = append(plan.order, orderKey{field: field, descending: term.descending})
+		plan.order = append(plan.order, orderKey{field: field, descending: term.descending, foldID: term.foldID})
 	}
 	return plan, nil
 }
@@ -522,6 +523,9 @@ func searchSnapshots(tx *store.Tx, view store.View, scope store.Scope, kind stor
 		match := searchMatch{id: candidate.ID, keys: make([]orderedValue, 0, len(plan.order))}
 		for _, key := range plan.order {
 			value, present := key.field.read(candidate)
+			if key.foldID {
+				value.text = strings.ToLower(value.text)
+			}
 			match.keys = append(match.keys, orderedValue{value: value, present: present})
 		}
 		matches = append(matches, match)
@@ -560,6 +564,10 @@ func (plan queryPlan) compare(a, b searchMatch) int {
 			continue
 		}
 		difference := compareScalars(order.field.kind, first.value, second.value)
+		if order.foldID && difference == 0 {
+			// IDs are case-sensitive. Break folded ties before applying the direction.
+			difference = strings.Compare(a.id, b.id)
+		}
 		if difference != 0 {
 			if order.descending {
 				return -difference

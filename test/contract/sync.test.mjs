@@ -124,6 +124,9 @@ test("the SDK rebuilds a cache over multiple pages and applies deltas", async (t
   assert.equal(initial.entries.length, 5);
   assert.equal(initial.assets.length, 1);
   assert.deepEqual(initial.deletedEntries, []);
+  for (const item of [...initial.entries, ...initial.assets]) {
+    assert.deepEqual(item.metadata, { tags: [], concepts: [] });
+  }
   const first = initial.entries.find((item) => item.sys.id === "e0");
   assert.deepEqual(first.fields, {
     title: { "en-US": "Title 0", de: "Titel 0" }, slug: { "en-US": "slug-0" },
@@ -156,6 +159,9 @@ test("the SDK rebuilds a cache over multiple pages and applies deltas", async (t
   assert.deepEqual(names(delta.entries), ["Entry:e0", "Entry:draft", "Entry:e3"]);
   assert.deepEqual(names(delta.deletedEntries), ["DeletedEntry:e1", "DeletedEntry:e2"]);
   assert.deepEqual(names(delta.deletedAssets), ["DeletedAsset:image"]);
+  for (const item of [...delta.deletedEntries, ...delta.deletedAssets]) {
+    assert.deepEqual(Object.keys(item), ["sys"]);
+  }
   assert.deepEqual(delta.entries[0].fields.title, localized("Republished twice"));
   apply(cache, delta);
   assert.deepEqual(cache, await published(client));
