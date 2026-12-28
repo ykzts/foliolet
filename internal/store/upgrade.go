@@ -2,7 +2,10 @@ package store
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
+	"slices"
+	"time"
 
 	"github.com/ykzts/foliolet/internal/seed"
 )
@@ -112,6 +115,44 @@ func (tx *Tx) addContentTypes(fixtures []*seed.Seed) error {
 		if err := tx.importContentTypes(fixture); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+type omissionUpgrade struct {
+	scope   Scope
+	fixture *seed.Seed
+	digest  string
+}
+
+// upgradeExportOmissions changes the seeded definitions and records the new
+// identity. A schema upgrade has already installed the current definitions.
+func (tx *Tx) upgradeExportOmissions(migration omissionUpgrade, updateModels bool) error {
+	scope := migration.scope
+	if updateModels {
+		for _, model := range migration.fixture.ContentTypes {
+			if !slices.ContainsFunc(model.Fields, func(field seed.FieldDefinition) bool { return field.Omitted }) {
+				continue
+			}
+			definition, err := json.Marshal(model)
+			if err != nil {
+				return fmt.Errorf("encode imported content type %q: %w", model.ID, err)
+			}
+			// An unmodified seeded row is at version 2 and was created at the
+			// epoch. A locally recreated type can also be at version 2.
+			if _, err := tx.sql.ExecContext(tx.ctx, `
+				UPDATE content_types SET draft = ?, published = ?
+				WHERE space = ? AND environment = ? AND id = ? AND version = 2 AND created_at = ?`,
+				string(definition), string(definition), scope.Space, scope.Environment, model.ID,
+				time.Unix(0, 0).UTC().Format(time.RFC3339Nano)); err != nil {
+				return fmt.Errorf("upgrade imported content type %q: %w", model.ID, err)
+			}
+		}
+	}
+	if _, err := tx.sql.ExecContext(tx.ctx, `
+		UPDATE catalogs SET seed_digest = ? WHERE space = ? AND environment = ?`,
+		migration.digest, scope.Space, scope.Environment); err != nil {
+		return fmt.Errorf("record upgraded seed identity for %q/%q: %w", scope.Space, scope.Environment, err)
 	}
 	return nil
 }

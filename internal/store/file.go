@@ -34,8 +34,8 @@ type FileOptions struct {
 	// Reset replaces the contents of any database created by Foliolet with the
 	// fixtures. It takes precedence over Upgrade.
 	Reset bool
-	// Upgrade converts a database of an upgradable version and keeps its
-	// resources. It has no effect on a database of the current version.
+	// Upgrade converts an earlier schema or applies newly imported omission
+	// flags while keeping local edits.
 	Upgrade bool
 }
 
@@ -141,12 +141,18 @@ func (tx *Tx) prepareFile(options FileOptions, fixtures []*seed.Seed) error {
 	case header.version != schemaVersion && !upgrade:
 		return header.versionError()
 	}
-	if err := tx.checkSeeds(fixtures); err != nil {
+	omissionUpgrades, err := tx.checkSeeds(fixtures, options.Upgrade)
+	if err != nil {
 		return err
 	}
 	if upgrade {
 		// checkSeeds confirmed that the fixtures cover every stored catalog.
 		if err := tx.upgradeFile(header.version, fixtures); err != nil {
+			return err
+		}
+	}
+	for _, migration := range omissionUpgrades {
+		if err := tx.upgradeExportOmissions(migration, !upgrade); err != nil {
 			return err
 		}
 	}
@@ -199,40 +205,67 @@ func (tx *Tx) dropTables() error {
 	return nil
 }
 
-func (tx *Tx) checkSeeds(fixtures []*seed.Seed) error {
-	want := make(map[Scope]string, len(fixtures))
+func (tx *Tx) checkSeeds(fixtures []*seed.Seed, allowUpgrade bool) ([]omissionUpgrade, error) {
+	want := make(map[Scope]*seed.Seed, len(fixtures))
 	for _, fixture := range fixtures {
-		digest, err := seedDigest(fixture)
-		if err != nil {
-			return err
-		}
-		want[Scope{Space: fixture.Space, Environment: fixture.Environment}] = digest
+		want[Scope{Space: fixture.Space, Environment: fixture.Environment}] = fixture
 	}
 	rows, err := tx.sql.QueryContext(tx.ctx, "SELECT space, environment, seed_digest FROM catalogs")
 	if err != nil {
-		return fmt.Errorf("read stored seed identity: %w", err)
+		return nil, fmt.Errorf("read stored seed identity: %w", err)
 	}
 	defer rows.Close()
+	var migrations []omissionUpgrade
 	matched := 0
 	for rows.Next() {
 		var scope Scope
 		var digest string
 		if err := rows.Scan(&scope.Space, &scope.Environment, &digest); err != nil {
-			return fmt.Errorf("read stored seed identity: %w", err)
+			return nil, fmt.Errorf("read stored seed identity: %w", err)
 		}
-		if want[scope] != digest {
-			return fmt.Errorf("the database was created from a different seed for space %q and environment %q; "+
-				"use the original seed or pass --reset-database to replace its contents", scope.Space, scope.Environment)
+		migration, err := checkSeed(scope, digest, want[scope], allowUpgrade)
+		if err != nil {
+			return nil, err
+		}
+		if migration != nil {
+			migrations = append(migrations, *migration)
 		}
 		matched++
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("read stored seed identity: %w", err)
+		return nil, fmt.Errorf("read stored seed identity: %w", err)
 	}
 	if matched != len(want) {
-		return errors.New("the database does not contain every seed; pass --reset-database to replace its contents")
+		return nil, errors.New("the database does not contain every seed; pass --reset-database to replace its contents")
 	}
-	return nil
+	return migrations, nil
+}
+
+func checkSeed(scope Scope, digest string, fixture *seed.Seed, allowUpgrade bool) (*omissionUpgrade, error) {
+	if fixture != nil {
+		current, err := seedDigest(fixture)
+		if err != nil {
+			return nil, err
+		}
+		if current == digest {
+			return nil, nil
+		}
+		if legacy := fixture.BeforeExportOmissions(); legacy != nil {
+			previous, err := seedDigest(legacy)
+			if err != nil {
+				return nil, err
+			}
+			if previous == digest {
+				if !allowUpgrade {
+					return nil, fmt.Errorf("the database was created before export field omissions were imported for space %q and environment %q; "+
+						"back up the file and pass --upgrade-database to keep its contents", scope.Space, scope.Environment)
+				}
+				return &omissionUpgrade{scope: scope, fixture: fixture, digest: current}, nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("the database was created from a different seed for space %q and environment %q; "+
+		"use the original seed or pass --reset-database to replace its contents", scope.Space, scope.Environment)
 }
 
 // seedDigest identifies a seed by its validated content. JSON formatting, file
