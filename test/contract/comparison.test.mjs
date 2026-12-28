@@ -153,12 +153,13 @@ const english = {
   contentDeliveryApi: true, contentManagementApi: true,
 };
 const german = { ...english, code: "de", name: "German", default: false, fallbackCode: "en-US" };
+const plan = { defaultLocale: english.code, fallbackLocale: german.code };
 const timing = { settleAfterWrite: 200, settle: 0, interval: 5, pause: 1 };
 
 /** Without scenarios, the command line and the variables are those of a run before the groups existed. */
 async function compareWithFake(t, { scenarios, ...options } = {}, { env = {}, ...overrides } = {}) {
   const contentful = await startFakeContentful(t, {
-    ...scope, locales: [english, german], contentTypes: planResources(run, scenarios).contentTypes, ...options,
+    ...scope, locales: [english, german], contentTypes: planResources(run, plan, scenarios).contentTypes, ...options,
   });
   const port = scenarios?.includes("webhooks") ? await findPort() : undefined;
   const lines = [];
@@ -413,6 +414,15 @@ test("each scenario group reports different behavior", async (t) => {
       "raw: validation, draft after the corrected publication",
       "sdk: validation, draft after the corrected publication",
     ], /body\.sys\.version\n/],
+    "defaults fill in single locales": ["defaults", {
+      change({ method, path }, response) {
+        const title = response.body?.fields?.title;
+        if (method !== "PUT" || !path.endsWith("-bravo") || !title) return response;
+        const fields = { ...response.body.fields, title: { ...title, de: "Untitled translated" } };
+        return { ...response, body: { ...response.body, fields } };
+      },
+    }, ["raw", "sdk"].map((view) => `${view}: defaults, create with only the default locale`),
+    /body\.fields\.title\.de\n {4}Foliolet: {3}absent\n {4}Contentful: "Untitled translated"/],
     "webhooks differ in topic, payload, and number": ["webhooks", {
       async relay({ headers, body }, deliver) {
         const topic = headers["x-contentful-topic"];

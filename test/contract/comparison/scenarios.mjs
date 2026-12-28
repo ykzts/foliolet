@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { OperationalError, callRemote, createRawClient, createSDKClient } from "./clients.mjs";
 import { collectStrings, compareOutcomes } from "./comparator.mjs";
+import { defaults } from "./groups/defaults.mjs";
 import { graphql } from "./groups/graphql.mjs";
 import { preview } from "./groups/preview.mjs";
 import { sync } from "./groups/sync.mjs";
@@ -28,11 +29,11 @@ const entries = {
  * every view, so a run can select any of them.
  */
 export const groups = new Map(
-  [entries, preview, sync, graphql, validation, webhooks].map((group) => [group.name, group]),
+  [entries, preview, sync, graphql, validation, defaults, webhooks].map((group) => [group.name, group]),
 );
 
-/** The synthetic resources of a run. Each view uses its own content type. */
-export function planResources(run, selected = ["entries"]) {
+/** The synthetic resources of a run. Each view uses its own content type. The plan has the locales. */
+export function planResources(run, plan, selected = ["entries"]) {
   const plans = selected.map((name) => groups.get(name)).flatMap((group) => group.views.map((view) => {
     const id = group === entries ? `${run}-${view}` : `${run}-${group.name}-${view}`;
     return {
@@ -42,7 +43,7 @@ export function planResources(run, selected = ["entries"]) {
         id,
         name: `Foliolet comparison ${group === entries ? "" : `${group.name} `}${view}`,
         displayField: "title",
-        fields: group.contentTypeFields(id),
+        fields: group.contentTypeFields(id, plan),
       },
       ids: Object.fromEntries(group.entryNames.map((name) => [name, `${id}-${name}`])),
     };
