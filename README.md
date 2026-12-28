@@ -46,6 +46,27 @@ tokens for local SDK requests. State is in memory by default. Pass
 serving local files. Binary uploads, asset processing, and the Images API are
 unsupported.
 
+## Import a Contentful export
+
+Start Foliolet with `--import export.json` to load a Contentful export that
+includes the content model. New entries created through the Management API
+receive the exported default values for fields they leave out. Imported
+entries keep their original values.
+
+If an older Foliolet build created your database before it imported default
+values or field omissions, stop Foliolet and back up the database. Start it
+once with the original export, the same asset file options, and
+`--upgrade-database`.
+
+```sh
+foliolet serve --import export.json --database state.db --upgrade-database
+```
+
+The upgrade keeps stored entries, assets, and locally edited content types.
+It applies the exported settings to unchanged content types. To add the
+settings to a locally edited type, update and activate it through the
+Management API. Subsequent starts can omit `--upgrade-database`.
+
 ## Releases
 
 Prebuilt binaries are available from

@@ -26,6 +26,7 @@ type Seed struct {
 	Files         map[string]LocalFile `json:"-"`
 
 	hasExportOmissions bool
+	hasExportDefaults  bool
 }
 
 type Locale struct {

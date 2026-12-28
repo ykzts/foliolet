@@ -119,19 +119,23 @@ func (tx *Tx) addContentTypes(fixtures []*seed.Seed) error {
 	return nil
 }
 
-type omissionUpgrade struct {
+type exportUpgrade struct {
 	scope   Scope
 	fixture *seed.Seed
+	legacy  *seed.Seed
 	digest  string
 }
 
-// upgradeExportOmissions changes the seeded definitions and records the new
+// upgradeExportFields changes the seeded definitions and records the new
 // identity. A schema upgrade has already installed the current definitions.
-func (tx *Tx) upgradeExportOmissions(migration omissionUpgrade, updateModels bool) error {
+func (tx *Tx) upgradeExportFields(migration exportUpgrade, updateModels bool) error {
 	scope := migration.scope
 	if updateModels {
-		for _, model := range migration.fixture.ContentTypes {
-			if !slices.ContainsFunc(model.Fields, func(field seed.FieldDefinition) bool { return field.Omitted }) {
+		for i, model := range migration.fixture.ContentTypes {
+			legacyFields := migration.legacy.ContentTypes[i].Fields
+			if slices.EqualFunc(model.Fields, legacyFields, func(current, previous seed.FieldDefinition) bool {
+				return current.Omitted == previous.Omitted && len(current.DefaultValue) == len(previous.DefaultValue)
+			}) {
 				continue
 			}
 			definition, err := json.Marshal(model)
