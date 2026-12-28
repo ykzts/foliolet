@@ -55,6 +55,37 @@ test("the Delivery SDK returns fetchable URLs for local files of an asset and a 
   assert.equal((await alias.json()).fields.file.url, url.replace("127.0.0.1", "localhost"));
 });
 
+test("a local file URL in a Text field does not add the asset to includes", async (t) => {
+  const { seedDirectory } = await workspace(t);
+  const seedPath = join(seedDirectory, "seed.json");
+  const seed = JSON.parse(await readFile(seedPath, "utf8"));
+  seed.contentTypes[0].fields.push({ id: "body", name: "Body", type: "Text" });
+  await writeFile(seedPath, JSON.stringify(seed));
+
+  const { baseURL } = await startFoliolet(t, { seedDirectory });
+  const { delivery, management } = createClients(baseURL);
+  const { url } = (await delivery.getAsset("card")).fields.file;
+  const body = `![Card](${url})`;
+  const entryId = "url-only";
+  const draft = await management.entry.createWithId({ contentTypeId: "article", entryId }, {
+    fields: { title: { "en-US": "Card URL" }, body: { "en-US": body } },
+  });
+  await management.entry.publish({ entryId }, draft);
+
+  const path = "/spaces/fixtures/environments/main/entries";
+  for (const include of [0, 1, 2]) {
+    const query = { "sys.id": entryId, include };
+    const response = await request(baseURL, `${path}?${new URLSearchParams(query)}`);
+    assert.equal(response.status, 200);
+    const raw = await response.json();
+    const sdk = await delivery.withoutLinkResolution.getEntries(query);
+    for (const result of [raw, sdk]) {
+      assert.deepEqual(result.items.map(({ sys, fields }) => [sys.id, fields.body]), [[entryId, body]]);
+      assert.deepEqual(result.includes?.Asset ?? [], []);
+    }
+  }
+});
+
 test("local files support HEAD, ranges and other origins, and nothing else is served", async (t) => {
   const { seedDirectory } = await workspace(t);
   await writeFile(join(seedDirectory, "files/unlisted.txt"), "unlisted");

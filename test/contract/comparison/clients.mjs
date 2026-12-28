@@ -97,6 +97,7 @@ export function createRawClient(target) {
   const manage = (path, options) => sendRaw(target, "management", path, options);
   return {
     readEntries: (query, api = "delivery") => sendRaw(target, api, "/entries", { query }),
+    readEntriesUnresolved: (query) => sendRaw(target, "delivery", "/entries", { query }),
     readEntry: (id, query, api = "delivery") => sendRaw(target, api, `/entries/${id}`, { query }),
     sync: (query) => syncRaw(target, query),
     queryGraphQL: (query, variables) => sendGraphQL(target, query, variables),
@@ -191,6 +192,7 @@ export function createSDKClient(target) {
       const [client, query] = read(options, api);
       return client.getEntries(query);
     }),
+    readEntriesUnresolved: (query) => project(() => readers.delivery.withoutLinkResolution.getEntries(query)),
     readEntry: (id, options, api) => project(() => {
       const [client, query] = read(options, api);
       return client.getEntry(id, query);

@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { OperationalError, callRemote, createRawClient, createSDKClient } from "./clients.mjs";
 import { collectStrings, compareOutcomes } from "./comparator.mjs";
+import { assetURLs } from "./groups/asset-urls.mjs";
 import { defaults } from "./groups/defaults.mjs";
 import { graphql } from "./groups/graphql.mjs";
 import { ordering } from "./groups/ordering.mjs";
@@ -32,6 +33,7 @@ const entries = {
 export const groups = new Map(
   [entries, preview, sync, graphql, validation, defaults, webhooks, ordering].map((group) => [group.name, group]),
 );
+groups.set(assetURLs.name, assetURLs);
 
 /** The synthetic resources of a run. Each view uses its own content type. The plan has the locales. */
 export function planResources(run, plan, selected = ["entries"]) {

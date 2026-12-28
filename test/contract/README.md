@@ -38,7 +38,7 @@ with an explicit projection when the raw and SDK representations differ.
 | Management entries | Space, environment, and content type lookups; create, read, update, and delete drafts; reject stale writes, and updates of entries, assets, and content types without a version | Implemented |
 | Content types | Creation with both ID modes, activation, publication and reads through Delivery, Preview, and GraphQL, drafts without effect, paging, stale writes, unchanged state after a rejection, omitted, deleted, and renamed fields with their values, disabled fields, deactivation and deletion, restart, reset, and no Webhooks | Implemented |
 | Management assets | Metadata edits, stale writes, publication through a linked entry, tombstones, reset, separate ID namespaces, rejected uploads, and no image requests | Implemented |
-| Local asset files | URLs through both SDKs and a linked asset, HEAD, ranges, other origins, unlisted paths, edits, Webhook payloads, restart, reset, configured directory and address, and startup errors | Implemented |
+| Local asset files | URLs through both SDKs and a linked asset, HEAD, ranges, other origins, unlisted paths, edits, Webhook payloads, restart, reset, configured directory and address, startup errors, and URLs in Text fields | Implemented |
 | Management lists | Paging through more than 100 entries, assets, and webhook definitions, content type filters, and rejected options | Implemented |
 | Publishing | Publish, edit, republish, unpublish, observe individual and linked entries, and reject invalid transitions | Implemented |
 | Field validation | Undeclared fields, types and limits of draft values, and the validations of equivalent native and imported models with inclusive limits, locales, a database restart, unchanged state after a rejection, and a corrected publication | Implemented |
@@ -98,6 +98,7 @@ others with a comma-separated list, for example
 | `graphql` | Data and errors of queries with filters, locales, links, unresolved links, a disabled field, and invalid requests | None |
 | `validation` | Rejected drafts and publications with the paths of their problems, and the draft, version, and published snapshot that remain | None |
 | `defaults` | Drafts created without fields, with fields for only some locales, and with null, an update, and the publication of valid and invalid default values | None |
+| `asset-urls` | Asset inclusion in Delivery collections with Text and Symbol fields, and an explicit Asset link as a control | Three synthetic image assets |
 | `webhooks` | Topics and payloads of the events for each accepted Management write | Receiver, and a Management token that can manage Webhooks |
 | `ordering` | Ascending and descending ID order across pages, including mixed case, digits, and punctuation, and Symbol field order in Delivery and Preview | Preview token |
 
@@ -120,6 +121,17 @@ FOLIOLET_BIN="$PWD/foliolet" npm --prefix test/contract run compare -- \
 Before the first write, the command sends a test request to the URL and stops if
 it does not arrive. The receiver accepts only random paths of the current run and
 drops events for other entries. The tunnel can see the synthetic payloads.
+
+For `asset-urls`, set `FOLIOLET_COMPARE_PUBLISHED_ASSET_URL`,
+`FOLIOLET_COMPARE_DRAFT_ASSET_URL`, and `FOLIOLET_COMPARE_FOREIGN_ASSET_URL`
+to original synthetic `images.ctfassets.net` URLs. Use a published image and
+a processed draft in the target environment's default locale, and a published
+image from another space. Run the command above with `--scenarios=asset-urls`.
+The group creates one entry per case and client and leaves the supplied assets
+in place. Track the live result in [issue #113](https://github.com/ykzts/foliolet/issues/113).
+
+Foliolet includes assets reached through explicit Asset links. Plain URLs in
+Text and Symbol fields, including Foliolet's `/files/` URLs, do not add assets.
 
 ### Remote resources
 
@@ -159,7 +171,7 @@ Order, status codes, error IDs, field values, and versions always count.
 | Error bodies | Only the error ID counts, not the message, details, or request ID |
 | Problems of a rejected draft or publication | The path, the rule, and its `type`, `min`, `max`, and `expected` count, in any order |
 | GraphQL `errors` | The path, the locations, and `extensions.contentful.code` count, in any order. They are compared together with the data |
-| `includes` | Compared in any order |
+| `includes` | Compared in any order. `asset-urls` compares the asset count and presence of the referenced asset |
 | Synchronizations | The resulting cache counts, not hostnames, tokens, or the order and number of changes. Page boundaries can differ within the limit |
 | Webhook deliveries | Can arrive at any time, in any order, and more than once. A missing or additional event counts |
 
