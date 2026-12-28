@@ -242,18 +242,21 @@ test("link includes follow the selected page, depth, and locale", async (t) => {
   const path = `${scope}/entries?sys.id=root`;
   const off = await getJSON(baseURL, `${path}&include=0`);
   const shallow = await getJSON(baseURL, path);
-  const deep = await getJSON(baseURL, `${path}&include=10`);
+  const deep = await getJSON(baseURL, `${path}&include=2`);
 
   assert.equal(Object.hasOwn(off, "includes"), false);
   assert.equal(Object.hasOwn(off, "errors"), false);
   assert.deepEqual(shallow.items, off.items);
   assert.deepEqual(shallow.includes.Entry.map((item) => item.sys.id), ["child"]);
   assert.deepEqual(shallow.includes.Asset.map((item) => item.sys.id), ["root"]);
+  assert.deepEqual(shallow.errors.map(({ details }) => details.id), ["missing", "draft"]);
   assert.deepEqual(deep.includes.Entry.map((item) => item.sys.id), ["child", "grandchild"]);
-  assert.deepEqual(deep.includes.Asset.map((item) => item.sys.id), ["root"]);
-  assert.deepEqual(deep.errors, ["missing", "draft"].map((id) => ({
+  assert.deepEqual(deep.includes.Asset.map((item) => item.sys.id), ["root", "other-image"]);
+  assert.deepEqual(deep.errors, [
+    ["Entry", "missing"], ["Entry", "draft"], ["Asset", "missing-image"], ["Asset", "draft-image"],
+  ].map(([linkType, id]) => ({
     sys: { type: "error", id: "notResolvable" },
-    details: { type: "Link", linkType: "Entry", id },
+    details: { type: "Link", linkType, id },
   })));
 
   const allEntries = await getJSON(baseURL, `${scope}/entries`);
@@ -286,6 +289,8 @@ test("SDK link modifiers preserve, resolve, or drop the appropriate links", asyn
   assert.equal(shallow.fields.hero.sys.type, "Asset");
   assert.equal(shallow.fields.related[0].sys.id, "child");
   assert.equal(shallow.fields.related[0].fields.related[0].sys.type, "Link");
+  const another = await delivery.getEntry("another");
+  assert.equal(another.fields.related[0].fields.hero.sys.type, "Asset");
 
   const deep = await delivery.getEntry("root", { include: 3 });
   const child = deep.fields.related[0];
@@ -379,7 +384,7 @@ test("multi-key ordering is stable across pages and includes follow the returned
   const page = await getJSON(linked.baseURL, `${scope}/entries?order=sys.id&limit=1`);
   assert.deepEqual(page.items.map((item) => item.sys.id), ["another"]);
   assert.deepEqual(page.includes.Entry.map((item) => item.sys.id), ["child"]);
-  assert.deepEqual(page.includes.Asset.map((item) => item.sys.id), ["other-image"]);
+  assert.deepEqual(page.includes.Asset.map((item) => item.sys.id), ["other-image", "root"]);
 });
 
 test("invalid filters, orders, and pagination fail explicitly", async (t) => {
@@ -856,7 +861,8 @@ test("select includes only the links of the chosen fields", async (t) => {
   assert.equal(hero.errors, undefined);
 
   const related = await delivery.getEntries({ ...query, select: ["fields.related"] });
-  assert.equal(Object.hasOwn(related.includes, "Asset"), false);
+  assert.deepEqual(Object.keys(related.items[0].fields), ["related"]);
+  assert.deepEqual(related.includes.Asset.map((item) => item.sys.id), ["root"]);
   assert.deepEqual(related.includes.Entry.map((item) => item.sys.id), ["child"]);
   assert.deepEqual(related.includes.Entry[0].metadata, { tags: [], concepts: [] });
   assert.equal(related.includes.Entry[0].fields.hero.sys.id, "root");

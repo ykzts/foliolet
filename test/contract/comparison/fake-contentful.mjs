@@ -167,6 +167,7 @@ export async function startFakeContentful(t, {
     endpoints: { managementURL: url, deliveryURL: url, previewURL: url, graphqlURL: url },
     state,
     listEntries: async () => (await forward({ method: "GET", path: `${prefix}/entries` }, true)).body.items,
+    listAssets: async () => (await forward({ method: "GET", path: `${prefix}/assets` }, true)).body.items,
   };
 }
 

@@ -11,7 +11,8 @@
       "id": "article",
       "fields": [
         {"id": "related", "type": "Array", "localized": true, "items": {"type": "Link", "linkType": "Entry"}},
-        {"id": "hero", "type": "Link", "linkType": "Asset"}
+        {"id": "hero", "type": "Link", "linkType": "Asset"},
+        {"id": "gallery", "type": "Array", "items": {"type": "Link", "linkType": "Asset"}}
       ]
     }
   ],
@@ -55,6 +56,11 @@
       "contentType": "article",
       "status": "published",
       "fields": {
+        "hero": {"en-US": {"sys": {"type": "Link", "linkType": "Asset", "id": "other-image"}}},
+        "gallery": {"en-US": [
+          {"sys": {"type": "Link", "linkType": "Asset", "id": "missing-image"}},
+          {"sys": {"type": "Link", "linkType": "Asset", "id": "draft-image"}}
+        ]},
         "related": {"en-US": [{"sys": {"type": "Link", "linkType": "Entry", "id": "root"}}]}
       }
     },
@@ -63,6 +69,7 @@
   ],
   "assets": [
     {"id": "root", "status": "published"},
-    {"id": "other-image", "status": "published"}
+    {"id": "other-image", "status": "published"},
+    {"id": "draft-image"}
   ]
 }

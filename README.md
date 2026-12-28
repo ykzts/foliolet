@@ -40,6 +40,10 @@ Ctrl+C in the server terminal to stop Foliolet.
 - **Webhooks and test controls.** Subscribe to entry and asset changes, inspect
   delivery outcomes, and reset to the startup seed.
 
+REST entry collections follow entry links up to `include` levels (one by
+default) and return assets linked from those entries, including at the last
+level. Use `include=0` to omit linked resources.
+
 Foliolet serves one seeded space and environment per process. It accepts dummy
 tokens for local SDK requests. State is in memory by default. Pass
 `--database <path>` to persist content changes. Assets support

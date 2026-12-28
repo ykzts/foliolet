@@ -200,8 +200,9 @@ async function findPort() {
   return port;
 }
 
-async function assertCleaned({ state, listEntries }, localeCount = 2) {
+async function assertCleaned({ state, listEntries, listAssets }, localeCount = 2) {
   assert.deepEqual(await listEntries(), []);
+  assert.deepEqual(await listAssets(), []);
   assert.equal(state.contentTypes.size, 0);
   assert.equal(state.webhooks.size, 0);
   assert.equal(state.locales.length, localeCount);

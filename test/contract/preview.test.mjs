@@ -25,6 +25,16 @@ async function reset(baseURL) {
   assert.equal(response.status, 204);
 }
 
+test("Preview includes draft assets linked from the last included entry", async (t) => {
+  const { preview } = await start(t, "linked");
+  const page = await preview.withoutLinkResolution.getEntries({ "sys.id": "root", include: 2 });
+  assert.deepEqual(page.includes.Entry.map(({ sys }) => sys.id), ["child", "draft", "grandchild"]);
+  assert.deepEqual(page.includes.Asset.map(({ sys }) => sys.id), ["root", "draft-image", "other-image"]);
+  assert.deepEqual(page.errors.map(({ details }) => [details.linkType, details.id]), [
+    ["Entry", "missing"], ["Asset", "missing-image"],
+  ]);
+});
+
 test("Preview follows drafts while Delivery follows publications", { timeout: 10000 }, async (t) => {
   const topics = [];
   const receiver = createServer((incoming, response) => {

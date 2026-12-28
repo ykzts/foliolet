@@ -104,6 +104,9 @@ others with a comma-separated list, for example
 For `preview` and `ordering`, set `FOLIOLET_COMPARE_PREVIEW_TOKEN` to the Preview token of the
 API key. The command checks it before the first write.
 
+The `preview` group creates a draft asset per view and compares how Preview and
+Delivery report draft and missing assets linked from the last included entry.
+
 For `webhooks`, Contentful must be able to reach a receiver on your computer.
 The command starts one on a loopback port and needs a public URL, for example of
 a tunnel, that forwards requests with their path to this port.

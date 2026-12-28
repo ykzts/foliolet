@@ -59,7 +59,7 @@ export function collectStrings(value, strings = new Set()) {
 
 /**
  * Normalizes a resource or a collection of resources, but no field values
- * except for the linked entries that the SDK puts there.
+ * except for the linked resources that the SDK puts there.
  */
 export function normalize(body) {
   if (!isObject(body)) return body;
@@ -87,7 +87,7 @@ export function normalize(body) {
 }
 
 const normalizeLinked = (value) => (
-  value?.sys?.type === "Entry" && value.fields ? normalize(value) : value
+  (value?.sys?.type === "Entry" || value?.sys?.type === "Asset") && value.fields ? normalize(value) : value
 );
 const mapValues = (object, change) => Object.fromEntries(
   Object.entries(object).map(([name, value]) => [name, change(value)]),
