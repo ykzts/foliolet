@@ -1145,11 +1145,15 @@ without a port. Repeat the option to allow several names.
 Supply `X-Contentful-Content-Type` with an activated content type to create an
 entry. A collection POST
 generates an ID, and a PUT to an unused entry ID uses that ID. Send the
-current `X-Contentful-Version` to replace an existing draft. A stale version
-returns `409 VersionMismatch`. Updating a draft preserves the published
+current `X-Contentful-Version` to replace an existing draft. A stale version, or
+a PUT without a version to an ID that is in use, returns `409 VersionMismatch`
+and changes nothing. Updating a draft preserves the published
 snapshot, and a published entry must be unpublished before deletion.
 
 Publish with PUT to `/entries/<id>/published` and the current entry version.
+Foliolet returns `400 BadRequest` if the version is missing. Contentful marks the
+header as optional and does not document its response without it, so do not rely
+on this response.
 Required fields use the default locale, or every non-optional locale for
 localized fields. Mark a non-default seed locale with `"optional": true` to
 allow its required translations to be omitted. A validation failure returns
@@ -1212,8 +1216,9 @@ await client.contentType.publish({ contentTypeId: "article" }, draft);
 | Deactivate | `DELETE /content_types/<id>/published` |
 | Delete | `DELETE /content_types/<id>` |
 
-A stale version returns `409 VersionMismatch`, and a PUT without a version returns
-`409 Conflict` for a used ID. Reads and lists return the latest draft. Delivery,
+A stale version returns `409 VersionMismatch`, as does a PUT without a version for
+a used ID. Activating without a version returns `400 BadRequest`, as when
+[publishing an entry](#management-api). Reads and lists return the latest draft. Delivery,
 Preview, GraphQL, and the [validation of entries](#field-validation) only use the
 definition that was activated last, from the next request on.
 
@@ -1484,8 +1489,8 @@ const page = await client.entry.getMany({
 The same operations are available under `/assets` for the metadata of files
 that are already available. Version checks, publication, and deletion follow
 the entry rules. Assets have no content type, and a PUT without
-`X-Contentful-Version` creates an asset or returns `409 Conflict` for a used ID.
-An asset and an entry with the same ID have separate versions and revisions.
+`X-Contentful-Version` creates an asset or returns `409 VersionMismatch` for a
+used ID. An asset and an entry with the same ID have separate versions and revisions.
 
 | Localized field | Value |
 | --- | --- |

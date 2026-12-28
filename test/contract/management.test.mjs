@@ -53,7 +53,7 @@ test("management SDK looks up the catalog and creates entries with both ID modes
 
   await assert.rejects(environment.createEntryWithId("article", "provided", {
     fields: fields("Duplicate"),
-  }), errorStatus(409, "Conflict"));
+  }), errorStatus(409, "VersionMismatch"));
   await assert.rejects(environment.createEntry("missing-type", {
     fields: fields("Invalid"),
   }), errorStatus(400, "BadRequest"));
@@ -96,6 +96,55 @@ test("management SDK checks versions atomically and preserves the publication", 
   await assert.rejects(saved.delete(), errorStatus(409, "Conflict"));
   assert.equal((await environment.getEntry("intro")).sys.version, saved.sys.version);
   assert.equal((await delivery.getEntry("intro")).fields.title, "Original title");
+});
+
+test("updates without a version change nothing", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("populated") });
+  const { management } = createClients(baseURL);
+  const definition = { name: "Note", fields: [] };
+  await management.contentType.createWithId({ contentTypeId: "note" }, definition);
+  const file = { url: "//example.invalid/a.png", fileName: "a.png", contentType: "image/png" };
+  const asset = { fields: { title: { "en-US": "Changed" }, file: { "en-US": file } } };
+  const send = (path, headers, body) => request(baseURL, `${prefix}/${path}`, {
+    method: "PUT", headers: { ...cmaHeaders, ...headers }, body: body && JSON.stringify(body),
+  });
+
+  for (const { path, body, headers = [{}], get, update } of [
+    {
+      path: "entries/draft", body: { fields: fields("Changed") },
+      headers: [{}, { "X-Contentful-Content-Type": "article" }],
+      get: () => management.entry.get({ entryId: "draft" }),
+      update: (data) => management.entry.update({ entryId: "draft" }, data),
+    },
+    {
+      path: "assets/intro", body: asset,
+      get: () => management.asset.get({ assetId: "intro" }),
+      update: (data) => management.asset.update({ assetId: "intro" }, data),
+    },
+    {
+      path: "content_types/note", body: { ...definition, name: "Changed" },
+      get: () => management.contentType.get({ contentTypeId: "note" }),
+      update: (data) => management.contentType.update({ contentTypeId: "note" }, data),
+    },
+  ]) {
+    const before = await get();
+    for (const header of headers) {
+      const response = await send(path, header, body);
+      const error = await response.json();
+      assert.deepEqual([response.status, error.sys.id], [409, "VersionMismatch"], path);
+      assert.deepEqual(error.details, { expected: before.sys.version });
+      assert.equal(response.headers.get("x-foliolet-event"), null);
+    }
+    // The SDK sends version 0 if the data has none.
+    await assert.rejects(update({ sys: {}, ...body }), errorStatus(409, "VersionMismatch"));
+    assert.equal((await send(`${path}-missing`, { "X-Contentful-Version": "0" }, body)).status, 404);
+    assert.equal((await send(path, { "X-Contentful-Version": "-1" }, body)).status, 400);
+
+    // Publication without a version is still a malformed request.
+    const publication = await send(`${path}/published`, {});
+    assert.deepEqual([publication.status, (await publication.json()).sys.id], [400, "BadRequest"], path);
+    assert.deepEqual(await get(), before);
+  }
 });
 
 test("plain management SDK deletes drafts and keeps scopes isolated", async (t) => {

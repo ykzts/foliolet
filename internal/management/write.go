@@ -34,7 +34,7 @@ func (api management) writeResource(kind store.Kind) http.HandlerFunc {
 		}
 		id := r.PathValue("id")
 		if r.Method == http.MethodPost {
-			if version != 0 {
+			if version != nil {
 				writeError(w, invalid(versionHeader+" is not used when creating an "+noun(kind)+"."))
 				return
 			}
@@ -65,7 +65,7 @@ func (api management) writeResource(kind store.Kind) http.HandlerFunc {
 			now := time.Now().UTC()
 			var status int
 			switch {
-			case version != 0:
+			case version != nil:
 				if !found {
 					return 0, nil, sql.ErrNoRows
 				}
@@ -81,10 +81,7 @@ func (api management) writeResource(kind store.Kind) http.HandlerFunc {
 				}
 				status = http.StatusOK
 			case found:
-				if kind == store.Entry && contentType == "" {
-					return 0, nil, invalid(versionHeader + " is required when updating an entry.")
-				}
-				return 0, nil, conflict("An " + noun(kind) + " with that ID already exists.")
+				return 0, nil, missingVersion("An "+noun(kind), resource.Version)
 			default:
 				if _, activated := findContentType(catalog, contentType); kind == store.Entry && !activated {
 					return 0, nil, invalid(contentTypeHeader + " must identify an activated content type.")
@@ -137,10 +134,8 @@ func (api management) deleteResource(kind store.Kind) http.HandlerFunc {
 			if err != nil {
 				return 0, nil, err
 			}
-			if version != 0 {
-				if err := checkVersion(noun(kind), resource.Version, version); err != nil {
-					return 0, nil, err
-				}
+			if err := checkVersion(noun(kind), resource.Version, version); err != nil {
+				return 0, nil, err
 			}
 			if resource.Published != nil {
 				return 0, nil, conflict("Unpublish the " + noun(kind) + " before deleting it.")
@@ -178,25 +173,38 @@ func decodeFields(kind store.Kind, body io.Reader) (seed.Fields, error) {
 	return payload.Fields, nil
 }
 
-func requestVersion(header http.Header) (int, error) {
+// requestVersion returns nil if the request does not specify a version. The
+// Management SDK sends 0 for an update without one, which matches no resource.
+func requestVersion(header http.Header) (*int, error) {
 	values := header.Values(versionHeader)
 	if len(values) == 0 {
-		return 0, nil
+		return nil, nil
 	}
 	version, err := strconv.Atoi(values[0])
-	if len(values) != 1 || err != nil || version < 1 {
-		return 0, invalid(versionHeader + " must contain a positive integer.")
+	if len(values) != 1 || err != nil || version < 0 {
+		return nil, invalid(versionHeader + " must contain a non-negative integer.")
 	}
-	return version, nil
+	return &version, nil
 }
 
-func checkVersion(resource string, current, supplied int) error {
-	if supplied == current {
+// checkVersion accepts requests that do not specify a version.
+func checkVersion(resource string, current int, supplied *int) error {
+	if supplied == nil || *supplied == current {
 		return nil
 	}
 	return &apiError{
 		status: http.StatusConflict, kind: "VersionMismatch", message: "The " + resource + " version has changed.",
-		details: map[string]int{"expected": current, "provided": supplied},
+		details: map[string]int{"expected": current, "provided": *supplied},
+	}
+}
+
+// missingVersion rejects a PUT without a version for an ID that is in use.
+// Contentful does not distinguish an update from a repeated creation either.
+func missingVersion(resource string, current int) error {
+	return &apiError{
+		status: http.StatusConflict, kind: "VersionMismatch",
+		message: resource + " with that ID already exists. Updating it requires " + versionHeader + ".",
+		details: map[string]int{"expected": current},
 	}
 }
 

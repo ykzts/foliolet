@@ -88,7 +88,11 @@ function transportError(target, error) {
   return new OperationalError(`A request to ${target.name} failed (${code ?? "unknown error"}).`);
 }
 
-/** The scenario operations as raw HTTP requests. */
+const versionHeaders = (version) => (
+  version === undefined ? {} : { "X-Contentful-Version": String(version) }
+);
+
+/** The scenario operations as raw HTTP requests. An undefined version sends no header. */
 export function createRawClient(target) {
   const manage = (path, options) => sendRaw(target, "management", path, options);
   return {
@@ -101,10 +105,10 @@ export function createRawClient(target) {
     }),
     readDraft: (id) => manage(`/entries/${id}`),
     updateEntry: (id, version, fields) => manage(`/entries/${id}`, {
-      method: "PUT", headers: { "X-Contentful-Version": String(version) }, body: { fields },
+      method: "PUT", headers: versionHeaders(version), body: { fields },
     }),
     publishEntry: (id, version) => manage(`/entries/${id}/published`, {
-      method: "PUT", headers: { "X-Contentful-Version": String(version) },
+      method: "PUT", headers: versionHeaders(version),
     }),
     unpublishEntry: (id) => manage(`/entries/${id}/published`, { method: "DELETE" }),
     deleteEntry: (id) => manage(`/entries/${id}`, { method: "DELETE" }),

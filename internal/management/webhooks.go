@@ -77,7 +77,7 @@ func (api management) writeWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	if r.Method == http.MethodPost {
-		if version != 0 {
+		if version != nil {
 			writeError(w, invalid(versionHeader+" is not used when creating a webhook."))
 			return
 		}
@@ -97,7 +97,7 @@ func (api management) writeWebhook(w http.ResponseWriter, r *http.Request) {
 		now := time.Now().UTC()
 		status := http.StatusOK
 		switch {
-		case version != 0:
+		case version != nil:
 			if !found {
 				return 0, nil, sql.ErrNoRows
 			}
@@ -141,10 +141,8 @@ func (api management) deleteWebhook(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		if version != 0 {
-			if err := checkVersion("webhook", definition.Version, version); err != nil {
-				return 0, nil, err
-			}
+		if err := checkVersion("webhook", definition.Version, version); err != nil {
+			return 0, nil, err
 		}
 		if err := tx.DeleteWebhook(scope.Space, id); err != nil {
 			return 0, nil, err
