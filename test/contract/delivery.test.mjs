@@ -840,7 +840,7 @@ test("select includes only the links of the chosen fields", async (t) => {
   assert.deepEqual(Object.keys(related.items[0].fields), ["related"]);
   assert.deepEqual(related.includes.Asset.map((item) => item.sys.id), ["root"]);
   assert.deepEqual(related.includes.Entry.map((item) => item.sys.id), ["child"]);
-  assert.equal(related.includes.Entry[0].fields.hero.sys.type, "Asset");
+  assert.equal(related.includes.Entry[0].fields.hero.sys.id, "root");
   assert.deepEqual(related.errors.map((item) => item.details.id), ["missing", "draft"]);
 
   const ids = await getJSON(baseURL, `${scope}/entries?content_type=article&select=sys.id`);
