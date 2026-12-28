@@ -63,7 +63,7 @@ unsupported.
 Run this check in CI before serving a native seed directory.
 
 ```sh
-./foliolet validate-seed --seed testdata/seeds/populated
+./foliolet validate-seed --seed testdata/seeds/editorial
 ```
 
 The command applies Management publication rules to published entry snapshots.
