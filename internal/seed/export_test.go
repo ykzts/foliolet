@@ -104,7 +104,6 @@ func TestLoadExportWarnsAboutUnsupportedState(t *testing.T) {
 			{"code": "en-US", "default": true, "sys": {"space": {"sys": {"id": "fixtures"}}}},
 			{"code": "de", "contentDeliveryApi": false}
 		],
-		"contentTypes": [{"sys": {"id": "article"}, "fields": [{"id": "internal", "type": "Symbol", "omitted": true}]}],
 		"assets": [{"sys": {"id": "old", "version": 5, "archivedVersion": 4}}]
 	}`)
 	if err != nil {
@@ -114,7 +113,7 @@ func TestLoadExportWarnsAboutUnsupportedState(t *testing.T) {
 		t.Errorf("archived asset was imported: %+v", result.Assets)
 	}
 	got := strings.Join(warnings, "\n")
-	for _, want := range []string{`locales[1] "de": disabled for Delivery`, `field "internal" is omitted`, `assets[0] "old": skipped because it is archived`} {
+	for _, want := range []string{`locales[1] "de": disabled for Delivery`, `assets[0] "old": skipped because it is archived`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("warnings %q do not contain %q", warnings, want)
 		}
@@ -166,7 +165,7 @@ func encodeSeed(t *testing.T, data *Seed) string {
 // The settings are part of the seed identity, so importing them would reject the
 // database files of earlier releases.
 func TestLoadExportLeavesOutFieldSettings(t *testing.T) {
-	plain := loadExportJSON(t, `{"id": "title", "type": "Symbol"}`)
+	plain := loadExportJSON(t, `{"id": "title", "type": "Symbol", "omitted": true}`)
 	settings := loadExportJSON(t, `{"id": "title", "type": "Symbol", "omitted": true, "disabled": true,
 		"defaultValue": {"en-US": "Untitled"}, "allowedResources": [{"type": "Contentful:Entry"}]}`)
 	if plain != settings {

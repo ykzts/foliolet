@@ -120,6 +120,8 @@ and moving resources between seed files do not change the digest. Neither do the
 contents of [local asset files](#local-asset-files). For an export, changes to
 `--asset-files` or to which [downloaded files](#downloaded-asset-files) are
 usable do change it. Startup fails and leaves the file unchanged in these cases.
+If the only difference is newly supported export field omissions,
+[upgrade the imported database](#upgrade-an-imported-database-with-omitted-fields).
 
 | File | With `--reset-database` |
 | --- | --- |
@@ -234,7 +236,9 @@ As on every start, Webhook definitions come from `--webhooks`, and the event and
 delivery history is cleared.
 
 Later starts need no option. `--upgrade-database` has no effect on a file that is
-already upgraded, and creates a file that does not exist.
+already upgraded, and creates a file that does not exist. It also supports
+[imported field omissions](#upgrade-an-imported-database-with-omitted-fields)
+without a schema version change.
 
 The upgrade is a single transaction. If it fails or the process is killed, the
 file keeps its previous contents. Start again with the same command, or run the
@@ -1100,8 +1104,26 @@ and must agree. At least one resource must name the space. The environment
 defaults to `master`. Other omitted values use the defaults of the
 [native format](#publication-and-metadata), except that a missing `revision`
 uses `publishedCounter`. Unpublished resources do not keep their publication
-history. Locales disabled for Delivery and fields marked `omitted` are served
-with a warning.
+history. Locales disabled for Delivery are served with a warning. Fields marked
+`omitted` stay available through the Management API and are hidden from
+Delivery, Preview, and GraphQL.
+
+### Upgrade an imported database with omitted fields
+
+If an earlier version created your database from an export with omitted fields,
+stop Foliolet and [back up the file](#upgrade-with-a-database-file). Start it once
+with the original export, the same asset file options, and `--upgrade-database`.
+
+```sh
+./foliolet serve --import export.json --database foliolet.db --upgrade-database
+```
+
+This applies the omission flags to content types that still have their
+original imported definitions. It preserves entries, assets, sync tokens
+(where supported by the original schema), and content types edited through the
+Management API. For an edited content type, you can
+[set and activate the flags through the Management API](#delete-a-field).
+Later starts can use the original export without `--upgrade-database`.
 
 ## Management API
 

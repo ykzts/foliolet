@@ -24,6 +24,8 @@ type Seed struct {
 	// SigningSecret is nil if Webhook requests are not signed.
 	SigningSecret *SigningSecret       `json:"-"`
 	Files         map[string]LocalFile `json:"-"`
+
+	hasExportOmissions bool
 }
 
 type Locale struct {
