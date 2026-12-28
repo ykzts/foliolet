@@ -13,7 +13,11 @@ func TestServeRejectsInvalidStateOptions(t *testing.T) {
 		args       []string
 		diagnostic string
 	}{
-		{"neither", nil, "--seed or --import must have a nonempty value"},
+		{"neither", nil, "--seed or --import is required without an existing --database file"},
+		{"empty seed with a database", []string{"--seed", "", "--database", "a"}, "--seed or --import must have a nonempty value"},
+		{"reset without a seed", []string{"--database", "testdata/missing.db", "--reset-database"}, "--reset-database requires --seed or --import"},
+		{"upgrade without a seed", []string{"--database", "testdata/missing.db", "--upgrade-database"}, "--upgrade-database requires --seed or --import"},
+		{"missing database without a seed", []string{"--database", "testdata/missing.db"}, "the file does not exist; pass --seed or --import"},
 		{"both", []string{"--seed", "a", "--import", "b"}, "--seed and --import cannot be used together"},
 		{"both with an empty value", []string{"--seed", "a", "--import", ""}, "--seed and --import cannot be used together"},
 		{"empty import", []string{"--import", ""}, "--seed or --import must have a nonempty value"},

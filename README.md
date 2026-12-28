@@ -112,7 +112,8 @@ The first start creates the file and imports the seed once. Later starts keep
 the stored drafts, published versions, and version numbers. Foliolet only reads
 the seed files. The directory of the database must exist and be writable.
 
-Pass the same `--seed` or `--import` on every start. The file records a digest
+Later starts [do not need the seed](#start-without-the-seed). If you pass
+`--seed` or `--import`, it must be the same as before. The file records a digest
 of the validated seed and a schema version. JSON formatting, object key order,
 and moving resources between seed files do not change the digest. Neither do the
 contents of [local asset files](#local-asset-files). For an export, changes to
@@ -137,7 +138,7 @@ Add `--reset-database` to a single start to discard the stored state and
 initialize the file from the seed again. This deletes all stored drafts and
 publications and invalidates [sync tokens](#synchronization). It cannot be
 undone. The [reset control](#local-test-controls) also replaces the contents of
-the file with the startup seed.
+the file with the startup seed, if the process has one.
 
 Webhook jobs and delivery history last for one process. Queued events,
 scheduled retries, and remaining duplicates are dropped when the process stops
@@ -150,6 +151,42 @@ Webhook definitions also last for one process. Every start uses the current
 definitions and changes made through the Management API. Run setup scripts
 again after a restart. The [signing secret](#request-signatures) is handled in
 the same way and is never written to the file.
+
+### Start without the seed
+
+Once the file exists, you can omit `--seed` and `--import`.
+
+```sh
+./foliolet serve --database foliolet.db
+```
+
+The process takes the space, environment, locales, content types, entries, and
+assets from the file. Everything else works as described above, and you can pass
+the seed again on a later start.
+
+These cases still require `--seed` or `--import`. Startup fails without it, and
+neither creates nor changes a file.
+
+- The file does not exist or is empty.
+- You pass `--reset-database` or `--upgrade-database`.
+- The file has [another schema version](#upgrade-with-a-database-file).
+
+Without a seed, some features differ.
+
+| Feature | Without a seed |
+| --- | --- |
+| Seed check | Foliolet does not notice that the seed has changed since the first start |
+| [Reset control](#local-test-controls) | Returns HTTP 501 and changes nothing |
+| [Local asset files](#local-asset-files) | Need `--asset-files`, for example with the `files` directory of the seed or the `exportDir` of the export |
+
+The file stores the names of the local asset files, but not their contents. If a
+file is unavailable, Foliolet still starts and writes a warning with its URL path
+to stderr. The API returns the same URL as before, and a request to it returns
+HTTP 404. Startup fails if the directory of `--asset-files` cannot be opened.
+
+Database files that `v0.1.4` or earlier created do not have these names. Their
+local asset files stay unavailable until you start this version once with the
+seed.
 
 ### Upgrade with a database file
 
@@ -951,7 +988,8 @@ required.
 `localFile` is a path with `/` separators inside the `files` directory of the
 seed. Pass `--asset-files <directory>` to use another directory, such as the
 public directory of an application. Startup fails if a file is missing or
-outside the directory, including through a symbolic link. The
+outside the directory, including through a symbolic link.
+[Without a seed](#start-without-the-seed), it only writes a warning. The
 [local files](testdata/seeds/local-files/seed.json) fixture is a complete example.
 
 Delivery and Management return a `url` below `/files/` in place of `localFile`.
@@ -1473,6 +1511,10 @@ invalidates [sync tokens](#synchronization) in a single transaction. It returns
 HTTP 204 on success. Previous event IDs then return HTTP 404. A concurrent mutation or reset can
 return HTTP 409. New mutations during a reset receive HTTP 503. Start a separate
 Foliolet process per parallel test worker.
+
+A process that was started [without a seed](#start-without-the-seed) has no
+state to restore. Its reset returns HTTP 501 and changes nothing. Queued Webhook
+jobs also continue.
 
 ## Health checks
 

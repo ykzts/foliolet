@@ -21,7 +21,7 @@ func openControls(t *testing.T) (*controls, http.Handler) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { database.Close() })
-	api := &controls{db: database, fixture: fixture}
+	api := &controls{db: database, scope: store.Scope{Space: fixture.Space, Environment: fixture.Environment}}
 	return api, api.handler(http.NotFoundHandler())
 }
 

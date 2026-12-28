@@ -16,7 +16,8 @@ suite in a network namespace with only the loopback interface enabled.
 
 Add endpoint tests alongside [smoke.test.mjs](smoke.test.mjs). Use
 `startFoliolet(t, { seedDirectory })` for a native fixture or
-`startFoliolet(t, { importFile })` for a Contentful export, `request` for the raw HTTP
+`startFoliolet(t, { importFile })` for a Contentful export, or pass
+`withoutSeed: true` to open an existing `databaseFile`. Use `request` for the raw HTTP
 response, and `createClients` for the SDK clients. Pass `preview: true` to also
 serve drafts, and create a second Delivery client with the returned `previewURL`. Use `assertContractEqual`
 with an explicit projection when the raw and SDK representations differ.
@@ -47,6 +48,7 @@ with an explicit projection when the raw and SDK representations differ.
 | Webhook signatures | `verifyRequest` of the official toolkit with non-ASCII bodies, query strings, changed parts, wrong and replaced secrets, retries, duplicates, and redirects, secret management, reset, restart, malformed secrets, and output without the secret | Implemented |
 | Webhook definitions | Registration, topic and environment matching, deactivation, stale updates, deletion, queued events, reset, and rejected features | Implemented |
 | Database file | First start, restart after edits, different seed, startup and runtime reset, upgrade of a v0.1.2 file with a subsequent synchronization, concurrent use, discarded webhook jobs and definitions, and default in-memory state | Implemented |
+| Database file without a seed | Edits through every API after a restart, rejected reset, unsuitable files and options that change nothing, unavailable and moved local asset files, and files from an earlier release | Implemented |
 | Local controls | Event-specific wait, timeout, reset during delivery with failing readiness, and independent processes | Implemented |
 | Contentful export import | Native and imported Delivery and Management reads, reset, inactive exported webhooks, and downloaded asset files with their locales, escaped names, database restart, and warnings for unusable files | Implemented |
 | Contentful comparison | The comparator, permissions, and matches, mismatches, and cleanup of every scenario group against a local stand-in for Contentful | Implemented |

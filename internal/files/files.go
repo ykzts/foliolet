@@ -17,7 +17,7 @@ import (
 	"github.com/ykzts/foliolet/internal/seed"
 )
 
-// Library holds the local files of one seed. The zero value has no files.
+// Library holds the local files of one seed or database. The zero value has no files.
 type Library struct {
 	root      *os.Root
 	files     map[string]seed.LocalFile
@@ -45,6 +45,44 @@ func Open(directory string, files map[string]seed.LocalFile, publicURL string) (
 		file.Close()
 	}
 	return library, nil
+}
+
+// OpenExisting is Open for the files that a database refers to. It keeps files
+// that cannot be read, so that their URLs stay local, and returns a warning for
+// each of them. They can become available later unless the directory is empty or
+// the file has no name. A directory that is given must exist.
+func OpenExisting(directory string, files map[string]seed.LocalFile, publicURL string) (*Library, []string, error) {
+	library := &Library{files: files, publicURL: publicURL}
+	if len(files) == 0 {
+		return library, nil, nil
+	}
+	if directory != "" {
+		root, err := OpenRoot(directory)
+		if err != nil {
+			return nil, nil, err
+		}
+		library.root = root
+	}
+	var warnings []string
+	for _, path := range slices.Sorted(maps.Keys(files)) {
+		content, _, err := library.open(files[path])
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("%s: this asset file is unavailable and returns HTTP 404: %v", path, err))
+			continue
+		}
+		content.Close()
+	}
+	return library, warnings, nil
+}
+
+func (library *Library) open(file seed.LocalFile) (io.ReadSeekCloser, fs.FileInfo, error) {
+	if file.Name == "" {
+		return nil, nil, errors.New("an earlier release created the database without the name of the file; start once with --seed or --import to add it")
+	}
+	if library.root == nil {
+		return nil, nil, fmt.Errorf("pass --asset-files with the directory that contains %q", file.Name)
+	}
+	return open(library.root.FS(), file.Name)
 }
 
 func (library *Library) Close() error {
@@ -109,9 +147,9 @@ func (library *Library) Register(mux *http.ServeMux) {
 			http.NotFound(w, r)
 			return
 		}
-		content, info, err := open(library.root.FS(), file.Name)
+		content, info, err := library.open(file)
 		if err != nil {
-			http.NotFound(w, r)
+			http.Error(w, "The asset file is unavailable.", http.StatusNotFound)
 			return
 		}
 		defer content.Close()

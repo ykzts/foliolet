@@ -5,12 +5,14 @@
 // Usage:
 //
 //	foliolet serve (--seed <path> | --import <file>) [options]
+//	foliolet serve --database <path> [options]
 //	foliolet healthcheck [--addr <host:port>] [--timeout <duration>]
 //	foliolet licenses
 //
 // The commands are:
 //
-//   - serve starts the emulator, by default on 127.0.0.1:8080.
+//   - serve starts the emulator, by default on 127.0.0.1:8080. An existing
+//     database file does not need the seed or export that created it.
 //   - healthcheck exits with status 0 if a running instance is ready.
 //   - licenses prints the third-party notices.
 //
@@ -57,8 +59,12 @@ const usage = `Usage: foliolet serve (--seed <path> | --import <file>) [--addr <
                       [--database <path> [--upgrade-database | --reset-database]]
                       [--webhooks <file>] [--allow-external-webhooks]
                       [--allow-external-controls] [--allow-host <name>]...
+       foliolet serve --database <path> [options]
        foliolet healthcheck [--addr <host:port>] [--timeout <duration>]
        foliolet licenses
+
+The second form of "serve" opens an existing database file without its seed. It
+accepts the other options except --upgrade-database and --reset-database.
 
 Set ` + signingSecretEnv + ` to sign the requests of "serve" to webhooks.`
 
@@ -129,7 +135,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if set["seed"] && set["import"] {
 		return fmt.Errorf("--seed and --import cannot be used together\n%s", usage)
 	}
-	if *seedPath == "" && *importFile == "" {
+	withoutSeed := !set["seed"] && !set["import"]
+	if !withoutSeed && *seedPath == "" && *importFile == "" {
 		return fmt.Errorf("--seed or --import must have a nonempty value\n%s", usage)
 	}
 	if set["asset-files"] && *assetFiles == "" {
@@ -147,6 +154,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if set["database"] && *databasePath == "" {
 		return fmt.Errorf("--database must have a nonempty value\n%s", usage)
 	}
+	if withoutSeed && *databasePath == "" {
+		return fmt.Errorf("--seed or --import is required without an existing --database file\n%s", usage)
+	}
 	if *upgradeDatabase && *resetDatabase {
 		return fmt.Errorf("--upgrade-database and --reset-database cannot be used together\n%s", usage)
 	}
@@ -155,6 +165,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	if *resetDatabase && *databasePath == "" {
 		return fmt.Errorf("--reset-database requires --database\n%s", usage)
+	}
+	if withoutSeed && *upgradeDatabase {
+		return fmt.Errorf("--upgrade-database requires --seed or --import\n%s", usage)
+	}
+	if withoutSeed && *resetDatabase {
+		return fmt.Errorf("--reset-database requires --seed or --import\n%s", usage)
 	}
 
 	var webhooks []seed.Webhook
@@ -176,20 +192,24 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		PreviewAddr: *previewAddr,
 		Ready:       stdout,
 		Initialize: func(ctx context.Context) (server.Application, error) {
-			fixture, err := loadFixture(*seedPath, *importFile, *assetFiles, stderr)
+			instance := instance{
+				allowExternalWebhooks: *allowExternal, allowExternalControls: *allowExternalControls,
+				allowedHosts: allowedHosts, stderr: stderr,
+			}
+			var err error
+			if withoutSeed {
+				err = instance.openExisting(ctx, *databasePath, *assetFiles, publicURL, webhooks, signingSecret)
+			} else {
+				if instance.startup, err = loadFixture(*seedPath, *importFile, *assetFiles, stderr); err != nil {
+					return server.Application{}, err
+				}
+				instance.startup.Webhooks, instance.startup.SigningSecret = webhooks, signingSecret
+				err = instance.open(ctx, *databasePath, *assetFiles, publicURL, store.FileOptions{Reset: *resetDatabase, Upgrade: *upgradeDatabase})
+			}
 			if err != nil {
 				return server.Application{}, err
 			}
-			fixture.Webhooks, fixture.SigningSecret = webhooks, signingSecret
-			library, err := files.Open(*assetFiles, fixture.Files, publicURL)
-			if err != nil {
-				return server.Application{}, err
-			}
-			database, err := openStore(ctx, *databasePath, store.FileOptions{Reset: *resetDatabase, Upgrade: *upgradeDatabase}, fixture)
-			if err != nil {
-				return server.Application{}, errors.Join(err, library.Close())
-			}
-			return initialize(ctx, database, library, fixture, *allowExternal, *allowExternalControls, allowedHosts, stderr), nil
+			return instance.application(ctx), nil
 		},
 	})
 }
@@ -218,15 +238,16 @@ func parsePublicURL(value string) (string, error) {
 	return address.Scheme + "://" + address.Host, nil
 }
 
-func loadFixture(seedPath, importFile, assetFiles string, stderr io.Writer) (*seed.Seed, error) {
-	report := func(warnings []string) {
-		for _, warning := range warnings {
-			fmt.Fprintf(stderr, "foliolet: warning: %s\n", warning)
-		}
+func report(stderr io.Writer, warnings []string) {
+	for _, warning := range warnings {
+		fmt.Fprintf(stderr, "foliolet: warning: %s\n", warning)
 	}
+}
+
+func loadFixture(seedPath, importFile, assetFiles string, stderr io.Writer) (*seed.Seed, error) {
 	if importFile == "" {
 		fixture, warnings, err := seed.Load(seedPath)
-		report(warnings)
+		report(stderr, warnings)
 		return fixture, err
 	}
 	var checkDownload func(name string) error
@@ -239,30 +260,74 @@ func loadFixture(seedPath, importFile, assetFiles string, stderr io.Writer) (*se
 		checkDownload = func(name string) error { return files.CheckDownload(root.FS(), name) }
 	}
 	fixture, warnings, err := seed.LoadExport(importFile, checkDownload)
-	report(warnings)
+	report(stderr, warnings)
 	return fixture, err
 }
 
-func openStore(ctx context.Context, path string, options store.FileOptions, fixture *seed.Seed) (*store.Store, error) {
-	if path == "" {
-		return store.Open(ctx, fixture)
-	}
-	return store.OpenFile(ctx, path, options, fixture)
+// instance is the state behind the HTTP handlers of one process.
+type instance struct {
+	database *store.Store
+	library  *files.Library
+	// model has the scope, locales, and content types that the APIs serve.
+	model *seed.Seed
+	// startup is what a reset restores. It is nil without a seed.
+	startup *seed.Seed
+
+	allowExternalWebhooks bool
+	allowExternalControls bool
+	allowedHosts          []string
+	stderr                io.Writer
 }
 
-func initialize(ctx context.Context, database *store.Store, library *files.Library, fixture *seed.Seed, allowExternalWebhooks, allowExternalControls bool, allowedHosts []string, stderr io.Writer) server.Application {
+// open prepares the files and the database for the startup seed.
+func (instance *instance) open(ctx context.Context, databasePath, assetFiles, publicURL string, options store.FileOptions) error {
+	library, err := files.Open(assetFiles, instance.startup.Files, publicURL)
+	if err != nil {
+		return err
+	}
+	var database *store.Store
+	if databasePath == "" {
+		database, err = store.Open(ctx, instance.startup)
+	} else {
+		database, err = store.OpenFile(ctx, databasePath, options, instance.startup)
+	}
+	if err != nil {
+		return errors.Join(err, library.Close())
+	}
+	instance.model, instance.library, instance.database = instance.startup, library, database
+	return nil
+}
+
+// openExisting takes everything that a seed would provide from the database.
+func (instance *instance) openExisting(ctx context.Context, databasePath, assetFiles, publicURL string, webhooks []seed.Webhook, secret *seed.SigningSecret) error {
+	database, stored, err := store.OpenExistingFile(ctx, databasePath, webhooks, secret)
+	if err != nil {
+		return err
+	}
+	library, warnings, err := files.OpenExisting(assetFiles, stored.Files, publicURL)
+	if err != nil {
+		return errors.Join(err, database.Close())
+	}
+	report(instance.stderr, warnings)
+	instance.model, instance.library, instance.database = stored, library, database
+	return nil
+}
+
+func (instance *instance) application(ctx context.Context) server.Application {
+	database, library, model := instance.database, instance.library, instance.model
 	mux := http.NewServeMux()
 	library.Register(mux)
-	delivery.Register(mux, database, library, fixture.Environment)
-	delivery.RegisterGraphQL(mux, database, library, fixture)
+	delivery.Register(mux, database, library, model.Environment)
+	delivery.RegisterGraphQL(mux, database, library, model)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	handler := management.Handler(mux, database, library, fixture.Environment, allowExternalWebhooks, allowedHosts...)
-	dispatcher := webhook.Start(ctx, database, stderr)
+	handler := management.Handler(mux, database, library, model.Environment, instance.allowExternalWebhooks, instance.allowedHosts...)
+	dispatcher := webhook.Start(ctx, database, instance.stderr)
+	scope := store.Scope{Space: model.Space, Environment: model.Environment}
 	return server.Application{
-		Handler: control.Handler(handler, database, fixture, dispatcher, allowExternalControls, allowedHosts...),
-		Preview: delivery.PreviewHandler(database, library, fixture, allowedHosts...),
+		Handler: control.Handler(handler, database, scope, instance.startup, dispatcher, instance.allowExternalControls, instance.allowedHosts...),
+		Preview: delivery.PreviewHandler(database, library, model, instance.allowedHosts...),
 		Close: func() error {
 			dispatcher.Close()
 			return errors.Join(database.Close(), library.Close())

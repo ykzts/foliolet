@@ -24,7 +24,8 @@ const (
 	// schemaVersion identifies the stored format. Increase it when the schema,
 	// the encoding of stored values, or the JSON encoding of seed.Seed changes.
 	// A new seed property that is omitted when empty does not require this. The
-	// seed digest rejects files whose seed has the property.
+	// seed digest rejects files whose seed has the property. Without a seed, such
+	// a file opens and lacks the property.
 	schemaVersion = 3
 )
 
@@ -49,13 +50,18 @@ type FileOptions struct {
 // unfinished webhook jobs never resume. It also restores the webhooks and the
 // signing secret of the fixtures, which can differ between processes.
 func OpenFile(ctx context.Context, path string, options FileOptions, fixtures ...*seed.Seed) (*Store, error) {
-	dsn, err := fileDSN(path)
+	return openPath(ctx, path, "rwc", func(tx *Tx) error {
+		return tx.prepareFile(options, fixtures)
+	})
+}
+
+// openPath creates a missing file only if the SQLite open mode is "rwc".
+func openPath(ctx context.Context, path, mode string, prepare func(*Tx) error) (*Store, error) {
+	dsn, err := fileDSN(path, mode)
 	if err != nil {
 		return nil, fmt.Errorf("open database %q: %w", path, err)
 	}
-	store, err := open(ctx, dsn, true, func(tx *Tx) error {
-		return tx.prepareFile(options, fixtures)
-	})
+	store, err := open(ctx, dsn, true, prepare)
 	var failure *sqlite.Error
 	if errors.As(err, &failure) && failure.Code()&0xff == sqlite3.SQLITE_BUSY {
 		err = errors.New("the file is in use by another process")
@@ -68,7 +74,7 @@ func OpenFile(ctx context.Context, path string, options FileOptions, fixtures ..
 
 // fileDSN keeps the first transaction's lock for the life of the connection,
 // so a second process fails at startup instead of sharing the file.
-func fileDSN(path string) (string, error) {
+func fileDSN(path, mode string) (string, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
@@ -80,44 +86,72 @@ func fileDSN(path string) (string, error) {
 	location := url.URL{Scheme: "file", Path: absolute, RawQuery: url.Values{
 		"_pragma": {"foreign_keys(1)", "locking_mode(exclusive)", "temp_store(memory)"},
 		"_txlock": {"exclusive"},
+		"mode":    {mode},
 	}.Encode()}
 	return location.String(), nil
 }
 
-func (tx *Tx) prepareFile(options FileOptions, fixtures []*seed.Seed) error {
-	var application, version, objects int
+var errNotFoliolet = errors.New("the file is not a Foliolet database")
+
+type fileHeader struct {
+	application, version, objects int
+}
+
+func (tx *Tx) inspectFile() (header fileHeader, err error) {
 	if err := tx.sql.QueryRowContext(tx.ctx, `
 		SELECT application_id, user_version, (SELECT count(*) FROM sqlite_schema)
 		FROM pragma_application_id, pragma_user_version`,
-	).Scan(&application, &version, &objects); err != nil {
-		return fmt.Errorf("inspect SQLite file: %w", err)
+	).Scan(&header.application, &header.version, &header.objects); err != nil {
+		return fileHeader{}, fmt.Errorf("inspect SQLite file: %w", err)
 	}
+	return header, nil
+}
+
+func (header fileHeader) empty() bool {
+	return header == fileHeader{}
+}
+
+// versionError describes the options for a file of another schema version.
+func (header fileHeader) versionError() error {
+	if header.version == upgradableVersion {
+		return fmt.Errorf("the database uses schema version %d, but this build requires version %d; "+
+			"back up the file and pass --upgrade-database to keep its contents, "+
+			"or pass --reset-database to replace them", header.version, schemaVersion)
+	}
+	return fmt.Errorf("the database uses schema version %d, but this build requires version %d; "+
+		"use a matching build or pass --reset-database to replace its contents", header.version, schemaVersion)
+}
+
+func (tx *Tx) prepareFile(options FileOptions, fixtures []*seed.Seed) error {
+	header, err := tx.inspectFile()
+	if err != nil {
+		return err
+	}
+	upgrade := header.version == upgradableVersion && options.Upgrade
 	switch {
-	case application == 0 && version == 0 && objects == 0:
+	case header.empty():
 		return tx.bootstrapFile(fixtures)
-	case application != applicationID:
-		return errors.New("the file is not a Foliolet database")
+	case header.application != applicationID:
+		return errNotFoliolet
 	case options.Reset:
 		if err := tx.dropTables(); err != nil {
 			return err
 		}
 		return tx.bootstrapFile(fixtures)
-	case version == upgradableVersion && !options.Upgrade:
-		return fmt.Errorf("the database uses schema version %d, but this build requires version %d; "+
-			"back up the file and pass --upgrade-database to keep its contents, "+
-			"or pass --reset-database to replace them", version, schemaVersion)
-	case version != schemaVersion && version != upgradableVersion:
-		return fmt.Errorf("the database uses schema version %d, but this build requires version %d; "+
-			"use a matching build or pass --reset-database to replace its contents", version, schemaVersion)
+	case header.version != schemaVersion && !upgrade:
+		return header.versionError()
 	}
 	if err := tx.checkSeeds(fixtures); err != nil {
 		return err
 	}
-	if version == upgradableVersion {
+	if upgrade {
 		// checkSeeds confirmed that the fixtures cover every stored catalog.
 		if err := tx.upgradeFile(fixtures); err != nil {
 			return err
 		}
+	}
+	if err := tx.recordAssetFiles(fixtures); err != nil {
+		return err
 	}
 	if err := tx.clearEvents(); err != nil {
 		return err
@@ -130,7 +164,10 @@ func (tx *Tx) bootstrapFile(fixtures []*seed.Seed) error {
 		"PRAGMA application_id = %d; PRAGMA user_version = %d", applicationID, schemaVersion)); err != nil {
 		return fmt.Errorf("mark SQLite file: %w", err)
 	}
-	return tx.bootstrap(fixtures)
+	if err := tx.bootstrap(fixtures); err != nil {
+		return err
+	}
+	return tx.recordAssetFiles(fixtures)
 }
 
 // dropTables also removes tables of other schema versions, whose names and

@@ -10,14 +10,15 @@ import { createClient as createManagementClient } from "contentful-management";
 
 export async function startFoliolet(t, {
   seedDirectory, importFile, webhooks, databaseFile, resetDatabase, upgradeDatabase, assetFiles, publicURL, preview,
-  signingSecret,
+  signingSecret, withoutSeed,
 } = {}) {
   const binary = process.env.FOLIOLET_BIN;
   if (!binary) {
     throw new Error("Set FOLIOLET_BIN to a built Foliolet executable");
   }
 
-  const temporaryDirectory = !(seedDirectory || importFile) || webhooks
+  const needsEmptySeed = !(seedDirectory || importFile || withoutSeed);
+  const temporaryDirectory = needsEmptySeed || webhooks
     ? await mkdtemp(join(tmpdir(), "foliolet-contract-"))
     : undefined;
   let stop;
@@ -30,7 +31,7 @@ export async function startFoliolet(t, {
       }
     }
   });
-  if (!seedDirectory && !importFile) {
+  if (needsEmptySeed) {
     const emptySeed = {
       version: 1,
       space: "fixtures",
@@ -47,7 +48,7 @@ export async function startFoliolet(t, {
   }
   if (importFile) {
     args.push("--import", importFile);
-  } else {
+  } else if (!withoutSeed) {
     args.push("--seed", seedDirectory ?? temporaryDirectory);
   }
   if (assetFiles) {
