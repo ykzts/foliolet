@@ -1,5 +1,41 @@
 # Changelog
 
+## [0.2.0](https://github.com/ykzts/foliolet/compare/v0.1.4...v0.2.0) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* Remove `--upgrade-database` from `foliolet serve`. Remove that option from scripts and pass the original `--seed` or `--import` with `--database`. Foliolet backs up and migrates compatible databases on startup. Use `--reset-database` with a seed or export only to replace stored contents.
+* When restarting with the original export, databases created before Foliolet imported its field default values may require a one-time `--upgrade-database`. Back up the file and use the original export and the same asset file options. Locally edited content types keep their definitions and can be updated through the Management API.
+* Creating an entry, asset or content type with an ID that is already in use now returns the error ID `VersionMismatch` instead of `Conflict`. The status is still 409. This only affects you if a script checks the error ID or the error name of the SDK, for example to skip resources that already exist. Check for `VersionMismatch` or for the status 409 instead.
+* When restarting with the original export, databases created before Foliolet imported omitted fields require a one-time `--upgrade-database`. Back up the file and use the original export and asset file options. Edited content types keep their current definitions and can be updated through the Management API.
+* Database files now use schema version 4, so a file from an earlier release no longer opens as it is. This only affects you if you pass `--database`. Back up the file and add `--upgrade-database` to a single start with the original seed or export to keep its contents, or pass `--reset-database` to replace them with the seed. Earlier releases cannot open an upgraded file. See [Upgrade with a database file](https://github.com/ykzts/foliolet#upgrade-with-a-database-file).
+* Container image tags no longer start with `v`. When you upgrade from `v0.1.4` or earlier, remove the `v` from the image tag, including in `FOLIOLET_VERSION`, Compose files and tools that update the tag for you. Image tags up to `v0.1.4` keep the `v` and stay available, so you can also stay on one of them until you are ready to change.
+
+### Features
+
+* apply default values when entries are created ([#162](https://github.com/ykzts/foliolet/issues/162)) ([829e7b3](https://github.com/ykzts/foliolet/commit/829e7b3b6b23ecd444986a018b402b9d25159edb)), refs [#158](https://github.com/ykzts/foliolet/issues/158)
+* change field IDs with newId ([#164](https://github.com/ykzts/foliolet/issues/164)) ([cded0f6](https://github.com/ykzts/foliolet/commit/cded0f6c4ae06a8a6a9bec4c56015f0ac450942a)), refs [#159](https://github.com/ykzts/foliolet/issues/159)
+* import Contentful field default values ([#171](https://github.com/ykzts/foliolet/issues/171)) ([9b127a1](https://github.com/ykzts/foliolet/commit/9b127a19b70fbf53502cff4db361545ef7641982))
+* list activated content types through the Management API ([#161](https://github.com/ykzts/foliolet/issues/161)) ([508d610](https://github.com/ykzts/foliolet/commit/508d610b1dfa837c33e1aa0b376ea79d9a4114d3)), refs [#154](https://github.com/ykzts/foliolet/issues/154)
+* manage content types through the Management API ([#152](https://github.com/ykzts/foliolet/issues/152)) ([4bbb012](https://github.com/ykzts/foliolet/commit/4bbb0121a5bf7ca5e037aaffcf66474df373687d))
+* migrate persistent databases on startup ([#172](https://github.com/ykzts/foliolet/issues/172)) ([38387bb](https://github.com/ykzts/foliolet/commit/38387bb7975d9685c0dd49c92b501be3ffc96878))
+* publish image tags without the leading v ([#145](https://github.com/ykzts/foliolet/issues/145)) ([c39a289](https://github.com/ykzts/foliolet/commit/c39a289ab78ac286c23f1791c9ea8b1359fc55c6))
+* publish latest and minor version image tags ([#150](https://github.com/ykzts/foliolet/issues/150)) ([83f7083](https://github.com/ykzts/foliolet/commit/83f7083afbcebe22a34bbb27b464f4de8eee84d1)), refs [#143](https://github.com/ykzts/foliolet/issues/143)
+* return metadata for entries and assets ([#182](https://github.com/ykzts/foliolet/issues/182)) ([5613309](https://github.com/ykzts/foliolet/commit/561330954474a77c75b981cf4f148c50766351ed))
+* sign Webhook requests with a configurable secret ([#142](https://github.com/ykzts/foliolet/issues/142)) ([60f1a8d](https://github.com/ykzts/foliolet/commit/60f1a8df4c55357e90565e0fa51074150766f59c)), refs [#138](https://github.com/ykzts/foliolet/issues/138)
+* start from a database file without the seed ([#151](https://github.com/ykzts/foliolet/issues/151)) ([b7f6802](https://github.com/ykzts/foliolet/commit/b7f6802eaa5eb10fd2dc35a9109ab9fa0a396ce8)), refs [#148](https://github.com/ykzts/foliolet/issues/148)
+
+
+### Bug Fixes
+
+* honor omitted fields in Contentful exports ([#167](https://github.com/ykzts/foliolet/issues/167)) ([1557417](https://github.com/ykzts/foliolet/commit/1557417b6321d624d961158621504cb9c9b991ec))
+* include assets linked from the last entry level ([#180](https://github.com/ykzts/foliolet/issues/180)) ([2c5ab08](https://github.com/ykzts/foliolet/commit/2c5ab0845039678a24b11c3197d56b40e0a9bd16))
+* limit content types to 50 fields ([#166](https://github.com/ykzts/foliolet/issues/166)) ([a431fbb](https://github.com/ykzts/foliolet/commit/a431fbb24721b89c09518e971ae505a6c5356bdb))
+* return sys timestamps with three fractional digits ([#179](https://github.com/ykzts/foliolet/issues/179)) ([4ad9c48](https://github.com/ykzts/foliolet/commit/4ad9c48ae9ff9438afa16b8439bb3531ac311cfc))
+* return VersionMismatch for updates without a version ([#163](https://github.com/ykzts/foliolet/issues/163)) ([71f898e](https://github.com/ykzts/foliolet/commit/71f898e2d55c382a6526be33c6c9fb6c49d16b5c))
+* sort REST resource IDs case-insensitively ([#178](https://github.com/ykzts/foliolet/issues/178)) ([1974b99](https://github.com/ykzts/foliolet/commit/1974b99d13b7ef3a98da3d8ae8b77548d2cf0359))
+
 ## [0.1.4](https://github.com/ykzts/foliolet/compare/v0.1.3...v0.1.4) (2026-12-27)
 
 
