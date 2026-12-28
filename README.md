@@ -23,7 +23,9 @@ Each archive includes the Apache-2.0 license and third-party notices.
 binary.
 
 The OCI image supports Linux amd64 and arm64. Set `FOLIOLET_VERSION` to the
-release tag, then run the image from the repository root.
+release version without the leading `v`, such as `1.2.3` for the release
+`v1.2.3`, then run the image from the repository root. Image tags up to `v0.1.4`
+include the `v`.
 
 ```sh
 docker run --rm --read-only -p 127.0.0.1:8080:8080 \
@@ -1489,7 +1491,8 @@ foliolet healthcheck --addr 127.0.0.1:9090 --timeout 1s
 
 The image runs `foliolet healthcheck` as its `HEALTHCHECK`, so `docker ps` shows
 whether the instance is ready. In Compose, other services can wait for it with
-`service_healthy`. Set `FOLIOLET_VERSION` to the release tag.
+`service_healthy`. Set `FOLIOLET_VERSION` to the
+[image tag](#install-a-release).
 
 ```yaml
 services:
