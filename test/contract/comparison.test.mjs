@@ -496,12 +496,14 @@ test("Webhook deliveries can be late, repeated, out of order, or unrelated", asy
 });
 
 test("each scenario group deletes its resources after a failure or an interruption", async (t) => {
+  const isEntryPublication = ({ method, path }) => (
+    method === "PUT" && /\/entries\/[^/]+\/published$/.test(path)
+  );
   for (const name of additional) {
-    const isPublication = ({ method, path }) => method === "PUT" && path.endsWith("-alpha/published");
     await t.test(`${name}, server error`, async (t) => {
       const result = await compareWithFake(t, {
         scenarios: [name],
-        change: (request, response) => (isPublication(request) ? { status: 500, body: {} } : response),
+        change: (request, response) => (isEntryPublication(request) ? { status: 500, body: {} } : response),
       });
       assert.equal(result.code, 2);
       assert.match(result.output, /Contentful could not complete a request \(500\)\.$/);
@@ -512,7 +514,7 @@ test("each scenario group deletes its resources after a failure or an interrupti
       const result = await compareWithFake(t, {
         scenarios: [name],
         change(request, response) {
-          if (isPublication(request)) controller.abort();
+          if (isEntryPublication(request)) controller.abort();
           return response;
         },
       }, { signal: controller.signal });
