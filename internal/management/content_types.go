@@ -51,6 +51,26 @@ func (api management) listContentTypes(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (api management) listActivatedContentTypes(w http.ResponseWriter, r *http.Request) {
+	query, err := parseQuery(r.URL.RawQuery, "skip", "limit")
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	api.transact(w, r, func(tx *store.Tx, scope store.Scope, _ store.Catalog) (int, any, error) {
+		contentTypes, err := tx.ContentTypes(scope)
+		if err != nil {
+			return 0, nil, err
+		}
+		contentTypes = slices.DeleteFunc(contentTypes, func(contentType store.ContentType) bool {
+			return contentType.Activated == nil
+		})
+		return http.StatusOK, paginate(query, contentTypes, func(contentType store.ContentType) contentTypeResponse {
+			return describeActivatedContentType(scope, contentType)
+		}), nil
+	})
+}
+
 func (api management) getContentType(w http.ResponseWriter, r *http.Request) {
 	api.run(w, r, func(tx *store.Tx, scope store.Scope, _ store.Catalog) (int, any, error) {
 		contentType, err := tx.ContentType(scope, r.PathValue("id"))

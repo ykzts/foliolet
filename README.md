@@ -1173,6 +1173,7 @@ await client.contentType.publish({ contentTypeId: "article" }, draft);
 | Operation | Request |
 | --- | --- |
 | List with `skip` and `limit`, and read | `GET /content_types` and `GET /content_types/<id>` |
+| List activated definitions with `skip` and `limit` | `GET /public/content_types` |
 | Create with a generated ID | `POST /content_types` |
 | Create with an ID, or update with `X-Contentful-Version` | `PUT /content_types/<id>` |
 | Activate, which requires `X-Contentful-Version` | `PUT /content_types/<id>/published` |

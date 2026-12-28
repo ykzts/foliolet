@@ -151,6 +151,69 @@ test("content types are listed with their drafts, and versions are checked", asy
   await assert.rejects(contentType.delete({ contentTypeId: "missing" }), rejection(404, "NotFound"));
 });
 
+test("activated content types are listed without the changes of their drafts", async (t) => {
+  const { baseURL } = await startFoliolet(t);
+  const { contentType } = createClients(baseURL).management;
+  const list = async (query = "") => {
+    const response = await request(baseURL, `${prefix}/public/content_types${query}`, { headers: { Accept: mediaType } });
+    return { status: response.status, body: await response.json() };
+  };
+  const activated = async (query) => {
+    const { status, body } = await list(query);
+    assert.equal(status, 200);
+    return body;
+  };
+  const activate = async (contentTypeId) => contentType.publish(
+    { contentTypeId },
+    await contentType.createWithId({ contentTypeId }, {
+      name: contentTypeId, description: "First", displayField: "title", fields: [symbol("title")],
+    }),
+  );
+  assert.deepEqual(await activated(), { sys: { type: "Array" }, total: 0, skip: 0, limit: 100, items: [] });
+
+  const article = await activate("article");
+  await contentType.createWithId({ contentTypeId: "draft" }, { name: "Draft", fields: [] });
+  const note = await activate("note");
+  const initial = await activated();
+  assert.deepEqual([initial.total, initial.skip, initial.limit], [2, 0, 100]);
+  assert.deepEqual(initial.items.map(({ sys }) => sys.id), ["article", "note"]);
+  const { sys, ...definition } = article;
+  assert.deepEqual(initial.items[0], {
+    ...definition,
+    sys: {
+      type: "ContentType", id: "article", space: sys.space, environment: sys.environment,
+      revision: 1, createdAt: sys.firstPublishedAt, updatedAt: sys.publishedAt,
+    },
+  });
+
+  const updated = await contentType.update({ contentTypeId: "article" }, {
+    ...article, name: "Changed", description: "Second", displayField: "summary",
+    fields: [symbol("title", { omitted: true }), symbol("summary")],
+  });
+  assert.deepEqual(await activated(), initial);
+  const again = await contentType.publish({ contentTypeId: "article" }, updated);
+  const [changed] = (await activated()).items;
+  assert.equal(changed.name, "Changed");
+  assert.deepEqual(changed.fields, again.fields);
+  assert.equal(changed.sys.revision, 2);
+  assert.equal(changed.sys.createdAt, sys.firstPublishedAt);
+  assert.equal(changed.sys.updatedAt, again.sys.publishedAt);
+
+  // Pages and totals do not count the draft.
+  const page = await activated("?skip=1&limit=1");
+  assert.deepEqual([page.total, page.skip, page.limit], [2, 1, 1]);
+  assert.deepEqual(page.items, [initial.items[1]]);
+  assert.deepEqual((await activated("?skip=2")).items, []);
+  assert.deepEqual((await activated("?limit=0")).items, []);
+  for (const query of ["?limit=1001", "?skip=-1", "?order=name"]) {
+    const { status, body } = await list(query);
+    assert.deepEqual([status, body.sys.id], [400, "BadRequest"], query);
+  }
+
+  await contentType.unpublish({ contentTypeId: note.sys.id });
+  assert.deepEqual((await activated()).items, [changed]);
+});
+
 test("invalid definitions leave the content type unchanged", async (t) => {
   const { baseURL } = await startFoliolet(t);
   const { contentType } = createClients(baseURL).management;
