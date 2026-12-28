@@ -28,7 +28,7 @@ async function assertFile(url, content, contentType) {
 }
 
 test("the Delivery SDK returns fetchable URLs for local files of an asset and a linked asset", async (t) => {
-  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture });
+  const { baseURL, stopAndReadStderr } = await startFoliolet(t, { seedDirectory: fixture });
   const { delivery } = createClients(baseURL);
   const asset = await delivery.getAsset("card");
   const { url, ...metadata } = asset.fields.file;
@@ -53,6 +53,36 @@ test("the Delivery SDK returns fetchable URLs for local files of an asset and a 
   // A client that uses another name for the server receives that name.
   const alias = await request(new URL(`http://localhost:${baseURL.port}`), "/spaces/fixtures/assets/card");
   assert.equal((await alias.json()).fields.file.url, url.replace("127.0.0.1", "localhost"));
+  assert.equal(await stopAndReadStderr(), "");
+});
+
+test("local asset diagnostics log only ignored Images API parameter names", async (t) => {
+  const { baseURL, previewURL, stopAndReadStderr } = await startFoliolet(t, {
+    seedDirectory: fixture, preview: true, warnIgnoredImageParams: true,
+  });
+  const { url } = (await createClients(baseURL).delivery.getAsset("card")).fields.file;
+  const { pathname } = new URL(url);
+  await assertFile(url, png, "image/png");
+  await assertFile(`${url}?cache=private-value&width=10`, png, "image/png");
+  await assertFile(`${url}?%77=10&w=12&fm=webp&cache=private-value`, png, "image/png");
+
+  const head = await request(previewURL, `${pathname}?h=20`, { method: "HEAD" });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get("content-type"), "image/png");
+  assert.equal(head.headers.get("content-length"), String(png.length));
+  assert.equal(await head.text(), "");
+
+  const range = await request(baseURL, `${pathname}?fit=`, { headers: { Range: "bytes=1-3" } });
+  assert.equal(range.status, 206);
+  assert.equal(range.headers.get("content-range"), `bytes 1-3/${png.length}`);
+  assert.equal(await range.text(), "PNG");
+
+  assert.equal(await stopAndReadStderr(), [
+    "foliolet: warning: local asset request ignored Images API parameters: fm, w",
+    "foliolet: warning: local asset request ignored Images API parameters: h",
+    "foliolet: warning: local asset request ignored Images API parameters: fit",
+    "",
+  ].join("\n"));
 });
 
 test("a local file URL in a Text field does not add the asset to includes", async (t) => {

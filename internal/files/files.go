@@ -7,21 +7,30 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/ykzts/foliolet/internal/seed"
 )
 
 // Library holds the local files of one seed or database. The zero value has no files.
 type Library struct {
-	root      *os.Root
-	files     map[string]seed.LocalFile
-	publicURL string
+	root          *os.Root
+	files         map[string]seed.LocalFile
+	publicURL     string
+	imageWarnings *log.Logger
+}
+
+// WarnIgnoredImageParams enables warnings for ignored Images API parameters.
+// Call it before serving requests.
+func (library *Library) WarnIgnoredImageParams(logger *log.Logger) {
+	library.imageWarnings = logger
 }
 
 // Open checks that every file can be read from the directory. Paths and
@@ -153,6 +162,7 @@ func (library *Library) Register(mux *http.ServeMux) {
 			return
 		}
 		defer content.Close()
+		library.warnIgnoredImageParams(r.URL)
 		w.Header().Set("Content-Type", file.ContentType)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		// Files can change between runs that use the same address.
@@ -165,6 +175,22 @@ func (library *Library) Register(mux *http.ServeMux) {
 		w.Header().Set("Access-Control-Allow-Headers", "*")
 		w.WriteHeader(http.StatusNoContent)
 	})
+}
+
+func (library *Library) warnIgnoredImageParams(address *url.URL) {
+	if library.imageWarnings == nil || address.RawQuery == "" {
+		return
+	}
+	query := address.Query()
+	var ignored []string
+	for _, name := range []string{"bg", "f", "fit", "fl", "fm", "h", "q", "r", "w"} {
+		if query.Has(name) {
+			ignored = append(ignored, name)
+		}
+	}
+	if len(ignored) > 0 {
+		library.imageWarnings.Printf("local asset request ignored Images API parameters: %s", strings.Join(ignored, ", "))
+	}
 }
 
 func allowOrigins(header http.Header) {

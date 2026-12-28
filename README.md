@@ -58,6 +58,33 @@ supports `metadata`, `metadata.tags`, and `metadata.concepts` without a
 `content_type` parameter. Tag and concept assignments and metadata filters are
 unsupported.
 
+## Check local image responses
+
+Foliolet serves the original file when a local asset URL has Images API
+parameters. Start `foliolet serve` with `--warn-ignored-image-params` to report
+ignored parameters on standard error. The warning lists parameter names only.
+For example, start Foliolet with the local files fixture.
+
+```sh
+./foliolet serve --seed testdata/seeds/local-files --warn-ignored-image-params
+```
+
+In a second terminal, fetch the asset URL with `curl` and `jq`, then check the
+response MIME type and the downloaded image's dimensions with ImageMagick.
+
+```sh
+asset_url=$(curl --fail --silent --show-error \
+  http://127.0.0.1:8080/spaces/fixtures/environments/main/assets/card |
+  jq -er '.fields.file.url')
+curl --fail --silent --show-error --output card.png \
+  --write-out '%{content_type}\n' "${asset_url}?w=10&fm=webp"
+identify -format '%wx%h\n' card.png
+```
+
+The example prints `image/png` and `1x1`, the MIME type and dimensions of the
+original. Use your frontend's image optimizer with the original asset URL if
+you need resizing or format conversion in local tests.
+
 ## Import a Contentful export
 
 Start Foliolet with `--import export.json` to load a Contentful export that
