@@ -50,13 +50,32 @@ tokens for local SDK requests. State is in memory by default. Pass
 serving local files. Binary uploads, asset processing, and the Images API are
 unsupported.
 
-Entry and asset responses include `metadata: { "tags": [], "concepts": [] }`
-alongside `sys` and `fields`. This also applies to included resources, published
-resources in Sync, and save and publish Webhook payloads. Sync and Webhook
-tombstones contain only `sys`. In Delivery and Preview collections, `select`
-supports `metadata`, `metadata.tags`, and `metadata.concepts` without a
-`content_type` parameter. Tag and concept assignments and metadata filters are
-unsupported.
+Delivery and Preview return public tag links in `metadata.tags` for entries,
+assets, and included resources. Delivery Sync uses the same published metadata.
+Untagged resources return empty arrays, and Sync and Webhook tombstones contain
+only `sys`. Management responses and save and publish Webhook payloads return
+empty metadata arrays.
+
+Use `metadata.tags.sys.id[in]=nature,water` on a REST entry or asset collection
+to match any of the listed public tag IDs. Delivery tests the published snapshot
+and Preview tests the draft. The filter runs before pagination and selection.
+`select` supports `metadata`, `metadata.tags`, and `metadata.concepts`.
+These options work without a `content_type` parameter. Other metadata
+operators, tag administration, GraphQL tag queries, and taxonomy concept
+assignments and filters are unsupported.
+
+### Assign tags in a native seed
+
+In `seed.json`, declare tags at the top level with an explicit visibility, for
+example `"tags": [{ "id": "nature", "visibility": "public" }]`. Add
+`"tags": ["nature"]` alongside `fields` on any entry or asset, including resources
+in separate files. A `published` resource uses those IDs in both snapshots.
+A `changed` resource reads `tags` for its draft and `publishedTags` for its
+published snapshot. An omitted list is empty.
+
+Tag assignments must use declared IDs. Assignments to `private` tags are ignored
+for both APIs. Management writes can publish the draft tags along with its
+fields but cannot change the assignments.
 
 ## Import a Contentful export
 
@@ -65,9 +84,13 @@ includes the content model. New entries created through the Management API
 receive the exported default values for fields they leave out. Imported
 entries keep their original field values.
 
-If an imported entry or asset has tag or concept assignments, Foliolet drops
-those assignments and prints a warning with the resource ID. Native seeds
-cannot assign tags or concepts.
+Foliolet imports tag links whose definitions in the export's top-level `tags`
+list have `sys.visibility: "public"`. Private tags and tags with missing or
+unknown visibility are dropped with a warning, as are malformed links and
+taxonomy concept assignments. An export with unpublished edits can only
+supply the draft assignments when its published snapshot is unavailable.
+Databases created by earlier releases keep their stored snapshots. Use a new
+database to import tags that an earlier release discarded.
 
 To apply omissions or default values to a locally edited type, update and
 activate it through the Management API.

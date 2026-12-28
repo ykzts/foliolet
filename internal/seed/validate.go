@@ -21,6 +21,7 @@ func ValidID(id string) bool {
 type validationScope struct {
 	locales      map[string]Locale
 	contentTypes map[string]struct{}
+	tags         map[string]string
 	warnings     []string
 }
 
@@ -28,6 +29,7 @@ func validateManifest(input manifest) (validationScope, error) {
 	scope := validationScope{
 		locales:      make(map[string]Locale),
 		contentTypes: make(map[string]struct{}),
+		tags:         make(map[string]string),
 	}
 	if input.Version != 1 {
 		return scope, fmt.Errorf("version: expected 1, got %d", input.Version)
@@ -37,6 +39,15 @@ func validateManifest(input manifest) (validationScope, error) {
 	}
 	if !ValidID(input.Environment) {
 		return scope, fmt.Errorf("environment: invalid ID %q", input.Environment)
+	}
+	for i, tag := range input.Tags {
+		if _, duplicate := scope.tags[tag.ID]; !ValidID(tag.ID) || duplicate {
+			return scope, fmt.Errorf("tags[%d].id: invalid or duplicate tag ID %q", i, tag.ID)
+		}
+		if tag.Visibility != "public" && tag.Visibility != "private" {
+			return scope, fmt.Errorf("tags[%d].visibility: expected public or private", i)
+		}
+		scope.tags[tag.ID] = tag.Visibility
 	}
 
 	defaults := 0
@@ -148,6 +159,10 @@ func (scope validationScope) validateResource(document resourceDocument, entry b
 	if err := scope.validateFields(document.Fields, "fields"); err != nil {
 		return Resource{}, err
 	}
+	tags, err := scope.publicTags(document.Tags, "tags")
+	if err != nil {
+		return Resource{}, err
+	}
 
 	sys := document.Sys
 	createdAt, err := parseTimestamp(sys.CreatedAt, time.Unix(0, 0).UTC(), "sys.createdAt")
@@ -162,7 +177,7 @@ func (scope validationScope) validateResource(document resourceDocument, entry b
 		return Resource{}, fmt.Errorf("sys.updatedAt: precedes sys.createdAt")
 	}
 	resource := Resource{
-		ID: document.ID, ContentType: document.ContentType, Draft: document.Fields.Clone(),
+		ID: document.ID, ContentType: document.ContentType, Draft: document.Fields.Clone(), DraftTags: tags,
 		Version: 1, CreatedAt: createdAt, UpdatedAt: updatedAt,
 	}
 
@@ -188,9 +203,29 @@ func (scope validationScope) validateResource(document resourceDocument, entry b
 	return resource, nil
 }
 
+func (scope validationScope) publicTags(ids []string, path string) ([]string, error) {
+	var tags []string
+	seen := make(map[string]bool, len(ids))
+	for i, id := range ids {
+		visibility, defined := scope.tags[id]
+		if !defined || seen[id] {
+			return nil, fmt.Errorf("%s[%d]: unknown or duplicate tag ID %q", path, i, id)
+		}
+		seen[id] = true
+		if visibility == "public" {
+			tags = append(tags, id)
+		}
+	}
+	return tags, nil
+}
+
 func (scope validationScope) setPublication(document resourceDocument, resource *Resource) error {
 	sys := document.Sys
 	fields := document.Fields
+	tags := resource.DraftTags
+	if document.Status != "changed" && document.PublishedTags != nil {
+		return fmt.Errorf("publishedTags: only valid with status changed")
+	}
 	switch document.Status {
 	case "", "draft":
 		if document.PublishedFields != nil {
@@ -212,6 +247,11 @@ func (scope validationScope) setPublication(document resourceDocument, resource 
 		if err := scope.validateFields(fields, "publishedFields"); err != nil {
 			return err
 		}
+		var err error
+		tags, err = scope.publicTags(document.PublishedTags, "publishedTags")
+		if err != nil {
+			return err
+		}
 	default:
 		return fmt.Errorf("status: expected draft, published, or changed, got %q", document.Status)
 	}
@@ -231,7 +271,7 @@ func (scope validationScope) setPublication(document resourceDocument, resource 
 		return fmt.Errorf("sys.firstPublishedAt: must be between sys.createdAt and sys.publishedAt")
 	}
 	publication := &Publication{
-		Fields: fields.Clone(), PublishedVersion: 1, PublishedAt: publishedAt,
+		Fields: fields.Clone(), Tags: tags, PublishedVersion: 1, PublishedAt: publishedAt,
 	}
 
 	if sys.PublishedVersion != nil {

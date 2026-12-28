@@ -212,6 +212,9 @@ func (tx *Tx) migrateFile(migration fileMigration, fixtures []*seed.Seed) error 
 }
 
 func (tx *Tx) finishFile(fixtures []*seed.Seed) error {
+	if err := tx.ensureResourceTags(); err != nil {
+		return err
+	}
 	if err := tx.recordAssetFiles(fixtures); err != nil {
 		return err
 	}
@@ -306,17 +309,39 @@ func checkSeed(scope Scope, digest string, fixture *seed.Seed) (*exportUpgrade, 
 		if current == digest {
 			return nil, nil
 		}
-		for _, beforeOmissions := range []bool{false, true} {
-			legacy := fixture.BeforeExportFieldSettings(beforeOmissions)
-			if legacy == nil {
-				continue
-			}
-			previous, err := seedDigest(legacy)
+		// Older imports discarded assignments. Accept their seed identity
+		// without adding tags to resources that may have been edited since.
+		beforeTags := fixture.BeforeExportTags()
+		var beforeTagsDigest string
+		if beforeTags != nil {
+			beforeTagsDigest, err = seedDigest(beforeTags)
 			if err != nil {
 				return nil, err
 			}
-			if previous == digest {
-				return &exportUpgrade{scope: scope, fixture: fixture, legacy: legacy, digest: current}, nil
+			if beforeTagsDigest == digest {
+				return nil, nil
+			}
+		}
+		for _, source := range []*seed.Seed{fixture, beforeTags} {
+			if source == nil {
+				continue
+			}
+			for _, beforeOmissions := range []bool{false, true} {
+				legacy := source.BeforeExportFieldSettings(beforeOmissions)
+				if legacy == nil {
+					continue
+				}
+				previous, err := seedDigest(legacy)
+				if err != nil {
+					return nil, err
+				}
+				if previous == digest {
+					upgraded := current
+					if source == beforeTags {
+						upgraded = beforeTagsDigest
+					}
+					return &exportUpgrade{scope: scope, fixture: fixture, legacy: legacy, digest: upgraded}, nil
+				}
 			}
 		}
 	}

@@ -75,22 +75,29 @@ test("newer draft values reach Delivery only through the published export", asyn
   assert.equal(await delivery.stopAndReadStderr(), "");
 });
 
-test("import warns about dropped tag and concept assignments on entries and assets", async (t) => {
+test("import preserves only verified public tag assignments and warns about dropped assignments", async (t) => {
   const document = JSON.parse(await readFile(testdata("exports/delivery.json"), "utf8"));
-  const link = (linkType) => ({ sys: { type: "Link", linkType, id: "fixture-assignment" } });
-  document.entries[0].metadata.tags = [link("Tag")];
-  document.assets[0].metadata.concepts = [link("TaxonomyConcept")];
+  const link = (linkType, id) => ({ sys: { type: "Link", linkType, id } });
+  const tag = (id, visibility) => ({ sys: { type: "Tag", id, visibility } });
+  document.tags = [tag("nature", "public"), tag("secret", "private"), tag("unknown")];
+  document.entries[0].metadata.tags = [link("Tag", "nature"), link("Tag", "secret"), link("Tag", "missing")];
+  document.assets[0].metadata.tags = [link("Tag", "nature"), link("Tag", "unknown"), link("Asset", "nature")];
+  document.assets[0].metadata.concepts = [link("TaxonomyConcept", "fixture-assignment")];
   const directory = await mkdtemp(join(tmpdir(), "foliolet-import-metadata-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const importFile = join(directory, "export.json");
   await writeFile(importFile, JSON.stringify(document));
-  const instance = await startFoliolet(t, { importFile });
+  const instance = await startFoliolet(t, { importFile, preview: true });
   const { delivery } = createClients(instance.baseURL);
-  assert.deepEqual((await delivery.getEntry(document.entries[0].sys.id)).metadata, { tags: [], concepts: [] });
-  assert.deepEqual((await delivery.getAsset(document.assets[0].sys.id)).metadata, { tags: [], concepts: [] });
+  const expected = { tags: [link("Tag", "nature")], concepts: [] };
+  assert.deepEqual((await delivery.getEntry(document.entries[0].sys.id)).metadata, expected);
+  assert.deepEqual((await delivery.getAsset(document.assets[0].sys.id)).metadata, expected);
+  const preview = createClients(instance.previewURL).delivery;
+  const filtered = await preview.getAssets({ "metadata.tags.sys.id[in]": ["nature"] });
+  assert.deepEqual(filtered.items.map(({ sys }) => sys.id), [document.assets[0].sys.id]);
   const warnings = await instance.stopAndReadStderr();
-  assert.match(warnings, /entries\[0\] "intro": dropped metadata assignments \(tags: 1, concepts: 0\)/);
-  assert.match(warnings, /assets\[0\] "cover": dropped metadata assignments \(tags: 0, concepts: 1\)/);
+  assert.match(warnings, /entries\[0\] "intro": dropped metadata assignments \(tags: 2, concepts: 0\)/);
+  assert.match(warnings, /assets\[0\] "cover": dropped metadata assignments \(tags: 2, concepts: 1\)/);
 });
 
 test("imported field settings upgrade a database that predates omissions", async (t) => {

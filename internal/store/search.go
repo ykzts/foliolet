@@ -64,12 +64,20 @@ func (view View) fields() string {
 	return "published"
 }
 
+func (view View) tags() string {
+	if view == PreviewView {
+		return "draft_tags"
+	}
+	return "published_tags"
+}
+
 // Snapshot is a resource as one view presents it. PublishedVersion is zero for
 // a draft without a publication.
 type Snapshot struct {
 	ID               string
 	ContentType      string
 	Fields           seed.Fields
+	Tags             []string
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 	FirstPublishedAt time.Time
@@ -98,6 +106,7 @@ type Search struct {
 	ContentType string // any content type if empty
 	Properties  []Property
 	Equalities  []Equality
+	TagIDs      []string // any assigned tag if nonempty
 }
 
 // Candidate is a resource of the view with the values of Search.Properties.
@@ -150,6 +159,7 @@ func (tx *Tx) Search(scope Scope, kind Kind, search Search) ([]Candidate, error)
 // properties. SQLite limits the nesting of JSON more strictly than seeds do.
 func (search Search) statement(scope Scope, kind Kind) (string, []any, error) {
 	unread, columns, fields := "NULL", "", search.View.fields()
+	from := " FROM resources"
 	var arguments []any
 	for _, property := range search.Properties {
 		if property.Column != noColumn {
@@ -168,6 +178,16 @@ func (search Search) statement(scope Scope, kind Kind) (string, []any, error) {
 	if search.ContentType != "" {
 		conditions += " AND content_type = ?"
 		arguments = append(arguments, search.ContentType)
+	}
+	if len(search.TagIDs) > 0 {
+		ids, err := encodeTags(search.TagIDs)
+		if err != nil {
+			return "", nil, err
+		}
+		from += joinResourceTags
+		conditions += " AND EXISTS (SELECT 1 FROM json_each(" + search.View.tags() + ") AS tag" +
+			" WHERE tag.value IN (SELECT value FROM json_each(?)))"
+		arguments = append(arguments, ids)
 	}
 	for _, equality := range search.Equalities {
 		if !comparable(equality.Texts) {
@@ -192,7 +212,7 @@ func (search Search) statement(scope Scope, kind Kind) (string, []any, error) {
 		}
 		arguments = append(arguments, argument)
 	}
-	return "SELECT id, " + unread + columns + " FROM resources WHERE " + conditions + " ORDER BY id", arguments, nil
+	return "SELECT id, " + unread + columns + from + " WHERE " + conditions + " ORDER BY id", arguments, nil
 }
 
 // extract returns an expression for the first locale with a value and its
@@ -239,8 +259,9 @@ func (search Search) readFields(snapshot string, values []sql.NullString) error 
 // arguments are those of the scope and the kind.
 func (view View) selectSnapshots() string {
 	return "SELECT id, content_type, " + view.fields() + ", " + view.column(CreatedAtColumn) + ", " +
-		view.column(UpdatedAtColumn) + `, revision, coalesce(published_version, 0), first_published_at, published_at
-		FROM resources WHERE space = ? AND environment = ? AND kind = ? AND ` + view.fields() + " IS NOT NULL"
+		view.column(UpdatedAtColumn) + ", revision, coalesce(published_version, 0), first_published_at, published_at, " +
+		view.tags() + " FROM resources" + joinResourceTags +
+		" WHERE space = ? AND environment = ? AND kind = ? AND " + view.fields() + " IS NOT NULL"
 }
 
 // GetSnapshot reads a resource as the view presents it.
@@ -296,13 +317,16 @@ func (tx *Tx) ListSnapshots(view View, scope Scope, kind Kind, ids []string) ([]
 
 func readSnapshot(row interface{ Scan(...any) error }) (snapshot Snapshot, err error) {
 	var fields, createdAt, updatedAt string
-	var firstPublishedAt, publishedAt *string
+	var firstPublishedAt, publishedAt, tags *string
 	if err := row.Scan(&snapshot.ID, &snapshot.ContentType, &fields, &createdAt, &updatedAt,
-		&snapshot.Revision, &snapshot.PublishedVersion, &firstPublishedAt, &publishedAt); err != nil {
+		&snapshot.Revision, &snapshot.PublishedVersion, &firstPublishedAt, &publishedAt, &tags); err != nil {
 		return Snapshot{}, err
 	}
 	if err := json.Unmarshal([]byte(fields), &snapshot.Fields); err != nil {
 		return Snapshot{}, fmt.Errorf("decode fields: %w", err)
+	}
+	if snapshot.Tags, err = decodeTags(tags); err != nil {
+		return Snapshot{}, err
 	}
 	if snapshot.CreatedAt, err = time.Parse(time.RFC3339Nano, createdAt); err != nil {
 		return Snapshot{}, fmt.Errorf("decode creation time: %w", err)

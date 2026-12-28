@@ -207,6 +207,9 @@ func (tx *Tx) bootstrap(fixtures []*seed.Seed) error {
 	if _, err := tx.sql.ExecContext(tx.ctx, schema); err != nil {
 		return fmt.Errorf("create SQLite schema: %w", err)
 	}
+	if err := tx.ensureResourceTags(); err != nil {
+		return err
+	}
 	for _, fixture := range fixtures {
 		if err := tx.importSeed(fixture); err != nil {
 			return err

@@ -31,7 +31,7 @@ ON CONFLICT (space, environment, kind, id) DO UPDATE SET
 
 const resourceColumns = `
 	id, content_type, draft, published, version, created_at, updated_at,
-	published_version, published_counter, revision, first_published_at, published_at`
+	published_version, published_counter, revision, first_published_at, published_at, draft_tags, published_tags`
 
 // Save creates or replaces a record within its scope and resource namespace.
 // Use SavePublication if the published snapshot changes.
@@ -80,6 +80,9 @@ func (tx *Tx) save(query string, scope Scope, kind Kind, resource seed.Resource)
 	if err != nil {
 		return fmt.Errorf("save %s %q in %q/%q: %w", kind, resource.ID, scope.Space, scope.Environment, err)
 	}
+	if err := tx.saveResourceTags(scope, kind, resource, query == insertResource); err != nil {
+		return fmt.Errorf("save tags of %s %q in %q/%q: %w", kind, resource.ID, scope.Space, scope.Environment, err)
+	}
 	return nil
 }
 
@@ -92,8 +95,8 @@ func encodeFields(fields seed.Fields) (string, error) {
 }
 
 func (tx *Tx) Get(key Key) (seed.Resource, error) {
-	row := tx.sql.QueryRowContext(tx.ctx, "SELECT "+resourceColumns+`
-		FROM resources WHERE space = ? AND environment = ? AND kind = ? AND id = ?`,
+	row := tx.sql.QueryRowContext(tx.ctx, "SELECT "+resourceColumns+" FROM resources"+joinResourceTags+`
+		WHERE space = ? AND environment = ? AND kind = ? AND id = ?`,
 		key.Space, key.Environment, key.Kind, key.ID)
 	resource, err := readResource(row)
 	if err != nil {
@@ -108,8 +111,8 @@ func (tx *Tx) List(scope Scope, kind Kind) ([]seed.Resource, error) {
 
 // list returns the resources of every content type if contentType is empty.
 func (tx *Tx) list(scope Scope, kind Kind, contentType string) ([]seed.Resource, error) {
-	rows, err := tx.sql.QueryContext(tx.ctx, "SELECT "+resourceColumns+`
-		FROM resources WHERE space = ? AND environment = ? AND kind = ? AND (? = '' OR content_type = ?) ORDER BY id`,
+	rows, err := tx.sql.QueryContext(tx.ctx, "SELECT "+resourceColumns+" FROM resources"+joinResourceTags+`
+		WHERE space = ? AND environment = ? AND kind = ? AND (? = '' OR content_type = ?) ORDER BY id`,
 		scope.Space, scope.Environment, kind, contentType, contentType)
 	if err != nil {
 		return nil, fmt.Errorf("list %s in %q/%q: %w", kind, scope.Space, scope.Environment, err)
@@ -164,16 +167,20 @@ func (tx *Tx) EntryContentTypes(scope Scope, ids []string) (map[string]string, e
 
 func readResource(row interface{ Scan(...any) error }) (resource seed.Resource, err error) {
 	var draft, createdAt, updatedAt string
-	var snapshot, firstPublishedAt, publishedAt *string
+	var snapshot, firstPublishedAt, publishedAt, draftTags, publishedTags *string
 	var publishedVersion *int
 	if err := row.Scan(
 		&resource.ID, &resource.ContentType, &draft, &snapshot, &resource.Version,
 		&createdAt, &updatedAt, &publishedVersion, &resource.History.Counter, &resource.History.Revision, &firstPublishedAt, &publishedAt,
+		&draftTags, &publishedTags,
 	); err != nil {
 		return seed.Resource{}, err
 	}
 	if err := json.Unmarshal([]byte(draft), &resource.Draft); err != nil {
 		return seed.Resource{}, fmt.Errorf("decode draft: %w", err)
+	}
+	if resource.DraftTags, err = decodeTags(draftTags); err != nil {
+		return seed.Resource{}, err
 	}
 	if resource.CreatedAt, err = time.Parse(time.RFC3339Nano, createdAt); err != nil {
 		return seed.Resource{}, fmt.Errorf("decode created_at: %w", err)
@@ -191,6 +198,9 @@ func readResource(row interface{ Scan(...any) error }) (resource seed.Resource, 
 		publication := &seed.Publication{PublishedVersion: *publishedVersion}
 		if err := json.Unmarshal([]byte(*snapshot), &publication.Fields); err != nil {
 			return seed.Resource{}, fmt.Errorf("decode publication: %w", err)
+		}
+		if publication.Tags, err = decodeTags(publishedTags); err != nil {
+			return seed.Resource{}, err
 		}
 		if publication.PublishedAt, err = time.Parse(time.RFC3339Nano, *publishedAt); err != nil {
 			return seed.Resource{}, fmt.Errorf("decode published_at: %w", err)

@@ -47,6 +47,9 @@ func OpenExistingFile(ctx context.Context, path string, webhooks []seed.Webhook,
 			if err := tx.checkExistingFile(); err != nil {
 				return err
 			}
+			if err := tx.ensureResourceTags(); err != nil {
+				return err
+			}
 			if stored, err = tx.storedSeed(); err != nil {
 				return err
 			}

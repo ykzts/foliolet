@@ -513,6 +513,7 @@ func searchSnapshots(tx *store.Tx, view store.View, scope store.Scope, kind stor
 	}
 
 	plan.search.View = view
+	plan.search.TagIDs = query.tagIDs
 	candidates, err := tx.Search(scope, kind, plan.search)
 	if err != nil {
 		return nil, 0, err

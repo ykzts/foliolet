@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "space": "fixtures",
+  "environment": "main",
+  "locales": [{ "code": "en-US", "default": true }],
+  "tags": [
+    { "id": "nature", "visibility": "public" },
+    { "id": "water", "visibility": "public" },
+    { "id": "internal", "visibility": "private" }
+  ],
+  "contentTypes": [{
+    "id": "article",
+    "fields": [
+      { "id": "related", "type": "Link", "linkType": "Entry" },
+      { "id": "photo", "type": "Link", "linkType": "Asset" }
+    ]
+  }],
+  "entries": [
+    {
+      "id": "a-untagged",
+      "contentType": "article",
+      "status": "published",
+      "fields": {}
+    },
+    {
+      "id": "b-changed",
+      "contentType": "article",
+      "status": "changed",
+      "tags": ["water", "internal"],
+      "publishedTags": ["nature", "internal"],
+      "fields": {},
+      "publishedFields": {}
+    },
+    {
+      "id": "c-tagged",
+      "contentType": "article",
+      "status": "published",
+      "tags": ["nature", "water"],
+      "fields": {
+        "related": { "en-US": { "sys": { "type": "Link", "linkType": "Entry", "id": "b-changed" } } },
+        "photo": { "en-US": { "sys": { "type": "Link", "linkType": "Asset", "id": "a-photo" } } }
+      }
+    },
+    {
+      "id": "d-draft",
+      "contentType": "article",
+      "tags": ["nature"],
+      "fields": {}
+    }
+  ],
+  "assets": [
+    {
+      "id": "a-photo",
+      "status": "changed",
+      "tags": ["water", "internal"],
+      "publishedTags": ["nature"],
+      "fields": {},
+      "publishedFields": {}
+    },
+    {
+      "id": "b-private",
+      "status": "published",
+      "tags": ["internal"],
+      "fields": {}
+    },
+    {
+      "id": "c-draft",
+      "tags": ["nature"],
+      "fields": {}
+    }
+  ]
+}
