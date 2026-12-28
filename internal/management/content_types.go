@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -28,6 +29,10 @@ var (
 	itemTypes = []string{"Symbol", "Link", "ResourceLink"}
 	linkTypes = []string{string(store.Asset), string(store.Entry)}
 )
+
+// newFieldIDPattern follows the validation of the contentful-migration package,
+// which is stricter for the new ID of a field than for existing IDs.
+var newFieldIDPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
 
 func (api management) listContentTypes(w http.ResponseWriter, r *http.Request) {
 	query, err := parseQuery(r.URL.RawQuery, "skip", "limit")
@@ -112,6 +117,7 @@ func (api management) writeContentType(w http.ResponseWriter, r *http.Request) {
 		if err := validationFailure("ValidationFailed", input.check(contentType, found)); err != nil {
 			return 0, nil, err
 		}
+		contentType.RenamedFields = input.renamedFields(contentType)
 		contentType.Draft = input.definition(id)
 		if err := tx.SaveContentType(scope, contentType); err != nil {
 			return 0, nil, err
@@ -176,9 +182,10 @@ func (api management) changeActivation(w http.ResponseWriter, r *http.Request) {
 			contentType.UpdatedAt = now
 		}
 		if activating {
-			if err := tx.RemoveEntryFields(scope, id, removedFields(contentType)); err != nil {
+			if err := tx.ConvertEntryFields(scope, id, removedFields(contentType), contentType.RenamedFields); err != nil {
 				return 0, nil, err
 			}
+			contentType.RenamedFields = nil
 			definition := contentType.Draft
 			contentType.Activated = &definition
 			contentType.PublishedVersion, contentType.PublishedAt = contentType.Version, contentType.UpdatedAt
@@ -197,7 +204,7 @@ func (api management) changeActivation(w http.ResponseWriter, r *http.Request) {
 			if used {
 				return 0, nil, invalid("Content Type has entries")
 			}
-			contentType.Activated = nil
+			contentType.Activated, contentType.RenamedFields = nil, nil
 		}
 		contentType.Version++
 		if err := tx.SaveContentType(scope, contentType); err != nil {
@@ -214,11 +221,23 @@ func removedFields(contentType store.ContentType) []string {
 	}
 	var removed []string
 	for _, field := range contentType.Activated.Fields {
-		if _, kept := findField(&contentType.Draft, field.ID); !kept {
+		if _, kept := findField(&contentType.Draft, contentType.DraftFieldID(field.ID)); !kept {
 			removed = append(removed, field.ID)
 		}
 	}
 	return removed
+}
+
+// activatedField finds the activated definition of a field in the draft.
+func activatedField(contentType store.ContentType, id string) (seed.FieldDefinition, bool) {
+	if contentType.Activated != nil {
+		for _, field := range contentType.Activated.Fields {
+			if contentType.DraftFieldID(field.ID) == id {
+				return field, true
+			}
+		}
+	}
+	return seed.FieldDefinition{}, false
 }
 
 // findField accepts a missing definition.
@@ -242,10 +261,19 @@ type contentTypeInput struct {
 }
 
 // fieldInput marks a field for removal with Deleted. As in Contentful, the
-// saved draft does not contain the field.
+// saved draft does not contain the field. NewID replaces the ID of a field.
 type fieldInput struct {
 	seed.FieldDefinition
-	Deleted bool `json:"deleted"`
+	NewID   *string `json:"newId"`
+	Deleted bool    `json:"deleted"`
+}
+
+// savedID is the ID of the field in the saved draft.
+func (field fieldInput) savedID() string {
+	if field.NewID != nil {
+		return *field.NewID
+	}
+	return field.ID
 }
 
 func decodeContentType(body io.Reader) (contentTypeInput, error) {
@@ -266,11 +294,34 @@ func (input contentTypeInput) definition(id string) seed.ContentType {
 		ID: id, Name: input.Name, Description: input.Description, DisplayField: input.DisplayField,
 	}
 	for _, field := range input.Fields {
-		if !field.Deleted {
-			definition.Fields = append(definition.Fields, field.FieldDefinition)
+		if field.Deleted {
+			continue
+		}
+		saved := field.FieldDefinition
+		saved.ID = field.savedID()
+		definition.Fields = append(definition.Fields, saved)
+		if field.ID == input.DisplayField {
+			definition.DisplayField = saved.ID
 		}
 	}
 	return definition
+}
+
+// renamedFields maps activated IDs to those of the new draft, including fields
+// that an earlier update has renamed since the last activation.
+func (input contentTypeInput) renamedFields(current store.ContentType) map[string]string {
+	var renamed map[string]string
+	for _, field := range input.Fields {
+		activated, active := activatedField(current, field.ID)
+		if !active || field.Deleted || activated.ID == field.savedID() {
+			continue
+		}
+		if renamed == nil {
+			renamed = make(map[string]string)
+		}
+		renamed[activated.ID] = field.savedID()
+	}
+	return renamed
 }
 
 // check reports why the input cannot replace the draft of a content type. Seeds
@@ -286,18 +337,20 @@ func (input contentTypeInput) check(current store.ContentType, exists bool) []va
 		return append(problems, missingProperty(nil, "fields"))
 	}
 
+	supplied := make(map[string]bool, len(input.Fields))
+	for _, field := range input.Fields {
+		supplied[field.ID] = true
+	}
 	ids := make(map[string]bool, len(input.Fields))
+	newIDs := make(map[string]bool)
 	for i, field := range input.Fields {
 		path := []any{"fields", i}
 		if ids[field.ID] {
-			problems = append(problems, validationError{
-				Name: "uniqueFieldIds", Path: within(path, "id"), Value: jsonString(field.ID),
-				Details: "Field IDs must be unique",
-			})
+			problems = append(problems, usedFieldID(path, "id", field.ID, "Field IDs must be unique"))
 			continue
 		}
 		ids[field.ID] = true
-		activated, active := findField(current.Activated, field.ID)
+		activated, active := activatedField(current, field.ID)
 		if field.Deleted {
 			if active && !activated.Omitted {
 				problems = append(problems, notOmitted(path, field.ID))
@@ -305,6 +358,27 @@ func (input contentTypeInput) check(current store.ContentType, exists bool) []va
 			continue
 		}
 		problems = append(problems, checkFieldDefinition(path, field.FieldDefinition, current.Draft)...)
+		id, property := field.savedID(), "id"
+		if field.NewID != nil {
+			property = "newId"
+		}
+		_, reserved := findField(current.Activated, id)
+		switch {
+		case field.NewID != nil && !newFieldIDPattern.MatchString(id):
+			problems = append(problems, validationError{
+				Name: "regexp", Path: within(path, property), Value: jsonString(id),
+				Details: "The new field ID must start with a letter and have 1 to 64 letters, digits, or underscores",
+			})
+		case field.NewID != nil && (supplied[id] || newIDs[id]):
+			problems = append(problems, usedFieldID(path, property, id, "Field IDs must be unique"))
+		case reserved && !(active && activated.ID == id):
+			// Until the next activation, the values of entries use the activated IDs.
+			problems = append(problems, usedFieldID(path, property, id,
+				fmt.Sprintf("The ID %q belongs to another field until the content type is activated", id)))
+		}
+		if field.NewID != nil {
+			newIDs[id] = true
+		}
 		if active && !keepsType(activated, field.FieldDefinition) {
 			problems = append(problems, validationError{
 				Name: "fieldTypeChange", Path: within(path, "type"), Value: jsonString(field.Type),
@@ -314,8 +388,8 @@ func (input contentTypeInput) check(current store.ContentType, exists bool) []va
 	}
 	if current.Activated != nil {
 		for _, field := range current.Activated.Fields {
-			if !ids[field.ID] && !field.Omitted {
-				problems = append(problems, notOmitted([]any{"fields"}, field.ID))
+			if id := current.DraftFieldID(field.ID); !ids[id] && !field.Omitted {
+				problems = append(problems, notOmitted([]any{"fields"}, id))
 			}
 		}
 	}
@@ -325,7 +399,7 @@ func (input contentTypeInput) check(current store.ContentType, exists bool) []va
 	if count := len(definition.Fields); count > limit {
 		problems = append(problems, outsideLimits("size", "The number of fields", []any{"fields"}, jsonNumber(count), nil, jsonNumber(limit)))
 	}
-	if id := input.DisplayField; id != "" {
+	if id := definition.DisplayField; id != "" {
 		_, found := findField(&definition, id)
 		_, known := findField(&current.Draft, id)
 		if !found && (known || id != current.Draft.DisplayField) {
@@ -398,6 +472,10 @@ func keepsType(before, after seed.FieldDefinition) bool {
 	}
 	return before.Items == nil || (after.Items != nil &&
 		keeps(before.Items.Type, after.Items.Type) && keeps(before.Items.LinkType, after.Items.LinkType))
+}
+
+func usedFieldID(path []any, property, id, details string) validationError {
+	return validationError{Name: "uniqueFieldIds", Path: within(path, property), Value: jsonString(id), Details: details}
 }
 
 func notOmitted(path []any, id string) validationError {

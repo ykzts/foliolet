@@ -166,6 +166,8 @@ test("invalid definitions leave the content type unchanged", async (t) => {
     [[symbol("title", { type: "Text" })], ["fields", 0, "type"]],
     [[], ["fields"]],
     [[symbol("title", { omitted: true, deleted: true })], ["fields", 0]],
+    [[symbol("title", { newId: "1st" })], ["fields", 0, "newId"]],
+    [[symbol("title", { newId: "body" }), symbol("body")], ["fields", 0, "newId"]],
   ]) {
     await assert.rejects(
       contentType.update(params, { ...current, fields }),
@@ -299,6 +301,72 @@ test("a field is omitted, activated, and deleted with its values", async (t) => 
   await contentType.publish(params, model);
   assert.deepEqual((await query(baseURL, "{ article(id: \"intro\") { title legacy } }")).data.article, {
     title: "Hello", legacy: null,
+  });
+});
+
+test("a renamed field keeps its values and gets its new ID on activation", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "foliolet-renamed-field-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const options = { preview: true, databaseFile: join(directory, "state.db") };
+  let { baseURL, previewURL, stop } = await startFoliolet(t, options);
+  let { management, delivery } = createClients(baseURL);
+  const params = { contentTypeId: "article" };
+  const field = (id, properties) => symbol(id, { required: true, ...properties });
+  let model = await management.contentType.createWithId(params, {
+    name: "Article", displayField: "title", fields: [field("title"), symbol("summary")],
+  });
+  model = await management.contentType.publish(params, model);
+  const published = await publishEntry(management, "article", "intro", { title: "Hello", summary: "Short" });
+  const edited = await management.entry.update({ entryId: "intro" }, {
+    ...published, fields: localized({ title: "Edited", summary: "Short" }),
+  });
+  const read = async (base) => (await request(base, `${prefix}/entries/intro`)).json();
+
+  // The draft has the new ID, but nothing else changes before the activation.
+  model = await management.contentType.update(params, {
+    ...model, fields: [field("title", { newId: "headline" }), symbol("summary")],
+  });
+  assert.deepEqual(model.fields.map((item) => [item.id, item.newId]), [["headline", undefined], ["summary", undefined]]);
+  assert.equal(model.displayField, "headline");
+  assert.deepEqual(await management.contentType.get(params), model);
+  assert.deepEqual(await management.entry.get({ entryId: "intro" }), edited);
+  assert.deepEqual((await read(baseURL)).fields, { title: "Hello", summary: "Short" });
+  assert.deepEqual((await query(baseURL, "{ article(id: \"intro\") { title } }")).data.article, { title: "Hello" });
+  await assert.rejects(management.contentType.update(params, {
+    ...model, fields: [...model.fields, symbol("title")],
+  }), rejection(422, "ValidationFailed", ({ details }) => {
+    assert.deepEqual(details.errors.map((item) => item.path), [["fields", 2, "id"]]);
+  }));
+
+  // The pending change survives a restart.
+  await stop();
+  ({ baseURL, previewURL, stop } = await startFoliolet(t, options));
+  ({ management, delivery } = createClients(baseURL));
+  const { nextSyncToken } = await delivery.sync({ initial: true });
+  model = await management.contentType.publish(params, model);
+  assert.deepEqual(model.fields.map((item) => item.id), ["headline", "summary"]);
+  assert.deepEqual((await delivery.sync({ nextSyncToken })).entries, []);
+  const renamed = await management.entry.get({ entryId: "intro" });
+  assert.deepEqual(renamed, { ...edited, fields: localized({ headline: "Edited", summary: "Short" }) });
+  for (const [base, headline, preview] of [[baseURL, "Hello", false], [previewURL, "Edited", true]]) {
+    assert.deepEqual((await read(base)).fields, { headline, summary: "Short" });
+    const select = (field) => query(base, `{ article(id: "intro", preview: ${preview}) { ${field} } }`);
+    assert.deepEqual(await select("headline"), { data: { article: { headline } } });
+    assert.match((await select("title")).errors[0].message, /title/);
+    const response = await request(base, `${prefix}/entries?content_type=article&fields.title=${headline}`);
+    assert.equal(response.status, 400);
+  }
+  assert.equal((await delivery.getEntries({ content_type: "article", "fields.headline": "Hello" })).total, 1);
+
+  await assert.rejects(management.entry.update({ entryId: "intro" }, edited), rejection(422, "UnknownField"));
+  await management.entry.publish({ entryId: "intro" }, renamed);
+  assert.equal((await read(baseURL)).fields.headline, "Edited");
+
+  // The previous ID is free again and starts empty.
+  model = await management.contentType.update(params, { ...model, fields: [...model.fields, symbol("title")] });
+  await management.contentType.publish(params, model);
+  assert.deepEqual((await query(baseURL, "{ article(id: \"intro\") { title headline } }")).data.article, {
+    title: null, headline: "Edited",
   });
 });
 
