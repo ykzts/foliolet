@@ -123,8 +123,9 @@ drops events for other entries. The tunnel can see the synthetic payloads.
 
 [Issue #174](https://github.com/ykzts/foliolet/issues/174) reports one Contentful
 entry whose Text field contained a scheme-relative Markdown image URL. Contentful
-returned the asset in `includes.Asset` with `include=1` and `include=2`. That
-observation still needs to be repeated in a disposable environment.
+returned the asset in `includes.Asset` with `include=1` and `include=2`. The
+disposable-environment comparison and result are tracked in
+[issue #113](https://github.com/ykzts/foliolet/issues/113).
 
 Foliolet follows explicit Asset links for inclusion. A URL in Text or Symbol
 adds no asset, including a URL to a file Foliolet serves under `/files/`. Use an
