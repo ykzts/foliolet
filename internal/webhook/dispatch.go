@@ -157,9 +157,17 @@ func (d *Dispatcher) earliestJob() int {
 
 // attempt delivers a job once and schedules the attempt that follows it.
 func (d *Dispatcher) attempt(current job) {
-	// Pausing stops further attempts. The server context lets the active
-	// receiver finish and still cancels it during process shutdown.
-	result := deliver(d.ctx, d.client, current.target, current.event, d.db.EventID(current.event.Sequence))
+	result := store.Delivery{Sequence: current.event.Sequence, WebhookID: current.target.ID, Outcome: "failed"}
+	// Each attempt uses the current secret. If it cannot be read, an unsigned
+	// request would hide the failure.
+	secret, err := d.db.SigningSecret(d.ctx, current.event.Key.Space)
+	if err == nil || errors.Is(err, sql.ErrNoRows) {
+		// Pausing stops further attempts. The server context lets the active
+		// receiver finish and still cancels it during process shutdown.
+		result = deliver(d.ctx, d.client, secret.Value, current.target, current.event, d.db.EventID(current.event.Sequence))
+	} else if d.ctx.Err() == nil {
+		d.logger.Print("could not read the webhook signing secret")
+	}
 	result.Attempt, result.Duplicate = current.attempt, current.duplicate
 
 	following := current
@@ -223,7 +231,8 @@ func newHTTPClient() *http.Client {
 	}
 }
 
-func deliver(ctx context.Context, client *http.Client, target seed.Webhook, event store.Event, key string) store.Delivery {
+// deliver sends one request. Without a secret, the request is not signed.
+func deliver(ctx context.Context, client *http.Client, secret string, target seed.Webhook, event store.Event, key string) store.Delivery {
 	result := store.Delivery{Sequence: event.Sequence, WebhookID: target.ID, Outcome: "failed"}
 	ctx, cancel := context.WithTimeout(ctx, target.Timeout)
 	defer cancel()
@@ -234,6 +243,11 @@ func deliver(ctx context.Context, client *http.Client, target seed.Webhook, even
 	req.Header.Set("Content-Type", "application/vnd.contentful.management.v1+json")
 	req.Header.Set("X-Contentful-Topic", event.Topic)
 	req.Header.Set("X-Contentful-Idempotency-Key", key)
+	if secret != "" {
+		signing := *client
+		signing.Transport = signingTransport{next: client.Transport, secret: secret, body: event.Payload}
+		client = &signing
+	}
 	response, err := client.Do(req)
 	if err != nil {
 		var failure net.Error

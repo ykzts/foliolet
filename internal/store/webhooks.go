@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -56,14 +57,20 @@ func (tx *Tx) SaveWebhook(space string, webhook seed.Webhook) error {
 	return nil
 }
 
-// restoreWebhooks replaces every definition with those of the fixtures.
+// restoreWebhooks replaces every definition and signing secret with those of
+// the fixtures.
 func (tx *Tx) restoreWebhooks(fixtures []*seed.Seed) error {
-	if _, err := tx.sql.ExecContext(tx.ctx, "DELETE FROM webhooks"); err != nil {
+	if _, err := tx.sql.ExecContext(tx.ctx, "DELETE FROM webhooks; DELETE FROM signing_secrets"); err != nil {
 		return fmt.Errorf("clear webhooks: %w", err)
 	}
 	for _, fixture := range fixtures {
 		for _, webhook := range fixture.Webhooks {
 			if err := tx.SaveWebhook(fixture.Space, webhook); err != nil {
+				return err
+			}
+		}
+		if fixture.SigningSecret != nil {
+			if err := tx.SaveSigningSecret(fixture.Space, *fixture.SigningSecret); err != nil {
 				return err
 			}
 		}
@@ -93,4 +100,48 @@ func readWebhook(row interface{ Scan(...any) error }) (webhook seed.Webhook, err
 	}
 	err = json.Unmarshal([]byte(definition), &webhook)
 	return webhook, err
+}
+
+// SigningSecret reads the secret for the webhook requests of a space. If the
+// requests are not signed, the error wraps sql.ErrNoRows.
+func (s *Store) SigningSecret(ctx context.Context, space string) (secret seed.SigningSecret, err error) {
+	err = s.Transact(ctx, func(tx *Tx) error {
+		secret, err = tx.SigningSecret(space)
+		return err
+	})
+	return secret, err
+}
+
+func (tx *Tx) SigningSecret(space string) (seed.SigningSecret, error) {
+	var secret seed.SigningSecret
+	var encoded string
+	err := tx.sql.QueryRowContext(tx.ctx, "SELECT secret FROM signing_secrets WHERE space = ?", space).Scan(&encoded)
+	if err == nil {
+		err = json.Unmarshal([]byte(encoded), &secret)
+	}
+	if err != nil {
+		return seed.SigningSecret{}, fmt.Errorf("read webhook signing secret of %q: %w", space, err)
+	}
+	return secret, nil
+}
+
+// SaveSigningSecret creates or replaces the secret of a space.
+func (tx *Tx) SaveSigningSecret(space string, secret seed.SigningSecret) error {
+	encoded, err := json.Marshal(secret)
+	if err != nil {
+		return fmt.Errorf("encode webhook signing secret of %q: %w", space, err)
+	}
+	if _, err := tx.sql.ExecContext(tx.ctx, `
+		INSERT INTO signing_secrets (space, secret) VALUES (?, ?)
+		ON CONFLICT (space) DO UPDATE SET secret = excluded.secret`, space, string(encoded)); err != nil {
+		return fmt.Errorf("save webhook signing secret of %q: %w", space, err)
+	}
+	return nil
+}
+
+func (tx *Tx) DeleteSigningSecret(space string) error {
+	if _, err := tx.sql.ExecContext(tx.ctx, "DELETE FROM signing_secrets WHERE space = ?", space); err != nil {
+		return fmt.Errorf("delete webhook signing secret of %q: %w", space, err)
+	}
+	return nil
 }

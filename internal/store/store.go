@@ -96,6 +96,16 @@ CREATE TABLE deliveries (
 ) STRICT, WITHOUT ROWID;
 `
 
+// memorySchema belongs to the connection. SQLite keeps it apart from the main
+// database, and the temp_store option keeps it off the disk, so a database file
+// never contains the secret.
+const memorySchema = `
+CREATE TEMP TABLE signing_secrets (
+	space TEXT NOT NULL PRIMARY KEY,
+	secret TEXT NOT NULL CHECK (json_valid(secret))
+) STRICT, WITHOUT ROWID;
+`
+
 type Scope struct {
 	Space       string
 	Environment string
@@ -136,7 +146,7 @@ type Tx struct {
 // Open creates an isolated database with all supplied seed data imported in one
 // transaction. SQLite's private in-memory database belongs to one connection.
 func Open(ctx context.Context, fixtures ...*seed.Seed) (*Store, error) {
-	return open(ctx, ":memory:?_pragma=foreign_keys(1)", false, func(tx *Tx) error {
+	return open(ctx, ":memory:?_pragma=foreign_keys(1)&_pragma=temp_store(memory)", false, func(tx *Tx) error {
 		return tx.bootstrap(fixtures)
 	})
 }
@@ -149,7 +159,12 @@ func open(ctx context.Context, dsn string, file bool, prepare func(*Tx) error) (
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	store := &Store{db: db, file: file, eventReady: make(chan struct{}, 1), eventPrefix: rand.Text()}
-	if err := store.Transact(ctx, prepare); err != nil {
+	if err := store.Transact(ctx, func(tx *Tx) error {
+		if _, err := tx.sql.ExecContext(tx.ctx, memorySchema); err != nil {
+			return fmt.Errorf("create SQLite memory schema: %w", err)
+		}
+		return prepare(tx)
+	}); err != nil {
 		return nil, errors.Join(err, store.Close())
 	}
 	return store, nil

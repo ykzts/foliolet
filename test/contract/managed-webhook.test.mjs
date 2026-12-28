@@ -172,7 +172,7 @@ test("unsupported webhook features are rejected without creating a subscription"
   ]) {
     await assert.rejects(management.webhook.create({}, { ...definition, ...unsupported }), { name: "BadRequest" });
   }
-  await assert.rejects(management.webhook.upsertSigningSecret({}, { value: "0".repeat(64) }), { name: "BadRequest" });
+  await assert.rejects(management.webhook.upsertRetryPolicy({}, { maxRetries: 5 }), { name: "BadRequest" });
   await assert.rejects(management.webhook.getHealthStatus({ webhookDefinitionId: "any" }), { name: "BadRequest" });
   assert.equal((await management.webhook.getMany({})).total, 0);
 });

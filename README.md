@@ -133,7 +133,8 @@ a new event for content that is already stored.
 Webhook definitions also last for one process. Every start uses the current
 `--webhooks` file, which can differ from the previous one, and discards the
 definitions and changes made through the Management API. Run setup scripts
-again after a restart.
+again after a restart. The [signing secret](#request-signatures) is handled in
+the same way and is never written to the file.
 
 ### Upgrade with a database file
 
@@ -234,7 +235,7 @@ environment `main`.
 | GraphQL | Published entry and asset queries, drafts on the preview address, linked resources, Rich Text, filters, ordering and pagination |
 | Preview | Drafts of the same resources on a separate address, if enabled |
 | Management | Seeded catalog lookups, entry and asset metadata drafts, version checks, publish and unpublish |
-| Webhooks | Entry and asset subscriptions from a file or the Management API, optional retries and duplicates, and outcome checks |
+| Webhooks | Entry and asset subscriptions from a file or the Management API, optional signatures, retries, and duplicates, and outcome checks |
 | Test controls | Event-specific wait and reset to the startup seed |
 
 Foliolet uses dummy tokens, one seeded environment per process, and in-memory
@@ -1328,6 +1329,54 @@ immediately, and each has its own retries. No more duplicates follow one that
 fails. Later events do not wait for a scheduled retry, so a retry can arrive
 after a newer event.
 
+### Request signatures
+
+Set `FOLIOLET_WEBHOOK_SIGNING_SECRET` to sign every Webhook request of the
+space, so that a receiver can
+[verify it](https://www.contentful.com/developers/docs/webhooks/request-verification/)
+with `verifyRequest` from `@contentful/node-apps-toolkit`. The secret must have
+exactly 64 characters from `A-Z`, `a-z`, `0-9`, and `+/=_-`. Startup fails if the
+variable is empty or malformed, and the error does not contain the value. Use a
+secret that is only for local tests.
+
+```sh
+export FOLIOLET_WEBHOOK_SIGNING_SECRET="$(openssl rand -hex 32)"
+./foliolet serve --seed testdata/seeds/populated --webhooks webhooks.json
+```
+
+For the container image, add `--env FOLIOLET_WEBHOOK_SIGNING_SECRET` to
+`docker run`, which passes the exported value without repeating it.
+
+| Header | Value |
+| --- | --- |
+| `X-Contentful-Signature` | HMAC-SHA256 of the method, the path with its query string, the signed headers, and the body |
+| `X-Contentful-Signed-Headers` | Names of the signed headers: `Content-Type` and all `X-Contentful-*` headers except the signature |
+| `X-Contentful-Timestamp` | Time of this request in milliseconds |
+
+Every attempt has its own timestamp and signature, including retries,
+duplicates, and followed redirects. The toolkit therefore accepts a retry after
+30 seconds, although it rejects older signatures by default. Pass the path to
+the receiver's check as it was sent, without decoding it. Like the toolkit,
+the signature ignores everything after a second `?` in the URL. Without a
+secret, requests have none of these headers.
+
+Setup scripts can read, set, and delete the secret with the Management SDK under
+`/spaces/<space>/webhook_settings/signing_secret`. Responses contain only the last
+four characters as `redactedValue`. Without a secret, reading and deleting return
+HTTP 404.
+
+```js
+await client.webhook.upsertSigningSecret({ spaceId: "fixtures" }, {
+  value: process.env.WEBHOOK_SIGNING_SECRET,
+});
+```
+
+A change applies to every later request, including retries and duplicates of
+events that are already queued. Reset restores the secret from the startup
+environment, or removes the secret if there was none. A restart uses only
+the environment of the new process, also with `--database`. The secret does not
+appear in logs, errors, or the [delivery controls](#local-test-controls).
+
 ### Management API definitions
 
 Setup scripts can manage subscriptions with the official Management SDK under
@@ -1359,8 +1408,8 @@ await client.webhook.create({ spaceId: "fixtures" }, {
 
 Wildcards match only the events that Foliolet emits. Other topics, `regexp`
 constraints, and filters on other properties return `400 BadRequest`. So do
-custom headers, basic authentication, transformations, URL templates, signing
-secrets, retry policies, and call logs.
+custom headers, basic authentication, transformations, URL templates, retry
+policies, and call logs.
 
 Subscriptions from the file appear in the same list as `static-1`, `static-2`,
 and so on in file order, with their URLs. They can be updated and deleted like
@@ -1403,10 +1452,10 @@ curl -X POST -H 'X-Foliolet-Control: reset' http://127.0.0.1:8080/__foliolet/res
 ```
 
 Reset waits for the current HTTP attempt, discards queued work and scheduled
-retries, restores the startup seed and Webhook definitions, clears event and
-delivery history, and invalidates [sync tokens](#synchronization) in a single
-transaction. It returns HTTP 204 on success.
-Previous event IDs then return HTTP 404. A concurrent mutation or reset can
+retries, restores the startup seed, Webhook definitions, and
+[signing secret](#request-signatures), clears event and delivery history, and
+invalidates [sync tokens](#synchronization) in a single transaction. It returns
+HTTP 204 on success. Previous event IDs then return HTTP 404. A concurrent mutation or reset can
 return HTTP 409. New mutations during a reset receive HTTP 503. Start a separate
 Foliolet process per parallel test worker.
 

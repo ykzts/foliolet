@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/ykzts/foliolet/internal/control"
 	"github.com/ykzts/foliolet/internal/delivery"
@@ -26,6 +27,10 @@ import (
 
 const defaultAddr = "127.0.0.1:8080"
 
+// signingSecretEnv is not a command-line option, because other users can read
+// the arguments of a process.
+const signingSecretEnv = "FOLIOLET_WEBHOOK_SIGNING_SECRET"
+
 const usage = `Usage: foliolet serve (--seed <path> | --import <file>) [--addr <host:port>]
                       [--preview-addr <host:port>]
                       [--asset-files <directory>] [--public-url <url>]
@@ -33,7 +38,9 @@ const usage = `Usage: foliolet serve (--seed <path> | --import <file>) [--addr <
                       [--webhooks <file>] [--allow-external-webhooks]
                       [--allow-external-controls] [--allow-host <name>]...
        foliolet healthcheck [--addr <host:port>] [--timeout <duration>]
-       foliolet licenses`
+       foliolet licenses
+
+Set ` + signingSecretEnv + ` to sign the requests of "serve" to webhooks.`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -139,6 +146,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 	}
 
+	signingSecret, err := loadSigningSecret()
+	if err != nil {
+		return err
+	}
+
 	return server.Run(ctx, server.Options{
 		Addr:        *addr,
 		PreviewAddr: *previewAddr,
@@ -148,7 +160,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			if err != nil {
 				return server.Application{}, err
 			}
-			fixture.Webhooks = webhooks
+			fixture.Webhooks, fixture.SigningSecret = webhooks, signingSecret
 			library, err := files.Open(*assetFiles, fixture.Files, publicURL)
 			if err != nil {
 				return server.Application{}, err
@@ -160,6 +172,20 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			return initialize(ctx, database, library, fixture, *allowExternal, *allowExternalControls, allowedHosts, stderr), nil
 		},
 	})
+}
+
+// loadSigningSecret returns nil if the variable is not set. An empty variable is
+// an error, because a missing value would otherwise turn signatures off.
+func loadSigningSecret() (*seed.SigningSecret, error) {
+	value, found := os.LookupEnv(signingSecretEnv)
+	if !found {
+		return nil, nil
+	}
+	if err := webhook.CheckSigningSecret(value); err != nil {
+		return nil, fmt.Errorf("%s %w", signingSecretEnv, err)
+	}
+	created := time.Unix(0, 0).UTC()
+	return &seed.SigningSecret{Value: value, Version: 1, CreatedAt: created, UpdatedAt: created}, nil
 }
 
 // parsePublicURL returns a URL that ends with the host and port.

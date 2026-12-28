@@ -10,6 +10,7 @@
     "test": "node --test"
   },
   "devDependencies": {
+    "@contentful/node-apps-toolkit": "4.1.0",
     "contentful": "11.12.11",
     "contentful-management": "12.21.3"
   }

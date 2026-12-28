@@ -209,8 +209,8 @@ func (api management) decodeWebhook(body io.Reader) (webhookInput, error) {
 	return input, nil
 }
 
-func rejectWebhookSettings(w http.ResponseWriter, _ *http.Request) {
-	writeError(w, invalid("Webhook signing secrets and retry policies are not supported."))
+func rejectRetryPolicy(w http.ResponseWriter, _ *http.Request) {
+	writeError(w, invalid("Webhook retry policies are not supported."))
 }
 
 func rejectWebhookCalls(w http.ResponseWriter, _ *http.Request) {
