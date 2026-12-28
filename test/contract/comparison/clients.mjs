@@ -112,6 +112,7 @@ export function createRawClient(target) {
     }),
     unpublishEntry: (id) => manage(`/entries/${id}/published`, { method: "DELETE" }),
     deleteEntry: (id) => manage(`/entries/${id}`, { method: "DELETE" }),
+    createAsset: (id, fields) => manage(`/assets/${id}`, { method: "PUT", body: { fields } }),
   };
 }
 
@@ -154,7 +155,7 @@ export function createSDKClient(target) {
     delivery: createReader("delivery"),
     ...(target.previewToken && { preview: createReader("preview") }),
   };
-  const { entry } = createManagementClient({
+  const { asset, entry } = createManagementClient({
     ...connection(target.managementURL), accessToken: target.managementToken,
   }, {
     type: "plain", defaults: { spaceId: target.space, environmentId: target.environment },
@@ -210,6 +211,7 @@ export function createSDKClient(target) {
     createEntry: (contentTypeId, entryId, fields) => manage(() => (
       entry.createWithId({ contentTypeId, entryId }, { fields })
     )),
+    createAsset: (assetId, fields) => manage(() => asset.createWithId({ assetId }, { fields })),
     readDraft: (entryId) => manage(() => entry.get({ entryId })),
     updateEntry: (entryId, version, fields) => manage(() => (
       entry.update({ entryId }, { sys: { version }, fields })

@@ -29,6 +29,9 @@ Ctrl+C in the server terminal to stop Foliolet.
 - **Delivery and Preview.** Read published entries and assets with locale
   fallback, filters, linked resources, and synchronization through Delivery.
   Enable a separate Preview listener with `--preview-addr` to read drafts.
+  Entry collections follow entry links up to `include` levels (one by default)
+  and return assets linked from those entries, including at the last level.
+  Use `include=0` to omit linked resources.
 - **Management.** Edit content types, entries, and asset metadata. Entry and
   asset writes support version checks, publishing, and unpublishing.
 - **GraphQL Content API.** Query single entries, assets, and collections from

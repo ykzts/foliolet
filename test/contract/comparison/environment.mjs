@@ -107,7 +107,7 @@ async function waitForLocale(target, code, { timing, signal }) {
  * remain. The IDs contain the random run ID, so nothing else can match. Reading
  * each resource first also covers writes whose response was lost.
  */
-export async function cleanUp(target, run, plan, { entryIDs, contentTypes, webhook }, timing) {
+export async function cleanUp(target, run, plan, { entryIDs, assetIDs, contentTypes, webhook }, timing) {
   const remaining = [];
   const manage = (path, options) => callRemote(
     () => sendRaw(target, "management", path, options), { read: true, pause: timing.pause },
@@ -146,6 +146,9 @@ export async function cleanUp(target, run, plan, { entryIDs, contentTypes, webho
   }
   for (const id of entryIDs) {
     await remove(`entry ${id}`, () => removePublishable(`/entries/${id}`));
+  }
+  for (const id of assetIDs) {
+    await remove(`asset ${id}`, () => removePublishable(`/assets/${id}`));
   }
   for (const { id } of contentTypes) {
     await remove(`content type ${id}`, () => removePublishable(`/content_types/${id}`));

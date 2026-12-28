@@ -44,7 +44,7 @@ func collectIncludes(tx *store.Tx, view store.View, scope store.Scope, page []re
 	var includes includedResources
 	var unresolved []unresolvedLink
 	frontier := page
-	for level := 0; level < depth && len(frontier) > 0; level++ {
+	for level := 0; level <= depth && len(frontier) > 0; level++ {
 		var next []resource
 		for _, source := range frontier {
 			links, err := resourceLinks(source)
@@ -52,7 +52,8 @@ func collectIncludes(tx *store.Tx, view store.View, scope store.Scope, page []re
 				return nil, nil, err
 			}
 			for _, target := range links {
-				if seen[target] {
+				// Asset links are resolved even from entries at the last level.
+				if seen[target] || (level == depth && target.Kind == store.Entry) {
 					continue
 				}
 				seen[target] = true
@@ -70,10 +71,10 @@ func collectIncludes(tx *store.Tx, view store.View, scope store.Scope, page []re
 				switch target.Kind {
 				case store.Entry:
 					includes.Entries = append(includes.Entries, item)
+					next = append(next, item)
 				case store.Asset:
 					includes.Assets = append(includes.Assets, item)
 				}
-				next = append(next, item)
 			}
 		}
 		frontier = next

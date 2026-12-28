@@ -45,13 +45,15 @@ export function planResources(run, plan, selected = ["entries"]) {
         displayField: "title",
         fields: group.contentTypeFields(id, plan),
       },
-      ids: Object.fromEntries(group.entryNames.map((name) => [name, `${id}-${name}`])),
+      ids: Object.fromEntries([...group.entryNames, ...(group.assetNames ?? [])]
+        .map((name) => [name, `${id}-${name}`])),
     };
   }));
   return {
     plans,
     contentTypes: plans.map(({ contentType }) => contentType),
-    entryIDs: plans.flatMap(({ ids }) => Object.values(ids)),
+    entryIDs: plans.flatMap(({ group, ids }) => group.entryNames.map((name) => ids[name])),
+    assetIDs: plans.flatMap(({ group, ids }) => (group.assetNames ?? []).map((name) => ids[name])),
   };
 }
 

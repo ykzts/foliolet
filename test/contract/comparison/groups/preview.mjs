@@ -3,10 +3,13 @@ export const preview = {
   name: "preview",
   views: ["raw", "sdk"],
   entryNames: ["alpha", "bravo"],
+  assetNames: ["portrait"],
   contentTypeFields: () => [
     { id: "title", name: "Title", type: "Symbol", localized: true, required: false },
     { id: "rank", name: "Rank", type: "Integer", localized: false, required: false },
     { id: "related", name: "Related", type: "Link", linkType: "Entry", localized: false, required: false },
+    { id: "image", name: "Image", type: "Link", linkType: "Asset", localized: false, required: false },
+    { id: "missingImage", name: "Missing image", type: "Link", linkType: "Asset", localized: false, required: false },
     { id: "note", name: "Note", type: "Symbol", localized: false, required: false, disabled: true },
   ],
   createFields({ defaultLocale, fallbackLocale }, ids) {
@@ -20,7 +23,12 @@ export const preview = {
     return {
       alpha: alpha("Alpha", "Alpha translated", 1),
       alphaEdited: alpha("Alpha edited", "Alpha edited and translated", 2),
-      bravo: { title: { [defaultLocale]: "Bravo" }, rank: { [defaultLocale]: 3 } },
+      bravo: {
+        title: { [defaultLocale]: "Bravo" }, rank: { [defaultLocale]: 3 },
+        image: { [defaultLocale]: { sys: { type: "Link", linkType: "Asset", id: ids.portrait } } },
+        missingImage: { [defaultLocale]: { sys: { type: "Link", linkType: "Asset", id: `${ids.portrait}-missing` } } },
+      },
+      portrait: { title: { [defaultLocale]: "Portrait" } },
     };
   },
   async compare({ read, write }, { type, ids, fields, plan }) {
@@ -40,6 +48,7 @@ export const preview = {
       client.publishEntry(ids[name], version)
     ));
 
+    await write("create a draft asset", ids.portrait, (client) => client.createAsset(ids.portrait, fields.portrait));
     await create("bravo");
     await create("alpha");
     await readBoth("before the first publication");
@@ -47,6 +56,11 @@ export const preview = {
     await readBoth("after the first publication");
     await publish("bravo");
     await readBoth("after publishing the linked entry");
+    for (const [label, api] of [["Preview", "preview"], ["Delivery", "delivery"]]) {
+      await read(`${label} assets linked at the last include level`, (client) => client.readEntries({
+        content_type: type, "sys.id": ids.alpha, include: 1, select: "sys,fields.related",
+      }, api));
+    }
 
     await write("edit", ids.alpha, (client, version) => (
       client.updateEntry(ids.alpha, version, fields.alphaEdited)
