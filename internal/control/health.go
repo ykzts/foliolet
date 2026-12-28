@@ -4,8 +4,6 @@ import (
 	"context"
 	"net/http"
 	"time"
-
-	"github.com/ykzts/foliolet/internal/store"
 )
 
 const (
@@ -28,8 +26,7 @@ func (api *controls) livez(w http.ResponseWriter, r *http.Request) {
 func (api *controls) readyz(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
 	defer cancel()
-	scope := store.Scope{Space: api.fixture.Space, Environment: api.fixture.Environment}
-	if api.resetting.Load() || api.db.Ping(ctx, scope) != nil {
+	if api.resetting.Load() || api.db.Ping(ctx, api.scope) != nil {
 		http.Error(w, "Not ready.", http.StatusServiceUnavailable)
 		return
 	}
