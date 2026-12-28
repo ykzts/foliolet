@@ -22,6 +22,26 @@ type ContentType struct {
 	UpdatedAt        time.Time
 	FirstPublishedAt time.Time
 	PublishedAt      time.Time
+	// RenamedFields maps the IDs of activated fields to their new IDs in the
+	// draft. The stored values of entries keep the activated IDs until the next
+	// activation.
+	RenamedFields map[string]string
+}
+
+// storedDraft is the encoding of a draft. The property for renamed fields is
+// omitted when empty, so drafts stored without it stay readable.
+type storedDraft struct {
+	seed.ContentType
+	RenamedFields map[string]string `json:"renamedFields,omitempty"`
+}
+
+// DraftFieldID returns the ID that an activated field has in the draft, unless
+// the draft no longer contains the field.
+func (c ContentType) DraftFieldID(activated string) string {
+	if id, renamed := c.RenamedFields[activated]; renamed {
+		return id
+	}
+	return activated
 }
 
 const contentTypeColumns = `
@@ -96,7 +116,7 @@ func (tx *Tx) ContentType(scope Scope, id string) (ContentType, error) {
 // order.
 func (tx *Tx) SaveContentType(scope Scope, contentType ContentType) error {
 	id := contentType.Draft.ID
-	draft, err := json.Marshal(contentType.Draft)
+	draft, err := json.Marshal(storedDraft{contentType.Draft, contentType.RenamedFields})
 	if err != nil {
 		return fmt.Errorf("encode content type %q: %w", id, err)
 	}
@@ -163,11 +183,12 @@ func (tx *Tx) HasEntries(scope Scope, contentType string) (found bool, err error
 	return found, nil
 }
 
-// RemoveEntryFields discards the values of fields from the drafts and the
-// published snapshots of all entries of a content type. It is not a change of
-// the entries, so their versions and timestamps stay the same.
-func (tx *Tx) RemoveEntryFields(scope Scope, contentType string, fields []string) error {
-	if len(fields) == 0 {
+// ConvertEntryFields discards the values of removed fields and moves those of
+// renamed fields to their new IDs in the drafts and the published snapshots of
+// all entries of a content type. It is not a change of the entries, so their
+// versions and timestamps stay the same. A new ID must not be one of the old IDs.
+func (tx *Tx) ConvertEntryFields(scope Scope, contentType string, removed []string, renamed map[string]string) error {
+	if len(removed) == 0 && len(renamed) == 0 {
 		return nil
 	}
 	entries, err := tx.list(scope, Entry, contentType)
@@ -175,11 +196,11 @@ func (tx *Tx) RemoveEntryFields(scope Scope, contentType string, fields []string
 		return err
 	}
 	for _, entry := range entries {
-		removed := removeFields(entry.Draft, fields)
+		changed := convertFields(entry.Draft, removed, renamed)
 		if entry.Published != nil {
-			removed = removeFields(entry.Published.Fields, fields) || removed
+			changed = convertFields(entry.Published.Fields, removed, renamed) || changed
 		}
-		if !removed {
+		if !changed {
 			continue
 		}
 		if err := tx.Save(scope, Entry, entry); err != nil {
@@ -189,14 +210,25 @@ func (tx *Tx) RemoveEntryFields(scope Scope, contentType string, fields []string
 	return nil
 }
 
-func removeFields(values seed.Fields, fields []string) (removed bool) {
-	for _, field := range fields {
+func convertFields(values seed.Fields, removed []string, renamed map[string]string) (changed bool) {
+	remove := func(field string) {
 		if _, exists := values[field]; exists {
 			delete(values, field)
-			removed = true
+			changed = true
 		}
 	}
-	return removed
+	for _, field := range removed {
+		remove(field)
+	}
+	for from, to := range renamed {
+		// Seeds can contain undeclared values, which are not those of the field.
+		remove(to)
+		if translations, exists := values[from]; exists {
+			values[to] = translations
+			remove(from)
+		}
+	}
+	return changed
 }
 
 // importContentTypes stores the content types of a seed as activated.
@@ -221,9 +253,11 @@ func readContentType(row interface{ Scan(...any) error }) (contentType ContentTy
 		&publishedVersion, &contentType.PublishedCounter, &firstPublishedAt, &publishedAt); err != nil {
 		return ContentType{}, err
 	}
-	if err := json.Unmarshal([]byte(draft), &contentType.Draft); err != nil {
+	var stored storedDraft
+	if err := json.Unmarshal([]byte(draft), &stored); err != nil {
 		return ContentType{}, fmt.Errorf("decode draft: %w", err)
 	}
+	contentType.Draft, contentType.RenamedFields = stored.ContentType, stored.RenamedFields
 	if published != nil {
 		// The schema requires all publication columns to accompany a definition.
 		if err := json.Unmarshal([]byte(*published), &contentType.Activated); err != nil {

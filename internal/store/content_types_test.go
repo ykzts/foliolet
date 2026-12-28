@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"reflect"
@@ -19,9 +20,11 @@ func TestContentTypesSurviveReopeningUntilReset(t *testing.T) {
 	activated := seed.ContentType{ID: "note", Name: "Note", Fields: []seed.FieldDefinition{{ID: "body", Name: "Body", Type: "Text"}}}
 	draft := activated
 	draft.Name = "Renamed"
+	draft.Fields = []seed.FieldDefinition{{ID: "text", Name: "Body", Type: "Text"}}
 	created := ContentType{
 		Draft: draft, Activated: &activated, Version: 3, PublishedVersion: 1, PublishedCounter: 1,
 		CreatedAt: now, UpdatedAt: now, FirstPublishedAt: now, PublishedAt: now,
+		RenamedFields: map[string]string{"body": "text"},
 	}
 	unactivated := ContentType{Draft: seed.ContentType{ID: "idea", Name: "Idea"}, Version: 1, CreatedAt: now, UpdatedAt: now}
 
@@ -64,7 +67,7 @@ func TestContentTypesSurviveReopeningUntilReset(t *testing.T) {
 }
 
 // Decoding every entry of a large environment would block other requests.
-func TestRemoveEntryFieldsReadsOnlyAffectedEntries(t *testing.T) {
+func TestConvertEntryFieldsReadsOnlyAffectedEntries(t *testing.T) {
 	fixture := loadFixture(t, "unpublished-edits")
 	other := fixture.Entries[0]
 	other.ID, other.ContentType = "other", "other"
@@ -80,10 +83,10 @@ func TestRemoveEntryFieldsReadsOnlyAffectedEntries(t *testing.T) {
 		if _, err := tx.sql.ExecContext(tx.ctx, "UPDATE resources SET draft = 'unreadable' WHERE id = 'other'"); err != nil {
 			return err
 		}
-		if err := tx.RemoveEntryFields(scope, "other", nil); err != nil {
-			t.Errorf("entries were read without a field to remove: %v", err)
+		if err := tx.ConvertEntryFields(scope, "other", nil, nil); err != nil {
+			t.Errorf("entries were read without a field to convert: %v", err)
 		}
-		if err := tx.RemoveEntryFields(scope, fixture.Entries[0].ContentType, []string{"title"}); err != nil {
+		if err := tx.ConvertEntryFields(scope, fixture.Entries[0].ContentType, []string{"title"}, nil); err != nil {
 			t.Errorf("entries of another content type were read: %v", err)
 		}
 		return nil
@@ -110,7 +113,7 @@ func TestRemoveEntryFieldsKeepsVersions(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if err := tx.RemoveEntryFields(key.Scope, entry.ContentType, []string{"title", "unknown"}); err != nil {
+		if err := tx.ConvertEntryFields(key.Scope, entry.ContentType, []string{"title", "unknown"}, nil); err != nil {
 			return err
 		}
 		after, err := tx.Changes(key.Scope, ChangeFilter{Published: true}, 0, 100, 100)
@@ -133,6 +136,41 @@ func TestRemoveEntryFieldsKeepsVersions(t *testing.T) {
 			t.Errorf("an entry of another content type lost its value: %+v", untouched)
 		}
 		return errors.Join(err, getErr, otherErr)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConvertEntryFieldsMovesRenamedValues(t *testing.T) {
+	value := func(text string) map[string]json.RawMessage {
+		return map[string]json.RawMessage{"en-US": json.RawMessage(`"` + text + `"`)}
+	}
+	fixture := loadFixture(t, "unpublished-edits")
+	entry := &fixture.Entries[0]
+	entry.Draft = seed.Fields{"title": value("draft"), "gone": value("gone"), "empty": value("undeclared"), "kept": value("kept")}
+	entry.Published.Fields = seed.Fields{"title": value("published"), "headline": value("undeclared")}
+	db, err := Open(t.Context(), fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	key := entryKey(fixture)
+	want := *entry
+	want.Draft = seed.Fields{"headline": value("draft"), "kept": value("kept")}
+	published := *entry.Published
+	published.Fields = seed.Fields{"headline": value("published")}
+	want.Published = &published
+	if err := db.Transact(t.Context(), func(tx *Tx) error {
+		if err := tx.ConvertEntryFields(key.Scope, entry.ContentType, []string{"gone"}, map[string]string{
+			"title": "headline", "unset": "empty",
+		}); err != nil {
+			return err
+		}
+		got, err := tx.Get(key)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("got entry %+v, want %+v", got, want)
+		}
+		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
