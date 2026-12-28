@@ -1,3 +1,5 @@
+import { hasInvalidSystemTimestamp } from "../comparator.mjs";
+
 /**
  * Compares the cache that a client builds with synchronizations. The number and
  * the order of the changes in a delta may differ, so only the result counts.
@@ -31,9 +33,13 @@ export const sync = {
         const { cache, token } = options ? { cache: new Map() } : states.get(client);
         const { token: next, body, ...outcome } = await client.sync(options ?? { token });
         if (!next) return { ...outcome, body };
-        const updated = applyChanges(cache, body.items.filter(({ sys }) => own.has(sys.id)));
+        const items = body.items.filter(({ sys }) => own.has(sys.id));
+        const updated = applyChanges(cache, items);
+        const invalidSyncTimestamps = items.filter(({ sys }) => (
+          sys.type.startsWith("Deleted") && hasInvalidSystemTimestamp(sys)
+        )).length;
         results.set(client, { cache: updated, token: next });
-        return { ...outcome, body: {
+        return { ...outcome, invalidSyncTimestamps, body: {
           items: [...updated.keys()].sort().map((id) => updated.get(id)),
           ...(options?.limit && body.pageSizes && { paging: describePaging(body.pageSizes, options.limit) }),
         } };

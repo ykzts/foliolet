@@ -15,7 +15,7 @@ const link = (linkType, id) => ({ sys: { type: "Link", linkType, id } });
 const entry = (id, title, sys = {}) => ({
   sys: {
     type: "Entry", id, contentType: link("ContentType", "article"), revision: 1, publishedVersion: 1,
-    createdAt: "2024-01-01T00:00:00Z", updatedAt: "2024-01-01T00:00:00.123456789Z", ...sys,
+    createdAt: "2024-01-01T00:00:00.520Z", updatedAt: "2024-01-01T00:00:00.500Z", ...sys,
   },
   fields: { title },
 });
@@ -62,6 +62,21 @@ test("comparator reports each meaningful difference by its path", () => {
   assert.deepEqual(compareOutcomes({ status: 404, error: "NotFound" }, { status: 404, error: "BadRequest" }), [
     { path: "outcome", local: "404 NotFound", remote: "404 BadRequest" },
   ]);
+});
+
+test("comparator flags malformed sys timestamps even when both sides have the same format", () => {
+  const graph = (publishedAt) => ({
+    status: 200, errors: [], body: { data: { entry: { sys: { publishedAt } } } },
+  });
+  const valid = graph("2026-01-01T00:00:00.500Z");
+  for (const stamp of ["2026-01-01T00:00:00Z", "2026-01-01T00:00:00.52Z",
+    "2026-01-01T00:00:00.5201Z", "2026-01-01T00:00:00.520+00:00"]) {
+    const invalid = graph(stamp);
+    assert.deepEqual(compareOutcomes(valid, invalid), [{
+      path: "body.data.entry.sys.publishedAt", local: '"<timestamp>"', remote: "<invalid sys timestamp>",
+    }]);
+    assert.equal(compareOutcomes(invalid, invalid).length, 1);
+  }
 });
 
 test("comparator leaves field values alone and keeps unknown remote values out of the report", () => {

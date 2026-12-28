@@ -46,7 +46,7 @@ export const graphql = {
   }
 }`;
     const detail = `query Detail($id: String!) {
-  entry: ${root}(id: $id) { sys { id } title related { sys { id } title } }
+  entry: ${root}(id: $id) { sys { id firstPublishedAt publishedAt } title related { sys { id } title } }
 }`;
 
     for (const name of ["alpha", "bravo", "charlie", "delta"]) {

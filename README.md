@@ -80,6 +80,12 @@ the logged backup as its `--database` and the original seed or export options.
 The backup contains the state from before migration. Pass `--reset-database`
 with the seed or export only when you intend to replace stored contents.
 
+Foliolet returns sys timestamps in UTC with three fractional digits. For seed
+and export timestamps with greater precision, Foliolet drops digits after the
+milliseconds when returning the value. Filters and sorting on `sys.createdAt`
+and `sys.updatedAt` use the displayed precision. Date fields keep their
+stored strings.
+
 ## Releases
 
 Prebuilt binaries are available from

@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/vektah/gqlparser/v2"
 	"github.com/vektah/gqlparser/v2/ast"
 	"github.com/ykzts/foliolet/internal/seed"
 	"github.com/ykzts/foliolet/internal/store"
+	"github.com/ykzts/foliolet/internal/systime"
 )
 
 type graphSchema struct {
@@ -35,7 +37,13 @@ func buildGraphQLSchema(models []seed.ContentType) (*graphSchema, error) {
 		resolvers: map[string]map[string]graphResolve{
 			"Query": {},
 			"Sys": {
-				"id": func(field graphField) (any, error) { return field.source, nil },
+				"id": func(field graphField) (any, error) { return field.source.(store.Snapshot).ID, nil },
+				"firstPublishedAt": func(field graphField) (any, error) {
+					return graphTimestamp(field.source.(store.Snapshot).FirstPublishedAt), nil
+				},
+				"publishedAt": func(field graphField) (any, error) {
+					return graphTimestamp(field.source.(store.Snapshot).PublishedAt), nil
+				},
 			},
 			"Asset": {
 				"sys":         resolveGraphSys,
@@ -50,7 +58,7 @@ func buildGraphQLSchema(models []seed.ContentType) (*graphSchema, error) {
 	types.WriteString(`
 		scalar DateTime
 		scalar JSON
-		type Sys { id: String! }
+		type Sys { id: String! firstPublishedAt: DateTime publishedAt: DateTime }
 		interface Entry { sys: Sys! }
 		input SysFilter { id: String }
 		type Asset {
@@ -277,5 +285,12 @@ func (schema *graphSchema) addCollection(types *strings.Builder, name, item stri
 }
 
 func resolveGraphSys(field graphField) (any, error) {
-	return field.source.(graphNode).data.ID, nil
+	return field.source.(graphNode).data, nil
+}
+
+func graphTimestamp(value time.Time) any {
+	if value.IsZero() {
+		return nil
+	}
+	return systime.Format(value)
 }
