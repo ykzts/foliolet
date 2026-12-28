@@ -38,6 +38,7 @@ func Handler(next http.Handler, database *store.Store, library *files.Library, d
 	mux.HandleFunc("DELETE "+contentTypes+"/{id}", api.deleteContentType)
 	mux.HandleFunc("PUT "+contentTypes+"/{id}/published", api.changeActivation)
 	mux.HandleFunc("DELETE "+contentTypes+"/{id}/published", api.changeActivation)
+	mux.HandleFunc("GET "+environment+"/public/content_types", api.listActivatedContentTypes)
 	for _, route := range []struct {
 		path string
 		kind store.Kind

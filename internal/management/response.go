@@ -21,6 +21,7 @@ type system struct {
 	PublishedAt      string `json:"publishedAt,omitempty"`
 	FirstPublishedAt string `json:"firstPublishedAt,omitempty"`
 	PublishedCounter int    `json:"publishedCounter,omitempty"`
+	Revision         int    `json:"revision,omitempty"`
 }
 
 type link struct {
@@ -60,8 +61,7 @@ type contentTypeResponse struct {
 }
 
 func describeContentType(scope store.Scope, contentType store.ContentType) contentTypeResponse {
-	draft := contentType.Draft
-	sys := scopedSystem(scope, "ContentType", draft.ID, contentType.Version)
+	sys := scopedSystem(scope, "ContentType", contentType.Draft.ID, contentType.Version)
 	sys.CreatedAt = contentType.CreatedAt.Format(time.RFC3339Nano)
 	sys.UpdatedAt = contentType.UpdatedAt.Format(time.RFC3339Nano)
 	if contentType.PublishedCounter > 0 {
@@ -72,9 +72,23 @@ func describeContentType(scope store.Scope, contentType store.ContentType) conte
 		sys.PublishedVersion = contentType.PublishedVersion
 		sys.PublishedAt = contentType.PublishedAt.Format(time.RFC3339Nano)
 	}
+	return describeDefinition(sys, contentType.Draft)
+}
+
+// describeActivatedContentType requires an activated definition. As in
+// Contentful, sys describes the activations and has no draft version.
+func describeActivatedContentType(scope store.Scope, contentType store.ContentType) contentTypeResponse {
+	sys := scopedSystem(scope, "ContentType", contentType.Activated.ID, 0)
+	sys.CreatedAt = contentType.FirstPublishedAt.Format(time.RFC3339Nano)
+	sys.UpdatedAt = contentType.PublishedAt.Format(time.RFC3339Nano)
+	sys.Revision = contentType.PublishedCounter
+	return describeDefinition(sys, *contentType.Activated)
+}
+
+func describeDefinition(sys system, definition seed.ContentType) contentTypeResponse {
 	return contentTypeResponse{
-		Sys: sys, Name: draft.Name, Description: draft.Description,
-		DisplayField: draft.DisplayField, Fields: append([]seed.FieldDefinition{}, draft.Fields...),
+		Sys: sys, Name: definition.Name, Description: definition.Description,
+		DisplayField: definition.DisplayField, Fields: append([]seed.FieldDefinition{}, definition.Fields...),
 	}
 }
 
