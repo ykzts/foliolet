@@ -13,8 +13,6 @@ const identifierPattern = /^[A-Za-z_]{1,64}$/;
 const absent = Symbol("absent");
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-const hasOnlyEmptyLists = (value) => isObject(value) &&
-  Object.values(value).every((list) => Array.isArray(list) && list.length === 0);
 
 /**
  * Compares two outcomes of one operation. An outcome has a status, an error ID
@@ -81,7 +79,7 @@ export function normalize(body) {
         // With all locales, a field holds one value for each of them.
         isObject(field) && !field.sys ? mapValues(field, normalizeLinked) : normalizeLinked(field)
       ));
-    } else if (name !== "metadata" || !hasOnlyEmptyLists(value)) {
+    } else {
       result[name] = value;
     }
   }

@@ -18,6 +18,7 @@ const entry = (id, title, sys = {}) => ({
     createdAt: "2024-01-01T00:00:00Z", updatedAt: "2024-01-01T00:00:00.123456789Z", ...sys,
   },
   fields: { title },
+  metadata: { tags: [], concepts: [] },
 });
 
 const page = (...items) => ({
@@ -27,10 +28,10 @@ const page = (...items) => ({
 
 test("comparator accepts outcomes that differ only in variable values", () => {
   const remote = page(
-    { ...entry("a", "Alpha", {
+    entry("a", "Alpha", {
       createdAt: "2026-05-04T03:02:01.000Z", updatedAt: "2026-05-04T03:02:02.000Z",
       createdBy: link("User", "account"), automationTags: [], urn: "crn:contentful:::content:synthetic",
-    }), metadata: { tags: [], concepts: [] } },
+    }),
     entry("b", "Bravo"),
   );
   assert.deepEqual(compareOutcomes(page(entry("a", "Alpha"), entry("b", "Bravo")), remote), []);
@@ -51,6 +52,8 @@ test("comparator reports each meaningful difference by its path", () => {
       { path: "body.items[a].sys.publishedVersion", local: "1", remote: "3" }],
     ["missing timestamp", page(entry("a", "Alpha", { updatedAt: undefined }), entry("b", "Bravo")),
       { path: "body.items[a].sys.updatedAt", local: '"<timestamp>"', remote: "absent" }],
+    ["missing metadata", page({ ...entry("a", "Alpha"), metadata: undefined }, entry("b", "Bravo")),
+      { path: "body.items[a].metadata", local: "<object>", remote: "absent" }],
     ["media type", { ...local, mediaType: "text/html" },
       { path: "mediaType", local: '"application/json"', remote: "<other string>" }],
     ["status", { status: 400, mediaType: "application/json", error: "InvalidQuery" },
@@ -78,7 +81,7 @@ test("comparator leaves field values alone and keeps unknown remote values out o
   assert.equal(report, [
     "MISMATCH raw: example",
     "  body.fields.title", '    Foliolet:   "Alpha"', "    Contentful: <other string>",
-    "  body.metadata", "    Foliolet:   absent", "    Contentful: <object>",
+    "  body.metadata.tags order", "    Foliolet:   []", "    Contentful: [<other string>]",
     "  body.sys.archivedBy", "    Foliolet:   absent", "    Contentful: <object>",
   ].join("\n"));
   const reused = compareOutcomes(local, { status: 200, body: entry("a", "Bravo") }, ["Bravo"]);

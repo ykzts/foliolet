@@ -184,7 +184,6 @@ function decorate(body, management) {
   }
   return {
     ...body,
-    metadata: { tags: [], concepts: [] },
     sys: { ...body.sys, ...(management && { createdBy: user, updatedBy: user, automationTags: [] }) },
   };
 }

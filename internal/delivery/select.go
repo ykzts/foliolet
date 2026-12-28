@@ -19,9 +19,10 @@ var (
 		"createdAt", "updatedAt", "revision", "publishedVersion",
 	}
 	selectableAssetFields = []string{"title", "description", "file"}
+	selectableMetadata    = []string{"tags", "concepts"}
 )
 
-// propertySet names the selected properties of a sys or fields object.
+// propertySet names the selected properties of a top-level object.
 type propertySet struct {
 	all   bool
 	names map[string]bool
@@ -36,13 +37,15 @@ func (set *propertySet) add(name string) {
 
 // selection narrows the items of a collection. Included resources stay whole.
 type selection struct {
-	sys    propertySet
-	fields propertySet
+	sys      propertySet
+	fields   propertySet
+	metadata propertySet
 }
 
 type selectedResource struct {
-	Sys    any `json:"sys,omitempty"`
-	Fields any `json:"fields,omitempty"`
+	Sys      any `json:"sys,omitempty"`
+	Fields   any `json:"fields,omitempty"`
+	Metadata any `json:"metadata,omitempty"`
 }
 
 type selectedCollection struct {
@@ -60,9 +63,6 @@ func compileSelection(query deliveryQuery, kind store.Kind, catalog store.Catalo
 	}
 	sysNames, fieldNames := selectableSys, selectableAssetFields
 	if kind == store.Entry {
-		if query.contentType == "" {
-			return nil, errors.New("select requires content_type")
-		}
 		sysNames = append(slices.Clone(sysNames), "contentType")
 		fieldNames = nil
 		model, err := searchModel(catalog, query.contentType)
@@ -83,7 +83,12 @@ func compileSelection(query deliveryQuery, kind store.Kind, catalog store.Catalo
 		case "sys":
 			set, known = &result.sys, sysNames
 		case "fields":
+			if nested && kind == store.Entry && query.contentType == "" {
+				return nil, errors.New("selecting individual entry fields requires content_type")
+			}
 			set, known = &result.fields, fieldNames
+		case "metadata":
+			set, known = &result.metadata, selectableMetadata
 		default:
 			return nil, fmt.Errorf("select does not support the property %q", path)
 		}
@@ -122,6 +127,13 @@ func (s *selection) apply(page collection) (any, error) {
 	result := selectedCollection{collection: page, Items: make([]selectedResource, 0, len(page.Items))}
 	for _, item := range page.Items {
 		selected := selectedResource{Fields: item.Fields}
+		if s.metadata.all {
+			selected.Metadata = item.Metadata
+		} else if len(s.metadata.names) > 0 {
+			selected.Metadata = pick(map[string][]json.RawMessage{
+				"tags": item.Metadata.Tags, "concepts": item.Metadata.Concepts,
+			}, s.metadata.names)
+		}
 		if s.sys.all {
 			selected.Sys = item.Sys
 		} else if len(s.sys.names) > 0 {
