@@ -124,7 +124,8 @@ test("content types are listed with their drafts, and versions are checked", asy
   await assert.rejects(contentType.getMany({ query: { order: "name" } }), rejection(400, "BadRequest"));
 
   await assert.rejects(
-    contentType.createWithId({ contentTypeId: "note" }, { name: "Duplicate", fields: [] }), rejection(409, "Conflict"),
+    contentType.createWithId({ contentTypeId: "note" }, { name: "Duplicate", fields: [] }),
+    rejection(409, "VersionMismatch"),
   );
   const outcomes = await Promise.allSettled(["First", "Second"].map(
     (name) => contentType.update({ contentTypeId: "note" }, { ...note, name }),

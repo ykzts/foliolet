@@ -21,7 +21,7 @@ func (api management) changePublication(kind store.Kind) http.HandlerFunc {
 			writeError(w, err)
 			return
 		}
-		if publishing && version == 0 {
+		if publishing && version == nil {
 			writeError(w, invalid(versionHeader+" is required when publishing an "+noun(kind)+"."))
 			return
 		}
@@ -35,10 +35,8 @@ func (api management) changePublication(kind store.Kind) http.HandlerFunc {
 			if err != nil {
 				return 0, nil, err
 			}
-			if version != 0 {
-				if err := checkVersion(noun(kind), resource.Version, version); err != nil {
-					return 0, nil, err
-				}
+			if err := checkVersion(noun(kind), resource.Version, version); err != nil {
+				return 0, nil, err
 			}
 
 			if now := time.Now().UTC(); now.After(resource.UpdatedAt) {

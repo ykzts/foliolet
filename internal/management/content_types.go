@@ -67,7 +67,7 @@ func (api management) writeContentType(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	if r.Method == http.MethodPost {
-		if version != 0 {
+		if version != nil {
 			writeError(w, invalid(versionHeader+" is not used when creating a content type."))
 			return
 		}
@@ -88,7 +88,7 @@ func (api management) writeContentType(w http.ResponseWriter, r *http.Request) {
 		now := time.Now().UTC()
 		status := http.StatusOK
 		switch {
-		case version != 0:
+		case version != nil:
 			if !found {
 				return 0, nil, sql.ErrNoRows
 			}
@@ -100,7 +100,7 @@ func (api management) writeContentType(w http.ResponseWriter, r *http.Request) {
 				contentType.UpdatedAt = now
 			}
 		case found:
-			return 0, nil, conflict("A content type with that ID already exists.")
+			return 0, nil, missingVersion("A content type", contentType.Version)
 		default:
 			contentType = store.ContentType{
 				Draft: seed.ContentType{ID: id}, Version: 1, CreatedAt: now, UpdatedAt: now,
@@ -130,10 +130,8 @@ func (api management) deleteContentType(w http.ResponseWriter, r *http.Request) 
 		if err != nil {
 			return 0, nil, err
 		}
-		if version != 0 {
-			if err := checkVersion("content type", contentType.Version, version); err != nil {
-				return 0, nil, err
-			}
+		if err := checkVersion("content type", contentType.Version, version); err != nil {
+			return 0, nil, err
 		}
 		if contentType.Activated != nil {
 			return 0, nil, invalid("Cannot delete published")
@@ -155,7 +153,7 @@ func (api management) changeActivation(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	if activating && version == 0 {
+	if activating && version == nil {
 		writeError(w, invalid(versionHeader+" is required when activating a content type."))
 		return
 	}
@@ -169,10 +167,8 @@ func (api management) changeActivation(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		if version != 0 {
-			if err := checkVersion("content type", contentType.Version, version); err != nil {
-				return 0, nil, err
-			}
+		if err := checkVersion("content type", contentType.Version, version); err != nil {
+			return 0, nil, err
 		}
 		if now := time.Now().UTC(); now.After(contentType.UpdatedAt) {
 			contentType.UpdatedAt = now

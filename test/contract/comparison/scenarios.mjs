@@ -153,6 +153,14 @@ async function compareEntries({ read, readDraft, write }, { type, ids, fields, p
   await readDraft("read the unpublished draft", id);
   await write("delete", id, (client) => client.deleteEntry(id));
   await readDraft("read after deletion", id);
+
+  // Contentful does not document a publication without a version. This entry is
+  // last, so that a difference does not affect the other scenarios.
+  await write("edit without a version", ids.echo, (client) => (
+    client.updateEntry(ids.echo, undefined, fields.charlie)
+  ));
+  await readDraft("read the draft after an edit without a version", ids.echo);
+  await write("publish without a version", ids.echo, (client) => client.publishEntry(ids.echo));
 }
 
 /**

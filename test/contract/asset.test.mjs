@@ -155,7 +155,7 @@ test("assets are created with both ID modes and share IDs with entries independe
   const entry = await environment.getEntry("draft");
   const asset = await environment.createAssetWithId("draft", { fields });
   assert.equal(asset.sys.version, 1);
-  await assert.rejects(environment.createAssetWithId("draft", { fields }), sdkError("Conflict", 409));
+  await assert.rejects(environment.createAssetWithId("draft", { fields }), sdkError("VersionMismatch", 409));
   const published = await asset.publish();
   assert.equal(published.sys.publishedCounter, 1);
   assert.equal((await delivery.getAsset("draft")).fields.file.fileName, "local.png");
