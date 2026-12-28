@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -102,16 +102,18 @@ test("imported omissions apply to reads and upgrade an existing database", async
   note.fields[0].omitted = true;
   const options = { importFile, preview: true };
   await writeFile(importFile, JSON.stringify({ ...data, contentTypes: [{ ...article, name: "Changed article" }, note] }));
-  await assert.rejects(startFoliolet(t, { ...options, databaseFile, upgradeDatabase: true }), /different seed/);
+  const original = await readFile(databaseFile);
+  await assert.rejects(startFoliolet(t, { ...options, databaseFile }), /different seed/);
+  assert.deepEqual(await readFile(databaseFile), original);
+  assert.deepEqual((await readdir(directory)).sort(), ["export.json", "state.db"]);
   await writeFile(importFile, JSON.stringify(data));
-  await assert.rejects(startFoliolet(t, { ...options, databaseFile }), /pass --upgrade-database/);
   const read = async (url, path, headers) => {
     const response = await request(url, path, { headers });
     assert.equal(response.status, 200);
     return response.json();
   };
-  for (const [fileOptions, expectedRank] of [
-    [{}, 5], [{ databaseFile, upgradeDatabase: true }, 42], [{ databaseFile }, 42],
+  for (const [fileOptions, expectedRank, migrates] of [
+    [{}, 5, false], [{ databaseFile }, 42, true], [{ databaseFile }, 42, false],
   ]) {
     const server = await startFoliolet(t, { ...options, ...fileOptions });
     const path = `${scope}/entries/intro`;
@@ -138,8 +140,22 @@ test("imported omissions apply to reads and upgrade an existing database", async
       assert.deepEqual(stored, edited);
       assert.deepEqual(await read(server.baseURL, `${scope}/content_types/note`, cma), editedNote);
     }
-    assert.equal(await server.stopAndReadStderr(), "");
+    const stderr = await server.stopAndReadStderr();
+    if (migrates) {
+      const backups = (await readdir(directory)).filter((name) => name.startsWith("state.db.backup-"));
+      assert.equal(backups.length, 1);
+      const backup = join(directory, backups[0]);
+      assert.equal(stderr, `foliolet: pre-migration database backup: ${JSON.stringify(backup)}\n`);
+      const restored = await startFoliolet(t, { databaseFile: backup, withoutSeed: true });
+      const restoredDraft = await read(restored.baseURL, path, cma);
+      assert.deepEqual(restoredDraft, edited);
+      assert.equal((await createClients(restored.baseURL).delivery.getEntry("intro")).fields.rank, 5);
+      await restored.stop();
+    } else {
+      assert.equal(stderr, "");
+    }
   }
+  assert.equal((await readdir(directory)).filter((name) => name.startsWith("state.db.backup-")).length, 1);
 });
 
 test("exported webhooks and asset URLs receive no requests", async (t) => {

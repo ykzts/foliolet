@@ -46,6 +46,29 @@ tokens for local SDK requests. State is in memory by default. Pass
 serving local files. Binary uploads, asset processing, and the Images API are
 unsupported.
 
+## Persistent databases
+
+Use the original seed directory or Contentful export when starting a new
+release with an existing database.
+
+```sh
+./foliolet serve --database ./state.db --seed testdata/seeds/populated
+# If the database was created with a Contentful export:
+./foliolet serve --database ./state.db --import ./export.json
+```
+
+Before reporting readiness, Foliolet applies supported schema migrations and
+updates definitions for omitted Contentful fields while keeping stored edits.
+When a migration is needed, it first writes a SQLite backup beside the database
+and prints its path to standard error. A missing or mismatched input or an
+unsupported schema prevents the migration. After migration, you can reopen the
+database with just `--database ./state.db` if you do not need seed-based resets.
+
+To return to the earlier release, stop Foliolet and start that release with
+the logged backup as its `--database` and the original seed or export options.
+The backup contains the state from before migration. Pass `--reset-database`
+with the seed or export only when you intend to replace stored contents.
+
 ## Releases
 
 Prebuilt binaries are available from
