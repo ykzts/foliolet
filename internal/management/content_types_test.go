@@ -2,6 +2,7 @@ package management
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -83,6 +84,30 @@ func TestContentTypeDefinitionChecks(t *testing.T) {
 			{"id": "title", "name": "Title", "type": "Text"},
 			{"id": "links", "name": "Links", "type": "Array", "items": {"type": "Link", "linkType": "Asset"}}
 		]}`, []string{`fieldTypeChange ["fields",0,"type"]`, `fieldTypeChange ["fields",1,"type"]`}},
+
+		{"renamed field", nil, `{"name": "New", "displayField": "title", "fields": [
+			{"id": "title", "newId": "headline", "name": "Title", "type": "Symbol"}]}`, nil},
+		{"display field with the new ID", nil, `{"name": "New", "displayField": "headline", "fields": [
+			{"id": "title", "newId": "headline", "name": "Title", "type": "Symbol"}]}`, nil},
+		{"renamed activated fields", &activated, `{"name": "Active", "displayField": "title", "fields": [
+			{"id": "title", "newId": "headline", "name": "Title", "type": "Symbol"},
+			{"id": "old", "newId": "older", "name": "Old", "type": "Symbol", "omitted": true}, ` + links + `]}`, nil},
+		{"invalid new IDs", nil, `{"name": "New", "fields": [
+			{"id": "a", "newId": "", "name": "A", "type": "Symbol"},
+			{"id": "b", "newId": "1b", "name": "B", "type": "Symbol"},
+			{"id": "c", "newId": "c-d", "name": "C", "type": "Symbol"},
+			{"id": "d", "newId": "` + strings.Repeat("d", 65) + `", "name": "D", "type": "Symbol"}
+		]}`, []string{`regexp ["fields",0,"newId"]`, `regexp ["fields",1,"newId"]`, `regexp ["fields",2,"newId"]`, `regexp ["fields",3,"newId"]`}},
+		{"used new IDs", nil, `{"name": "New", "fields": [
+			{"id": "a", "newId": "a", "name": "A", "type": "Symbol"},
+			{"id": "b", "newId": "c", "name": "B", "type": "Symbol"},
+			{"id": "c", "newId": "x", "name": "C", "type": "Symbol"},
+			{"id": "d", "newId": "x", "name": "D", "type": "Symbol"}
+		]}`, []string{`uniqueFieldIds ["fields",0,"newId"]`, `uniqueFieldIds ["fields",1,"newId"]`, `uniqueFieldIds ["fields",3,"newId"]`}},
+		{"new ID of a deleted field", &activated, `{"name": "Active", "fields": [
+			{"id": "title", "newId": "old", "name": "Title", "type": "Symbol"}, ` + links + `]}`, []string{`uniqueFieldIds ["fields",0,"newId"]`}},
+		{"renamed field with another type", &activated, `{"name": "Active", "fields": [
+			{"id": "title", "newId": "headline", "name": "Title", "type": "Text"}, ` + links + `]}`, []string{`fieldTypeChange ["fields",0,"type"]`}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			input, err := decodeContentType(strings.NewReader(tc.input))
@@ -93,14 +118,7 @@ func TestContentTypeDefinitionChecks(t *testing.T) {
 			if tc.current != nil {
 				current = store.ContentType{Draft: *tc.current, Activated: tc.current}
 			}
-			var got []string
-			for _, problem := range input.check(current, tc.current != nil) {
-				path, err := json.Marshal(problem.Path)
-				if err != nil {
-					t.Fatal(err)
-				}
-				got = append(got, problem.Name+" "+string(path))
-			}
+			got := problemPaths(t, input.check(current, tc.current != nil))
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("got %q, want %q", got, tc.want)
 			}
@@ -108,21 +126,79 @@ func TestContentTypeDefinitionChecks(t *testing.T) {
 	}
 }
 
+// A draft that already renames the activated field title to headline.
+func TestChangesAfterRenamingField(t *testing.T) {
+	field := func(id string) seed.FieldDefinition {
+		return seed.FieldDefinition{ID: id, Name: "Title", Type: "Symbol"}
+	}
+	current := store.ContentType{
+		Draft:         seed.ContentType{ID: "active", Name: "Active", DisplayField: "headline", Fields: []seed.FieldDefinition{field("headline")}},
+		Activated:     &seed.ContentType{ID: "active", Name: "Active", DisplayField: "title", Fields: []seed.FieldDefinition{field("title")}},
+		RenamedFields: map[string]string{"title": "headline"},
+	}
+	for _, tc := range []struct {
+		name, fields string
+		want         []string
+		renamed      map[string]string
+	}{
+		{"unchanged", `{"id": "headline", "name": "Title", "type": "Symbol"}`, nil, map[string]string{"title": "headline"}},
+		{"renamed again", `{"id": "headline", "newId": "heading", "name": "Title", "type": "Symbol"}`, nil, map[string]string{"title": "heading"}},
+		{"restored", `{"id": "headline", "newId": "title", "name": "Title", "type": "Symbol"}`, nil, nil},
+		{"another type", `{"id": "headline", "name": "Title", "type": "Text"}`, []string{`fieldTypeChange ["fields",0,"type"]`}, nil},
+		{"deleted", `{"id": "headline", "deleted": true}`, []string{`omittedBeforeDeleted ["fields",0]`}, nil},
+		{"left out", ``, []string{`omittedBeforeDeleted ["fields"]`}, nil},
+		{"previous ID for a new field", `{"id": "headline", "name": "Title", "type": "Symbol"}, {"id": "title", "name": "New", "type": "Text"}`,
+			[]string{`uniqueFieldIds ["fields",1,"id"]`}, nil},
+		{"previous ID for another field", `{"id": "headline", "name": "Title", "type": "Symbol"}, {"id": "body", "newId": "title", "name": "Body", "type": "Text"}`,
+			[]string{`uniqueFieldIds ["fields",1,"newId"]`}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input, err := decodeContentType(strings.NewReader(`{"name": "Active", "fields": [` + tc.fields + `]}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := problemPaths(t, input.check(current, true)); !slices.Equal(got, tc.want) {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+			if len(tc.want) > 0 {
+				return
+			}
+			if got := input.renamedFields(current); !maps.Equal(got, tc.renamed) {
+				t.Errorf("got renamed fields %v, want %v", got, tc.renamed)
+			}
+		})
+	}
+}
+
+// problemPaths formats the name of each problem with its path.
+func problemPaths(t *testing.T, problems []validationError) (formatted []string) {
+	t.Helper()
+	for _, problem := range problems {
+		path, err := json.Marshal(problem.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		formatted = append(formatted, problem.Name+" "+string(path))
+	}
+	return formatted
+}
+
 func TestContentTypePayload(t *testing.T) {
 	for _, payload := range []string{
 		``, `[]`, `{"name": 1}`, `{"unknown": true}`, `{"fields": {}}`, `{"fields": [{"id": "a", "unknown": true}]}`,
-		`{"fields": [{"id": "a", "defaultValue": "x"}]}`, `{} {}`,
+		`{"fields": [{"id": "a", "defaultValue": "x"}]}`, `{"fields": [{"id": "a", "newId": 1}]}`, `{} {}`,
 	} {
 		if _, err := decodeContentType(strings.NewReader(payload)); err == nil {
 			t.Errorf("accepted the payload %q", payload)
 		}
 	}
-	input, err := decodeContentType(strings.NewReader(`{"sys": {"id": "x"}, "description": null, "displayField": null, "fields": [
-		{"id": "kept"}, {"id": "gone", "deleted": true}]}`))
+	input, err := decodeContentType(strings.NewReader(`{"sys": {"id": "x"}, "description": null, "displayField": "old", "fields": [
+		{"id": "kept", "newId": null}, {"id": "old", "newId": "new"}, {"id": "gone", "deleted": true}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if definition := input.definition("note"); definition.ID != "note" || len(definition.Fields) != 1 || definition.Fields[0].ID != "kept" {
+	if definition := input.definition("note"); definition.ID != "note" || definition.DisplayField != "new" ||
+		len(definition.Fields) != 2 || definition.Fields[0].ID != "kept" || definition.Fields[1].ID != "new" {
 		t.Errorf("unexpected definition %+v", definition)
 	}
 }
