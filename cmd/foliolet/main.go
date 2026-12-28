@@ -1,3 +1,23 @@
+// Foliolet is an independent local emulator for Contentful workflows. It serves
+// content from a seed directory or a Contentful export file through local
+// versions of the Contentful APIs.
+//
+// Usage:
+//
+//	foliolet serve (--seed <path> | --import <file>) [options]
+//	foliolet healthcheck [--addr <host:port>] [--timeout <duration>]
+//	foliolet licenses
+//
+// The commands are:
+//
+//   - serve starts the emulator, by default on 127.0.0.1:8080.
+//   - healthcheck exits with status 0 if a running instance is ready.
+//   - licenses prints the third-party notices.
+//
+// Run foliolet --help for the options of serve. The [README] describes them, the
+// seed format and the supported parts of the APIs.
+//
+// [README]: https://github.com/ykzts/foliolet#readme
 package main
 
 import (
