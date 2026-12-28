@@ -123,16 +123,16 @@ For `asset-urls`, set `FOLIOLET_COMPARE_PUBLISHED_ASSET_URL`,
 to original synthetic `images.ctfassets.net` URLs. Use a published image and
 a processed draft in the target environment's default locale, and a published
 image from another space. Run the command above with `--scenarios=asset-urls`.
-The runner leaves the assets in place. The real Contentful result is tracked in
-[issue #113](https://github.com/ykzts/foliolet/issues/113).
+The group creates one entry per case and client and leaves the supplied assets
+in place. Track the live result in [issue #113](https://github.com/ykzts/foliolet/issues/113).
 
 Foliolet includes assets reached through explicit Asset links. Plain URLs in
 Text and Symbol fields, including Foliolet's `/files/` URLs, do not add assets.
 
 ### Remote resources
 
-Each group creates one content type and its synthetic entries for raw requests,
-and another set for the SDKs if they support the API. The IDs start with
+Each group creates one content type with up to six entries for raw requests,
+and another one for the SDKs if they support the API. The IDs start with
 `foliolet-compare-` and a random run ID. The `webhooks` group also creates a
 Webhook in the space, whose filters select the environment and the entries of the
 run. If no locale falls back directly to the default locale, the command also

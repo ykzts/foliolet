@@ -30,8 +30,9 @@ const entries = {
  * every view, so a run can select any of them.
  */
 export const groups = new Map(
-  [entries, preview, sync, graphql, validation, defaults, webhooks, assetURLs].map((group) => [group.name, group]),
+  [entries, preview, sync, graphql, validation, defaults, webhooks].map((group) => [group.name, group]),
 );
+groups.set(assetURLs.name, assetURLs);
 
 /** The synthetic resources of a run. Each view uses its own content type. The plan has the locales. */
 export function planResources(run, plan, selected = ["entries"]) {
