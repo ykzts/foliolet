@@ -42,15 +42,10 @@ type exportContentType struct {
 		exportScope
 		ID string `json:"id"`
 	} `json:"sys"`
-	Name         string        `json:"name"`
-	Description  string        `json:"description"`
-	DisplayField string        `json:"displayField"`
-	Fields       []exportField `json:"fields"`
-}
-
-type exportField struct {
-	FieldDefinition
-	Omitted bool `json:"omitted"`
+	Name         string            `json:"name"`
+	Description  string            `json:"description"`
+	DisplayField string            `json:"displayField"`
+	Fields       []FieldDefinition `json:"fields"`
 }
 
 type exportResource struct {
@@ -102,21 +97,18 @@ func LoadExport(path string, checkDownload func(name string) error) (*Seed, []st
 			Code: locale.Code, Default: locale.Default, Fallback: locale.FallbackCode, Optional: locale.Optional,
 		})
 	}
-	for i, contentType := range input.ContentTypes {
-		var fields []FieldDefinition
-		for _, field := range contentType.Fields {
-			if field.Omitted {
-				warn("contentTypes[%d] %q: field %q is omitted from Delivery in Contentful, but Foliolet serves it", i, contentType.Sys.ID, field.ID)
-			}
+	var hasOmissions bool
+	for _, contentType := range input.ContentTypes {
+		for i, field := range contentType.Fields {
+			hasOmissions = hasOmissions || field.Omitted
 			// These settings are not imported, so that the identity of the seed in
 			// existing database files stays the same.
-			definition := field.FieldDefinition
-			definition.Disabled, definition.DefaultValue, definition.AllowedResources = false, nil, nil
-			fields = append(fields, definition)
+			field.Disabled, field.DefaultValue, field.AllowedResources = false, nil, nil
+			contentType.Fields[i] = field
 		}
 		converted.ContentTypes = append(converted.ContentTypes, ContentType{
 			ID: contentType.Sys.ID, Name: contentType.Name, Description: contentType.Description,
-			DisplayField: contentType.DisplayField, Fields: fields,
+			DisplayField: contentType.DisplayField, Fields: contentType.Fields,
 		})
 	}
 	scope, err := validateManifest(converted)
@@ -162,7 +154,26 @@ func LoadExport(path string, checkDownload func(name string) error) (*Seed, []st
 	}
 	fixture := converted.seed(entries, assets)
 	fixture.Files = files
+	fixture.hasExportOmissions = hasOmissions
 	return fixture, warnings, nil
+}
+
+// BeforeExportOmissions returns the fixture as older builds imported it, or
+// nil if importing omission flags did not change this fixture's identity.
+func (fixture *Seed) BeforeExportOmissions() *Seed {
+	if !fixture.hasExportOmissions {
+		return nil
+	}
+	legacy := *fixture
+	legacy.hasExportOmissions = false
+	legacy.ContentTypes = slices.Clone(fixture.ContentTypes)
+	for i, model := range legacy.ContentTypes {
+		legacy.ContentTypes[i].Fields = slices.Clone(model.Fields)
+		for j := range model.Fields {
+			legacy.ContentTypes[i].Fields[j].Omitted = false
+		}
+	}
+	return &legacy
 }
 
 // scope finds the one space and environment that the exported resources name.
