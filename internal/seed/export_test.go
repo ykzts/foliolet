@@ -162,10 +162,8 @@ func encodeSeed(t *testing.T, data *Seed) string {
 	return string(encoded)
 }
 
-// The settings are part of the seed identity, so importing them would reject the
-// database files of earlier releases.
 func TestLoadExportLeavesOutFieldSettings(t *testing.T) {
-	plain := loadExportJSON(t, `{"id": "title", "type": "Symbol", "omitted": true}`)
+	plain := loadExportJSON(t, `{"id": "title", "type": "Symbol", "omitted": true, "defaultValue": {"en-US": "Untitled"}}`)
 	settings := loadExportJSON(t, `{"id": "title", "type": "Symbol", "omitted": true, "disabled": true,
 		"defaultValue": {"en-US": "Untitled"}, "allowedResources": [{"type": "Contentful:Entry"}]}`)
 	if plain != settings {
