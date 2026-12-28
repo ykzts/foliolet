@@ -18,6 +18,7 @@ import (
 
 type controls struct {
 	db            *store.Store
+	scope         store.Scope
 	fixture       *seed.Seed
 	dispatcher    *webhook.Dispatcher
 	allowExternal bool
@@ -26,9 +27,11 @@ type controls struct {
 	resetting     atomic.Bool
 }
 
-func Handler(next http.Handler, db *store.Store, fixture *seed.Seed, dispatcher *webhook.Dispatcher, allowExternal bool, allowedHosts ...string) http.Handler {
+// Handler adds the controls to next. A reset restores the fixture and is
+// rejected if there is none.
+func Handler(next http.Handler, db *store.Store, scope store.Scope, fixture *seed.Seed, dispatcher *webhook.Dispatcher, allowExternal bool, allowedHosts ...string) http.Handler {
 	api := &controls{
-		db: db, fixture: fixture, dispatcher: dispatcher,
+		db: db, scope: scope, fixture: fixture, dispatcher: dispatcher,
 		allowExternal: allowExternal, allowedHosts: allowedHosts,
 	}
 	return api.handler(next)
@@ -94,6 +97,10 @@ func loopbackIP(host string) bool {
 func (api *controls) reset(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("X-Foliolet-Control") != "reset" || r.Header.Get("Origin") != "" {
 		http.Error(w, "Reset requires the X-Foliolet-Control header and no Origin header.", http.StatusForbidden)
+		return
+	}
+	if api.fixture == nil {
+		http.Error(w, "Foliolet was started without a seed. Restart it with --seed or --import to reset.", http.StatusNotImplemented)
 		return
 	}
 	if !api.mutations.TryLock() {

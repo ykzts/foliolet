@@ -179,7 +179,7 @@ func TestRejectedUpgradeLeavesTheFileUnchanged(t *testing.T) {
 
 	t.Run("in use", func(t *testing.T) {
 		path := writeReleasedFile(t, "v0.1.2", "")
-		dsn, err := fileDSN(path)
+		dsn, err := fileDSN(path, "rw")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -204,7 +204,7 @@ func TestInterruptedUpgradeIsRecoverable(t *testing.T) {
 	stored := readTable(t, path, "resources")
 	interrupted := filepath.Join(t.TempDir(), "state.db")
 
-	dsn, err := fileDSN(path)
+	dsn, err := fileDSN(path, "rw")
 	if err != nil {
 		t.Fatal(err)
 	}

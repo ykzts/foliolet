@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/ykzts/foliolet/internal/store"
 )
 
 func TestControlRequiresLocalPeerAndHost(t *testing.T) {
@@ -26,7 +28,7 @@ func TestControlRequiresLocalPeerAndHost(t *testing.T) {
 }
 
 func TestExternalControlRequiresAcceptedHost(t *testing.T) {
-	handler := Handler(http.NotFoundHandler(), nil, nil, nil, true, "foliolet.example")
+	handler := Handler(http.NotFoundHandler(), nil, store.Scope{}, nil, nil, true, "foliolet.example")
 	for _, tc := range []struct {
 		peer, host string
 		want       int
@@ -46,5 +48,17 @@ func TestExternalControlRequiresAcceptedHost(t *testing.T) {
 		if w.Code != tc.want {
 			t.Errorf("reset from %q to %q = %d, want %d", tc.peer, tc.host, w.Code, tc.want)
 		}
+	}
+}
+
+func TestResetRequiresSeed(t *testing.T) {
+	handler := Handler(http.NotFoundHandler(), nil, store.Scope{}, nil, nil, false)
+	r := httptest.NewRequest(http.MethodPost, "/__foliolet/reset", nil)
+	r.RemoteAddr, r.Host = "127.0.0.1:2345", "localhost:8080"
+	r.Header.Set("X-Foliolet-Control", "reset")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code != http.StatusNotImplemented {
+		t.Errorf("reset without a seed = %d, want %d", w.Code, http.StatusNotImplemented)
 	}
 }

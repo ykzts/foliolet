@@ -286,14 +286,16 @@ test("content types survive a restart, and a reset restores those of the seed", 
   await management.contentType.publish({ contentTypeId: "note" }, note);
   await publishEntry(management, "note", "first", { title: "Kept" });
   const stored = await management.contentType.getMany({});
-  await server.stop();
 
-  // The seed check still passes, although the model has changed.
-  server = await startFoliolet(t, options);
-  ({ management } = createClients(server.baseURL));
-  assert.deepEqual(await management.contentType.getMany({}), stored);
+  // The seed is not needed, and its check still passes although the model has changed.
   const text = "{ note(id: \"first\") { title } }";
-  assert.deepEqual((await query(server.baseURL, text)).data, { note: { title: "Kept" } });
+  for (const restart of [{ withoutSeed: true, databaseFile: options.databaseFile }, options]) {
+    await server.stop();
+    server = await startFoliolet(t, restart);
+    ({ management } = createClients(server.baseURL));
+    assert.deepEqual(await management.contentType.getMany({}), stored);
+    assert.deepEqual((await query(server.baseURL, text)).data, { note: { title: "Kept" } });
+  }
 
   const reset = await request(server.baseURL, "/__foliolet/reset", {
     method: "POST", headers: { "X-Foliolet-Control": "reset" },
