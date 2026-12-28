@@ -150,14 +150,14 @@ Order, status codes, error IDs, field values, and versions always count.
 
 | Value | Handling |
 | --- | --- |
-| `createdAt`, `updatedAt`, `publishedAt`, `firstPublishedAt`, and `deletedAt` in `sys` | Compared for presence and UTC format with exactly three fractional digits. The instants can differ |
+| `createdAt`, `updatedAt`, `publishedAt`, `firstPublishedAt`, and `deletedAt` in `sys` | Must be present and valid, but can differ |
 | `createdBy`, `updatedBy`, `publishedBy`, `deletedBy`, `fieldStatus`, `automationTags`, and `urn` in `sys` | Ignored, because Foliolet does not serve them |
 | `metadata` with only empty lists | Ignored for the same reason |
 | Error bodies | Only the error ID counts, not the message, details, or request ID |
 | Problems of a rejected draft or publication | The path, the rule, and its `type`, `min`, `max`, and `expected` count, in any order |
 | GraphQL `errors` | The path, the locations, and `extensions.contentful.code` count, in any order. They are compared together with the data |
 | `includes` | Compared in any order |
-| Synchronizations | The resulting cache counts, not hostnames, tokens, or the order and number of changes. Page boundaries can differ within the limit. Timestamps on tombstones are also checked for format |
+| Synchronizations | The resulting cache counts, not hostnames, tokens, or the order and number of changes. Page boundaries can differ within the limit |
 | Webhook deliveries | Can arrive at any time, in any order, and more than once. A missing or additional event counts |
 
 A report names the path and both values. Remote strings that are not part of the

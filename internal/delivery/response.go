@@ -1,8 +1,9 @@
 package delivery
 
 import (
+	"time"
+
 	"github.com/ykzts/foliolet/internal/store"
-	"github.com/ykzts/foliolet/internal/systime"
 )
 
 type link struct {
@@ -74,8 +75,8 @@ func describeResource(scope store.Scope, kind store.Kind, data store.Snapshot, l
 		ID: data.ID, Type: kind,
 		Space: resourceLink("Space", scope.Space), Environment: resourceLink("Environment", scope.Environment),
 		Locale: locale.code, Revision: data.Revision, PublishedVersion: data.PublishedVersion,
-		CreatedAt: systime.Format(data.CreatedAt),
-		UpdatedAt: systime.Format(data.UpdatedAt),
+		CreatedAt: data.CreatedAt.Format(time.RFC3339Nano),
+		UpdatedAt: data.UpdatedAt.Format(time.RFC3339Nano),
 	}
 	if kind == store.Entry {
 		contentType := resourceLink("ContentType", data.ContentType)
