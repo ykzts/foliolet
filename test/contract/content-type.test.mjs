@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -176,6 +176,71 @@ test("invalid definitions leave the content type unchanged", async (t) => {
   }
   await assert.rejects(contentType.update(params, { ...current, metadata: {} }), rejection(400, "BadRequest"));
   assert.deepEqual((await contentType.getMany({})).items, [current]);
+});
+
+test("content type writes limit the draft to 50 fields", async (t) => {
+  const { baseURL } = await startFoliolet(t);
+  const { contentType } = createClients(baseURL).management;
+  const params = { contentTypeId: "article" };
+  const fields = Array.from({ length: 50 }, (_, i) => symbol(`field${i}`));
+  const extra = symbol("extra", { omitted: true });
+  const overLimit = { name: "Too many fields", fields: [...fields, extra] };
+  const limitError = rejection(422, "ValidationFailed", ({ details }) => {
+    assert.deepEqual(details.errors.map(({ path, max }) => [path, max]), [[["fields"], 50]]);
+  });
+  await assert.rejects(contentType.create({}, overLimit), limitError);
+  await assert.rejects(contentType.createWithId(params, overLimit), limitError);
+  assert.deepEqual((await contentType.getMany({})).items, []);
+
+  const draft = await contentType.createWithId(params, { name: "Article", fields });
+  assert.equal(draft.fields.length, 50);
+  await assert.rejects(contentType.update(params, { ...draft, ...overLimit }), limitError);
+  assert.deepEqual(await contentType.get(params), draft);
+
+  const updated = await contentType.update(params, {
+    ...draft, fields: [{ ...fields[0], deleted: true }, ...fields.slice(1), extra],
+  });
+  assert.deepEqual(updated.fields.map(({ id }) => id), [...fields.slice(1).map(({ id }) => id), extra.id]);
+  assert.equal(updated.fields.at(-1).omitted, true);
+});
+
+test("oversized content types from seeds and exports can be edited without growing", async (t) => {
+  const params = { contentTypeId: "article" };
+  const fields = Array.from({ length: 52 }, (_, i) => symbol(`field${i}`));
+  const definition = { name: "Article", fields };
+  const locale = { code: "en-US", default: true };
+  const sys = { space: { sys: { id: "fixtures" } }, environment: { sys: { id: "main" } } };
+  for (const source of ["seed", "export"]) {
+    await t.test(source, async (t) => {
+      const directory = await mkdtemp(join(tmpdir(), "foliolet-field-limit-"));
+      t.after(() => rm(directory, { recursive: true, force: true }));
+      const seed = source === "seed";
+      const path = join(directory, seed ? "seed.json" : "export.json");
+      await writeFile(path, JSON.stringify(seed ? {
+        version: 1, space: "fixtures", environment: "main", locales: [locale],
+        contentTypes: [{ id: params.contentTypeId, ...definition }],
+      } : {
+        locales: [{ ...locale, sys }], contentTypes: [{ sys: { ...sys, id: params.contentTypeId }, ...definition }],
+      }));
+      const { baseURL } = await startFoliolet(t, seed ? { seedDirectory: directory } : { importFile: path });
+      const { contentType } = createClients(baseURL).management;
+
+      const current = await contentType.get(params);
+      assert.equal(current.fields.length, 52);
+      const updated = await contentType.update(params, {
+        ...current, name: "Renamed", fields: current.fields.map((field, i) => ({ ...field, omitted: i === 51 })),
+      });
+      assert.equal(updated.name, "Renamed");
+      assert.equal(updated.fields.length, 52);
+      const activated = await contentType.publish(params, updated);
+      const reduced = await contentType.update(params, { ...activated, fields: activated.fields.slice(0, -1) });
+      assert.equal(reduced.fields.length, 51);
+      await assert.rejects(
+        contentType.update(params, { ...reduced, fields }), rejection(422, "ValidationFailed"),
+      );
+      assert.deepEqual(await contentType.get(params), reduced);
+    });
+  }
 });
 
 test("a field is omitted, activated, and deleted with its values", async (t) => {
