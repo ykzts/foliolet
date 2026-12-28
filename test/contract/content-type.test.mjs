@@ -236,6 +236,38 @@ test("a field is omitted, activated, and deleted with its values", async (t) => 
   });
 });
 
+test("a disabled field is still served and validated", async (t) => {
+  const { baseURL, previewURL } = await startFoliolet(t, { preview: true });
+  const { management, delivery } = createClients(baseURL);
+  const { contentType, entry } = management;
+  const params = { contentTypeId: "article" };
+  const note = symbol("note", { disabled: true, required: true });
+  let model = await contentType.createWithId(params, { name: "Article", fields: [symbol("title"), note] });
+  model = await contentType.publish(params, model);
+  assert.equal(model.fields[1].disabled, true);
+
+  const fields = { title: "Hello", note: "Hidden" };
+  await publishEntry(management, "article", "intro", fields);
+  assert.deepEqual((await delivery.getEntry("intro")).fields, fields);
+  for (const base of [baseURL, previewURL]) {
+    const response = await request(base, `${prefix}/entries?content_type=article&fields.note=Hidden`);
+    assert.deepEqual((await response.json()).items.map((item) => item.fields), [fields]);
+    assert.deepEqual(await query(base, "{ article(id: \"intro\") { title note } }"), { data: { article: fields } });
+  }
+
+  // The field is hidden from editors only, so an entry still needs its value.
+  await assert.rejects(
+    publishEntry(management, "article", "empty", { title: "Empty" }),
+    rejection(422, "ValidationFailed", ({ details }) => {
+      assert.deepEqual(details.errors.map(({ name, path }) => [name, path]), [["required", ["fields", "note", "en-US"]]]);
+    }),
+  );
+  model = await contentType.update(params, { ...model, fields: [symbol("title"), { ...note, required: false }] });
+  await contentType.publish(params, model);
+  await entry.publish({ entryId: "empty" }, await entry.get({ entryId: "empty" }));
+  assert.deepEqual((await delivery.getEntry("empty")).fields, { title: "Empty" });
+});
+
 test("a content type is deactivated without entries and then deleted", async (t) => {
   const { baseURL } = await startFoliolet(t);
   const { management, delivery } = createClients(baseURL);
