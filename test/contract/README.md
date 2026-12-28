@@ -93,7 +93,7 @@ others with a comma-separated list, for example
 | Group | Compares | Additional setup |
 | --- | --- | --- |
 | `entries` | Default ordering and pagination, locale fallback, invalid queries, an edit, publish, and unpublish cycle, and writes without a version | None |
-| `preview` | Preview and Delivery through edits, publication, unpublication, and deletion, including a disabled field and missing or draft assets linked from the last included entry | Preview token |
+| `preview` | Preview and Delivery next to each other through edits, publication of an entry and its linked entry, unpublication, and deletion, including a disabled field | Preview token |
 | `sync` | The cache after an initial synchronization with several pages, after an edit, a publication, and an unpublication, and after recovering from an invalid token | None |
 | `graphql` | Data and errors of queries with filters, locales, links, unresolved links, a disabled field, and invalid requests | None |
 | `validation` | Rejected drafts and publications with the paths of their problems, and the draft, version, and published snapshot that remain | None |
@@ -102,6 +102,9 @@ others with a comma-separated list, for example
 
 For `preview`, set `FOLIOLET_COMPARE_PREVIEW_TOKEN` to the Preview token of the
 API key. The command checks it before the first write.
+
+The `preview` group creates a draft asset per view and compares how Preview and
+Delivery report draft and missing assets linked from the last included entry.
 
 For `webhooks`, Contentful must be able to reach a receiver on your computer.
 The command starts one on a loopback port and needs a public URL, for example of
@@ -120,8 +123,7 @@ drops events for other entries. The tunnel can see the synthetic payloads.
 ### Remote resources
 
 Each group creates one content type with up to five entries for raw requests,
-and another one for the SDKs if they support the API. The `preview` group also
-creates a draft asset per view. The IDs start with
+and another one for the SDKs if they support the API. The IDs start with
 `foliolet-compare-` and a random run ID. The `webhooks` group also creates a
 Webhook in the space, whose filters select the environment and the entries of the
 run. If no locale falls back directly to the default locale, the command also
