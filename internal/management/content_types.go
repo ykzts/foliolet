@@ -17,6 +17,8 @@ import (
 	"github.com/ykzts/foliolet/internal/store"
 )
 
+const maxContentTypeFields = 50
+
 // fieldTypes and itemTypes are the types that Contentful accepts. Seeds can
 // also use others, whose values are not checked.
 var (
@@ -329,6 +331,7 @@ func (input contentTypeInput) renamedFields(current store.ContentType) map[strin
 // check reports why the input cannot replace the draft of a content type. Seeds
 // can leave out properties that Contentful requires. To keep such a content type
 // editable, properties that the current draft lacks as well are accepted.
+// A draft already over the field limit can be edited without growing it.
 func (input contentTypeInput) check(current store.ContentType, exists bool) []validationError {
 	var problems []validationError
 	if strings.TrimSpace(input.Name) == "" && !(exists && current.Draft.Name == "") {
@@ -396,6 +399,10 @@ func (input contentTypeInput) check(current store.ContentType, exists bool) []va
 	}
 
 	definition := input.definition("")
+	limit := max(maxContentTypeFields, len(current.Draft.Fields))
+	if count := len(definition.Fields); count > limit {
+		problems = append(problems, outsideLimits("size", "The number of fields", []any{"fields"}, jsonNumber(count), nil, jsonNumber(limit)))
+	}
 	if id := definition.DisplayField; id != "" {
 		_, found := findField(&definition, id)
 		_, known := findField(&current.Draft, id)
