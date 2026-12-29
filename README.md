@@ -54,10 +54,34 @@ level. Use `include=0` to omit linked resources.
 
 Foliolet serves one seeded space and environment per process. It accepts dummy
 tokens for local SDK requests. State is in memory by default. Pass
-`--database <path>` to persist content changes. Assets support
-serving local files. Binary uploads, asset processing, and the Images API are
-unsupported. Local asset URLs return the original file even when they include
-Images API parameters.
+`--database <path>` to persist content changes. Assets can serve local files.
+Binary uploads and asset processing are unsupported.
+
+### Local image resizing
+
+Use `?w=100` on a local asset's `fields.file.url` to resize it to 100 pixels wide.
+This subset of the [Contentful Images API](https://www.contentful.com/developers/docs/references/images-api/)
+works on both the Delivery and Preview listeners with the usual local file
+setup. No extra configuration is needed. Only files registered as local assets
+are eligible. Foliolet does not fetch remote images.
+
+`w` must appear once and be an integer from 1 to 4000. PNG and JPEG are served
+in their original formats. Resizing preserves the aspect ratio, rounding the
+height to the nearest pixel with a minimum of one pixel. Requests at or above
+the source width return the original bytes. Resizing uses the stored pixel
+orientation and drops image metadata. Other recognized Images API parameters,
+including `fm`, are ignored with a warning on standard error.
+
+Requests with `w` return HTTP 400 for an invalid width, 415 for a source that
+is unsupported or cannot be decoded, or 413 if the source exceeds 32 MiB,
+4000 pixels on either side, or 4 million pixels in total. The same dimension and
+pixel limits apply to the output because Foliolet only scales down.
+
+With `w`, `HEAD` reports the selected representation's headers, byte ranges
+apply to its bytes, and `Cache-Control: no-cache` requires revalidation with
+an `ETag` based on those bytes. These responses omit `Last-Modified`. Without
+`w`, Foliolet serves the original file with its usual `HEAD`, byte ranges, and
+`Last-Modified` behavior.
 
 ### Tags
 

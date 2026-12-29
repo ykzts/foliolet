@@ -140,8 +140,7 @@ func open(directory fs.FS, name string) (io.ReadSeekCloser, fs.FileInfo, error) 
 	return content, info, nil
 }
 
-// Register adds the route of the local files. It only serves files that the
-// seed refers to and ignores query parameters, including transformations.
+// Register adds the route for local files and their transformed variants.
 func (library *Library) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+seed.FilePrefix, func(w http.ResponseWriter, r *http.Request) {
 		allowOrigins(w.Header())
@@ -156,11 +155,20 @@ func (library *Library) Register(mux *http.ServeMux) {
 			return
 		}
 		defer content.Close()
-		library.warnIgnoredImageParams(r.URL)
-		w.Header().Set("Content-Type", file.ContentType)
+		library.warnIgnoredImageParams(r.URL.Query())
+		width, err := imageWidth(r.URL.RawQuery)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		// Files can change between runs that use the same address.
 		w.Header().Set("Cache-Control", "no-cache")
+		if width > 0 {
+			serveResizedImage(w, r, content, info.Size(), width)
+			return
+		}
+		w.Header().Set("Content-Type", file.ContentType)
 		http.ServeContent(w, r, "", info.ModTime(), content)
 	})
 	mux.HandleFunc("OPTIONS "+seed.FilePrefix, func(w http.ResponseWriter, r *http.Request) {
@@ -171,13 +179,9 @@ func (library *Library) Register(mux *http.ServeMux) {
 	})
 }
 
-func (library *Library) warnIgnoredImageParams(address *url.URL) {
-	if address.RawQuery == "" {
-		return
-	}
-	query := address.Query()
+func (library *Library) warnIgnoredImageParams(query url.Values) {
 	var ignored []string
-	for _, name := range []string{"bg", "f", "fit", "fl", "fm", "h", "q", "r", "w"} {
+	for _, name := range []string{"bg", "f", "fit", "fl", "fm", "h", "q", "r"} {
 		if query.Has(name) {
 			ignored = append(ignored, name)
 		}
