@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.2](https://github.com/ykzts/foliolet/compare/v0.2.1...v0.2.2) (2026-12-29)
+
+
+### Features
+
+* emulate local Images API transformations ([#207](https://github.com/ykzts/foliolet/issues/207)) ([e70caa1](https://github.com/ykzts/foliolet/commit/e70caa1c3ca94b68883d912a42665aef500a694e)), refs [#204](https://github.com/ykzts/foliolet/issues/204)
+
+
+### Bug Fixes
+
+* use the latest Foliolet image in the Next.js example ([#205](https://github.com/ykzts/foliolet/issues/205)) ([d25c358](https://github.com/ykzts/foliolet/commit/d25c35826ca5bdfc6a8b914a64cf7dba573ef7af)), refs [#202](https://github.com/ykzts/foliolet/issues/202)
+
 ## [0.2.1](https://github.com/ykzts/foliolet/compare/v0.2.0...v0.2.1) (2026-12-29)
 
 
