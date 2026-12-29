@@ -1,6 +1,6 @@
 {
-  "$schema": "http://json-schema.org/draft-07/schema#",
-  "definitions": {
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
     "id": {
       "type": "string",
       "pattern": "^[A-Za-z0-9_.-]{1,64}$",
@@ -12,16 +12,16 @@
     },
     "translations": {
       "type": "object",
-      "propertyNames": {"$ref": "#/definitions/localeCode"}
+      "propertyNames": {"$ref": "#/$defs/localeCode"}
     },
     "fields": {
       "type": "object",
-      "propertyNames": {"$ref": "#/definitions/id"},
-      "additionalProperties": {"$ref": "#/definitions/translations"}
+      "propertyNames": {"$ref": "#/$defs/id"},
+      "additionalProperties": {"$ref": "#/$defs/translations"}
     },
     "tags": {
       "type": "array",
-      "items": {"$ref": "#/definitions/id"},
+      "items": {"$ref": "#/$defs/id"},
       "uniqueItems": true
     },
     "positiveInteger": {"type": "integer", "minimum": 1},
@@ -30,14 +30,14 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "version": {"$ref": "#/definitions/positiveInteger"},
-        "createdAt": {"$ref": "#/definitions/timestamp"},
-        "updatedAt": {"$ref": "#/definitions/timestamp"},
-        "publishedVersion": {"$ref": "#/definitions/positiveInteger"},
-        "publishedCounter": {"$ref": "#/definitions/positiveInteger"},
-        "revision": {"$ref": "#/definitions/positiveInteger"},
-        "firstPublishedAt": {"$ref": "#/definitions/timestamp"},
-        "publishedAt": {"$ref": "#/definitions/timestamp"}
+        "version": {"$ref": "#/$defs/positiveInteger"},
+        "createdAt": {"$ref": "#/$defs/timestamp"},
+        "updatedAt": {"$ref": "#/$defs/timestamp"},
+        "publishedVersion": {"$ref": "#/$defs/positiveInteger"},
+        "publishedCounter": {"$ref": "#/$defs/positiveInteger"},
+        "revision": {"$ref": "#/$defs/positiveInteger"},
+        "firstPublishedAt": {"$ref": "#/$defs/timestamp"},
+        "publishedAt": {"$ref": "#/$defs/timestamp"}
       }
     },
     "resource": {
@@ -45,17 +45,17 @@
       "required": ["id"],
       "additionalProperties": false,
       "properties": {
-        "id": {"$ref": "#/definitions/id"},
+        "id": {"$ref": "#/$defs/id"},
         "contentType": {"type": "string"},
-        "fields": {"$ref": "#/definitions/fields"},
-        "tags": {"$ref": "#/definitions/tags"},
+        "fields": {"$ref": "#/$defs/fields"},
+        "tags": {"$ref": "#/$defs/tags"},
         "status": {
           "enum": ["", "draft", "published", "changed"],
           "description": "An omitted or empty status means draft."
         },
-        "publishedFields": {"$ref": "#/definitions/fields"},
-        "publishedTags": {"$ref": "#/definitions/tags"},
-        "sys": {"$ref": "#/definitions/sys"}
+        "publishedFields": {"$ref": "#/$defs/fields"},
+        "publishedTags": {"$ref": "#/$defs/tags"},
+        "sys": {"$ref": "#/$defs/sys"}
       },
       "allOf": [
         {

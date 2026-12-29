@@ -31,15 +31,12 @@ export CGO_ENABLED=0 GOOS="$target_os" GOARCH="$target_arch"
 python3 scripts/release-notices.py "$bundle/THIRD_PARTY_NOTICES.txt" "$stage/overlay.json"
 go build -mod=readonly -buildvcs=false -trimpath -overlay="$stage/overlay.json" -o "$bundle/$binary" ./cmd/foliolet
 cp LICENSE "$bundle/"
-schemas=(schemas/*.schema.json)
-mkdir "$bundle/schemas"
-cp "${schemas[@]}" "$bundle/schemas/"
 
 if [[ "$target_os" == "windows" ]]; then
   archive=$output/$stem.zip
-  (cd "$bundle" && zip -q "$archive" LICENSE THIRD_PARTY_NOTICES.txt "$binary" "${schemas[@]}")
+  (cd "$bundle" && zip -q "$archive" LICENSE THIRD_PARTY_NOTICES.txt "$binary")
 else
   archive=$output/$stem.tar.gz
-  tar -czf "$archive" -C "$bundle" LICENSE THIRD_PARTY_NOTICES.txt "$binary" "${schemas[@]}"
+  tar -czf "$archive" -C "$bundle" LICENSE THIRD_PARTY_NOTICES.txt "$binary"
 fi
 printf '%s\n' "$archive"

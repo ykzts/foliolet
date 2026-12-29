@@ -72,17 +72,26 @@ unsupported. Management and Webhook metadata arrays are empty.
 
 ## Validate native seed fixtures
 
-The [JSON Schemas](schemas/) are included in release archives under `schemas/`.
-Keep the files together so their relative references resolve offline. To
-associate them with a fixture in VS Code, add this to `.vscode/settings.json`.
-Adjust the paths to match your workspace and the location of the schemas.
+Use the [JSON Schema 2020-12 files](schemas/) from the Git tag that matches
+your Foliolet version. In VS Code, add these associations to
+`.vscode/settings.json`, replace `vX.Y.Z` with that tag, and adjust the
+`fileMatch` paths to match your fixture directories.
 
 ```json
 {
   "json.schemas": [
-    {"fileMatch": ["/testdata/seeds/*/seed.json"], "url": "./schemas/seed.schema.json"},
-    {"fileMatch": ["/testdata/seeds/*/entries/*.json"], "url": "./schemas/entry.schema.json"},
-    {"fileMatch": ["/testdata/seeds/*/assets/*.json"], "url": "./schemas/asset.schema.json"}
+    {
+      "fileMatch": ["/testdata/seeds/*/seed.json"],
+      "url": "https://raw.githubusercontent.com/ykzts/foliolet/vX.Y.Z/schemas/seed.schema.json"
+    },
+    {
+      "fileMatch": ["/testdata/seeds/*/entries/*.json"],
+      "url": "https://raw.githubusercontent.com/ykzts/foliolet/vX.Y.Z/schemas/entry.schema.json"
+    },
+    {
+      "fileMatch": ["/testdata/seeds/*/assets/*.json"],
+      "url": "https://raw.githubusercontent.com/ykzts/foliolet/vX.Y.Z/schemas/asset.schema.json"
+    }
   ]
 }
 ```
@@ -90,13 +99,14 @@ Adjust the paths to match your workspace and the location of the schemas.
 With [check-jsonschema](https://check-jsonschema.readthedocs.io/) installed,
 run these commands from the repository root to check a fixture's manifest
 (including inline entries and assets) and its standalone resource files.
-Use the extracted `schemas/` directory when working from a release.
 
 ```sh
+tag=vX.Y.Z
+schemas="https://raw.githubusercontent.com/ykzts/foliolet/$tag/schemas"
 fixture=testdata/seeds/populated
-check-jsonschema --schemafile schemas/seed.schema.json "$fixture/seed.json"
-check-jsonschema --schemafile schemas/entry.schema.json "$fixture"/entries/*.json
-check-jsonschema --schemafile schemas/asset.schema.json "$fixture"/assets/*.json
+check-jsonschema --schemafile "$schemas/seed.schema.json" "$fixture/seed.json"
+check-jsonschema --schemafile "$schemas/entry.schema.json" "$fixture"/entries/*.json
+check-jsonschema --schemafile "$schemas/asset.schema.json" "$fixture"/assets/*.json
 ```
 
 Run the standalone file checks for directories that contain JSON files.

@@ -11,9 +11,9 @@ import (
 
 func schemaCompiler() *jsonschema.Compiler {
 	compiler := jsonschema.NewCompiler()
-	// Resolve the same relative references as a validator using the release
-	// bundle. Only local files and the compiler's built-in metaschemas can load.
+	// Resolve relative references from the checkout without network access.
 	compiler.UseLoader(jsonschema.FileLoader{})
+	compiler.AssertFormat()
 	return compiler
 }
 
@@ -79,6 +79,7 @@ func TestMalformedNativeFixtures(t *testing.T) {
 		{"changed asset with null published fields", "asset", `{"id":"asset","status":"changed","publishedFields":null}`},
 		{"published asset with separate published tags", "asset", `{"id":"asset","status":"published","publishedTags":[]}`},
 		{"draft entry with publication metadata", "entry", `{"id":"entry","contentType":"article","sys":{"publishedVersion":1}}`},
+		{"asset with invalid timestamp", "asset", `{"id":"asset","sys":{"createdAt":"yesterday"}}`},
 		{"entry with unknown status", "entry", `{"id":"entry","contentType":"article","status":"archived"}`},
 		{"entry with unlocalized fields", "entry", `{"id":"entry","contentType":"article","fields":{"title":"Missing locale"}}`},
 		{"asset with invalid locale key", "asset", `{"id":"asset","fields":{"title":{"not a locale":"Example"}}}`},
