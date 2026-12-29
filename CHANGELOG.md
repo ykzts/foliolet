@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.1](https://github.com/ykzts/foliolet/compare/v0.2.0...v0.2.1) (2026-12-29)
+
+
+### Features
+
+* add JSON Schemas for native seed fixtures ([#201](https://github.com/ykzts/foliolet/issues/201)) ([1e68bda](https://github.com/ykzts/foliolet/commit/1e68bdac291a6fe4b92c909343ffdfaa5e4a9ee3)), refs [#200](https://github.com/ykzts/foliolet/issues/200)
+* preserve public metadata tags in Delivery and Preview ([#195](https://github.com/ykzts/foliolet/issues/195)) ([d4ca77f](https://github.com/ykzts/foliolet/commit/d4ca77f3f34312b834213b743cf10c0744f9be11))
+* support global full-text entry search ([#194](https://github.com/ykzts/foliolet/issues/194)) ([001cdde](https://github.com/ykzts/foliolet/commit/001cdded9a49c2152f0f095b5a9b5cf921dce120))
+* support GraphQL string contains filters ([#199](https://github.com/ykzts/foliolet/issues/199)) ([274fa07](https://github.com/ykzts/foliolet/commit/274fa077f71c4ad43e02614ddce8a8e60223696c))
+* validate published seed entries offline ([#190](https://github.com/ykzts/foliolet/issues/190)) ([768f1f9](https://github.com/ykzts/foliolet/commit/768f1f973c965437bf913222d53d7544f093cd82))
+* warn about ignored Images API parameters ([#192](https://github.com/ykzts/foliolet/issues/192)) ([381fc0d](https://github.com/ykzts/foliolet/commit/381fc0d95e215380716ce862392f1e31ecd98d3d)), refs [#186](https://github.com/ykzts/foliolet/issues/186)
+
 ## [0.2.0](https://github.com/ykzts/foliolet/compare/v0.1.4...v0.2.0) (2026-12-28)
 
 
