@@ -140,8 +140,7 @@ func open(directory fs.FS, name string) (io.ReadSeekCloser, fs.FileInfo, error) 
 	return content, info, nil
 }
 
-// Register adds the route of the local files. It only serves files that the
-// seed refers to and ignores query parameters, including transformations.
+// Register adds the route for local files and their transformed variants.
 func (library *Library) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+seed.FilePrefix, func(w http.ResponseWriter, r *http.Request) {
 		allowOrigins(w.Header())
@@ -156,11 +155,42 @@ func (library *Library) Register(mux *http.ServeMux) {
 			return
 		}
 		defer content.Close()
-		library.warnIgnoredImageParams(r.URL)
-		w.Header().Set("Content-Type", file.ContentType)
+		options, ignored, err := parseImageOptions(r.URL.RawQuery)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		var source io.Reader = content
+		if options.quality > 0 {
+			var applies bool
+			source, applies, err = imageQualitySource(options.format, content)
+			if err != nil {
+				http.Error(w, "Could not read the source image.", http.StatusInternalServerError)
+				return
+			}
+			if !applies {
+				options.quality = 0
+				ignored = append(ignored, "q")
+				slices.Sort(ignored)
+			}
+		}
+		if len(ignored) > 0 {
+			library.warnings.Printf("local asset request ignored Images API parameters: %s", strings.Join(ignored, ", "))
+		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		// Files can change between runs that use the same address.
 		w.Header().Set("Cache-Control", "no-cache")
+		if options.size.X > 0 || options.size.Y > 0 || options.format != "" || options.quality > 0 {
+			options.serve(w, r, source, info.Size())
+			return
+		}
+		if source != content {
+			if _, err := content.Seek(0, io.SeekStart); err != nil {
+				http.Error(w, "Could not read the asset file.", http.StatusInternalServerError)
+				return
+			}
+		}
+		w.Header().Set("Content-Type", file.ContentType)
 		http.ServeContent(w, r, "", info.ModTime(), content)
 	})
 	mux.HandleFunc("OPTIONS "+seed.FilePrefix, func(w http.ResponseWriter, r *http.Request) {
@@ -169,22 +199,6 @@ func (library *Library) Register(mux *http.ServeMux) {
 		w.Header().Set("Access-Control-Allow-Headers", "*")
 		w.WriteHeader(http.StatusNoContent)
 	})
-}
-
-func (library *Library) warnIgnoredImageParams(address *url.URL) {
-	if address.RawQuery == "" {
-		return
-	}
-	query := address.Query()
-	var ignored []string
-	for _, name := range []string{"bg", "f", "fit", "fl", "fm", "h", "q", "r", "w"} {
-		if query.Has(name) {
-			ignored = append(ignored, name)
-		}
-	}
-	if len(ignored) > 0 {
-		library.warnings.Printf("local asset request ignored Images API parameters: %s", strings.Join(ignored, ", "))
-	}
 }
 
 func allowOrigins(header http.Header) {

@@ -54,10 +54,21 @@ level. Use `include=0` to omit linked resources.
 
 Foliolet serves one seeded space and environment per process. It accepts dummy
 tokens for local SDK requests. State is in memory by default. Pass
-`--database <path>` to persist content changes. Assets support
-serving local files. Binary uploads, asset processing, and the Images API are
-unsupported. Local asset URLs return the original file even when they include
-Images API parameters.
+`--database <path>` to persist content changes. Assets can serve local files.
+Binary uploads and asset processing are unsupported.
+
+### Local image transformations
+
+The Delivery and Preview listeners support `w`, `h`, `fit=fill`, `fit=pad`,
+`fm=jpg`, `fm=png`, and integer `q` for JPEG output on registered local PNG and
+JPEG assets. Transformations are enabled with the usual local file setup.
+Other recognized options, including `fm=webp`, are logged by name when ignored.
+See the [Contentful Images API reference](https://www.contentful.com/developers/docs/references/images-api/)
+for parameter usage.
+
+Foliolet caps source and output images at 4000 pixels per side and 4 million
+pixels total, with a 32 MiB source file limit. Transformed responses support
+`HEAD` and byte ranges and use `ETag` with `Cache-Control: no-cache`.
 
 ### Tags
 

@@ -62,12 +62,14 @@ test("local asset requests warn about ignored Images API parameters by default",
   const { pathname } = new URL(url);
   await assertFile(url, png, "image/png");
   await assertFile(`${url}?cache=private-value&width=10`, png, "image/png");
-  await assertFile(`${url}?%77=10&w=12&fm=webp&cache=private-value`, png, "image/png");
+  await assertFile(`${url}?fm=webp&cache=private-value`, png, "image/png");
 
-  const head = await request(previewURL, `${pathname}?h=20`, { method: "HEAD" });
+  const head = await request(previewURL, `${pathname}?q=20`, { method: "HEAD" });
   assert.equal(head.status, 200);
   assert.equal(head.headers.get("content-type"), "image/png");
   assert.equal(head.headers.get("content-length"), String(png.length));
+  assert.ok(head.headers.get("last-modified"));
+  assert.equal(head.headers.get("etag"), null);
   assert.equal(await head.text(), "");
 
   const range = await request(baseURL, `${pathname}?fit=`, { headers: { Range: "bytes=1-3" } });
@@ -76,8 +78,8 @@ test("local asset requests warn about ignored Images API parameters by default",
   assert.equal(await range.text(), "PNG");
 
   assert.equal(await stopAndReadStderr(), [
-    "foliolet: warning: local asset request ignored Images API parameters: fm, w",
-    "foliolet: warning: local asset request ignored Images API parameters: h",
+    "foliolet: warning: local asset request ignored Images API parameters: fm",
+    "foliolet: warning: local asset request ignored Images API parameters: q",
     "foliolet: warning: local asset request ignored Images API parameters: fit",
     "",
   ].join("\n"));
