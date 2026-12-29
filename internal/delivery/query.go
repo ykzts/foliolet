@@ -24,6 +24,7 @@ type deliveryQuery struct {
 	limit       int
 	contentType string
 	filters     []filterSpec
+	tagIDs      []string
 	order       []sortSpec
 	selected    []string
 }
@@ -94,6 +95,14 @@ func parseQuery(raw string, kind store.Kind, collection bool) (deliveryQuery, er
 				return deliveryQuery{}, errors.New("sys.id expects one resource ID")
 			}
 			parsed.id = value
+		case name == "metadata.tags.sys.id[in]" && collection:
+			ids := strings.Split(value, ",")
+			for _, id := range ids {
+				if !seed.ValidID(id) {
+					return deliveryQuery{}, fmt.Errorf("%s expects a comma-separated list of tag IDs", name)
+				}
+			}
+			parsed.tagIDs = ids
 		case name == "order" && collection:
 			for _, term := range strings.Split(value, ",") {
 				field, descending := strings.CutPrefix(term, "-")

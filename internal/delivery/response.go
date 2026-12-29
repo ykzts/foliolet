@@ -83,5 +83,5 @@ func describeResource(scope store.Scope, kind store.Kind, data store.Snapshot, l
 		contentType := resourceLink("ContentType", data.ContentType)
 		sys.ContentType = &contentType
 	}
-	return resource{Metadata: metadata.Empty(), Sys: sys, Fields: locale.fields(data)}
+	return resource{Metadata: metadata.WithTags(data.Tags), Sys: sys, Fields: locale.fields(data)}
 }

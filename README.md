@@ -53,13 +53,16 @@ tokens for local SDK requests. State is in memory by default. Pass
 serving local files. Binary uploads, asset processing, and the Images API are
 unsupported.
 
-Entry and asset responses include `metadata: { "tags": [], "concepts": [] }`
-alongside `sys` and `fields`. This also applies to included resources, published
-resources in Sync, and save and publish Webhook payloads. Sync and Webhook
-tombstones contain only `sys`. In Delivery and Preview collections, `select`
-supports `metadata`, `metadata.tags`, and `metadata.concepts` without a
-`content_type` parameter. Tag and concept assignments and metadata filters are
-unsupported.
+### Tags
+
+In [a native seed](testdata/seeds/metadata-tags/seed.json), declare tags in
+`seed.json` with `id` and `visibility`. Assign public IDs with `tags` on an
+entry or asset. For `changed` resources, use `publishedTags` for the published
+snapshot. Foliolet skips private tags.
+
+REST collections support `metadata.tags.sys.id[in]`. Tag administration,
+other metadata filters, GraphQL tag queries, and concept assignments are
+unsupported. Management and Webhook metadata arrays are empty.
 
 ## Validate published seed entries
 
@@ -84,9 +87,10 @@ includes the content model. New entries created through the Management API
 receive the exported default values for fields they leave out. Imported
 entries keep their original field values.
 
-If an imported entry or asset has tag or concept assignments, Foliolet drops
-those assignments and prints a warning with the resource ID. Native seeds
-cannot assign tags or concepts.
+Only tag links with a matching top-level definition marked
+`sys.visibility: "public"` are imported. Foliolet warns about dropped tag
+and concept assignments. Use a new database to import tags that an earlier
+release discarded.
 
 To apply omissions or default values to a locally edited type, update and
 activate it through the Management API.

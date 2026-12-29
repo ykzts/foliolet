@@ -130,7 +130,7 @@ func (s *selection) apply(page collection) (any, error) {
 		if s.metadata.all {
 			selected.Metadata = item.Metadata
 		} else if len(s.metadata.names) > 0 {
-			selected.Metadata = pick(map[string][]json.RawMessage{
+			selected.Metadata = pick(map[string]any{
 				"tags": item.Metadata.Tags, "concepts": item.Metadata.Concepts,
 			}, s.metadata.names)
 		}

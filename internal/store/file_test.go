@@ -50,6 +50,45 @@ func TestOpenFileKeepsStateAndDiscardsEvents(t *testing.T) {
 	closeStore(t, db)
 }
 
+func TestReopeningAnImportThatPredatesTags(t *testing.T) {
+	directory := t.TempDir()
+	exportPath := filepath.Join(directory, "export.json")
+	if err := os.WriteFile(exportPath, []byte(`{
+		"locales": [{"code":"en-US","default":true,"sys":{"space":{"sys":{"id":"fixtures"}}}}],
+		"tags": [{"sys":{"type":"Tag","id":"nature","visibility":"public"}}],
+		"contentTypes": [{"sys":{"id":"article"},"fields":[{"id":"title","type":"Symbol"}]}],
+		"entries": [{
+			"sys":{"id":"edited","contentType":{"sys":{"id":"article"}},"revision":1},
+			"fields":{"title":{"en-US":"Original"}},
+			"metadata":{"tags":[{"sys":{"type":"Link","linkType":"Tag","id":"nature"}}]}
+		}]
+	}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fixture, _, err := seed.LoadExport(exportPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := fixture.BeforeExportTags()
+	if legacy == nil {
+		t.Fatal("the export has no recognized tags")
+	}
+	path := filepath.Join(directory, "state.db")
+	db := openFile(t, path, false, legacy)
+	edited := editEntry(t, db, legacy)
+	if _, err := db.db.ExecContext(t.Context(), "DROP TABLE resource_tags"); err != nil {
+		t.Fatal(err)
+	}
+	closeStore(t, db)
+
+	db, _ = openExistingFile(t, path, nil, nil)
+	checkResourceAndEvents(t, db, entryKey(fixture), edited, 0)
+	closeStore(t, db)
+	db = openFile(t, path, false, fixture)
+	checkResourceAndEvents(t, db, entryKey(fixture), edited, 0)
+	closeStore(t, db)
+}
+
 func TestOpenFileReportsMismatchesWithoutChangingTheFile(t *testing.T) {
 	fixture := loadFixture(t, "unpublished-edits")
 	changed := loadFixture(t, "unpublished-edits")

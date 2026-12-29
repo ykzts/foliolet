@@ -27,6 +27,7 @@ type Seed struct {
 
 	hasExportOmissions bool
 	hasExportDefaults  bool
+	hasExportTags      bool
 }
 
 type Locale struct {
@@ -90,6 +91,7 @@ type Resource struct {
 	ID          string
 	ContentType string
 	Draft       Fields
+	DraftTags   []string `json:",omitempty"`
 	Published   *Publication
 	History     PublicationHistory
 	Version     int
@@ -99,6 +101,7 @@ type Resource struct {
 
 type Publication struct {
 	Fields           Fields
+	Tags             []string `json:",omitempty"`
 	PublishedVersion int
 	PublishedAt      time.Time
 }
@@ -145,16 +148,24 @@ type manifest struct {
 	Environment  string             `json:"environment"`
 	Locales      []Locale           `json:"locales"`
 	ContentTypes []ContentType      `json:"contentTypes"`
+	Tags         []tagDefinition    `json:"tags,omitempty"`
 	Entries      []resourceDocument `json:"entries,omitempty"`
 	Assets       []resourceDocument `json:"assets,omitempty"`
+}
+
+type tagDefinition struct {
+	ID         string `json:"id"`
+	Visibility string `json:"visibility"`
 }
 
 type resourceDocument struct {
 	ID              string           `json:"id"`
 	ContentType     string           `json:"contentType,omitempty"`
 	Fields          Fields           `json:"fields"`
+	Tags            []string         `json:"tags,omitempty"`
 	Status          string           `json:"status,omitempty"`
 	PublishedFields Fields           `json:"publishedFields,omitempty"`
+	PublishedTags   []string         `json:"publishedTags,omitempty"`
 	Sys             resourceMetadata `json:"sys,omitempty"`
 }
 

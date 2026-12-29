@@ -52,7 +52,8 @@ func (api management) changePublication(kind store.Kind) http.HandlerFunc {
 					return 0, nil, err
 				}
 				resource.Published = &seed.Publication{
-					Fields: resource.Draft.Clone(), PublishedVersion: resource.Version, PublishedAt: resource.UpdatedAt,
+					Fields: resource.Draft.Clone(), Tags: resource.DraftTags,
+					PublishedVersion: resource.Version, PublishedAt: resource.UpdatedAt,
 				}
 				if resource.History.Counter == 0 {
 					resource.History.FirstPublishedAt = resource.UpdatedAt

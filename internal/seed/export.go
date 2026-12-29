@@ -1,6 +1,7 @@
 package seed
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -17,6 +18,7 @@ type exportDocument struct {
 	ContentTypes []exportContentType `json:"contentTypes"`
 	Entries      []exportResource    `json:"entries"`
 	Assets       []exportResource    `json:"assets"`
+	Tags         []json.RawMessage   `json:"tags"`
 }
 
 type exportLink struct {
@@ -53,7 +55,18 @@ type exportContentType struct {
 type exportResource struct {
 	Sys      exportResourceSys `json:"sys"`
 	Fields   Fields            `json:"fields"`
-	Metadata metadata.Resource `json:"metadata"`
+	Metadata struct {
+		Tags     []json.RawMessage `json:"tags"`
+		Concepts []json.RawMessage `json:"concepts"`
+	} `json:"metadata"`
+}
+
+type exportTag struct {
+	Sys struct {
+		exportScope
+		ID         string `json:"id"`
+		Visibility string `json:"visibility"`
+	} `json:"sys"`
 }
 
 type exportResourceSys struct {
@@ -92,6 +105,7 @@ func LoadExport(path string, checkDownload func(name string) error) (*Seed, []st
 	if converted.Space, converted.Environment, err = input.scope(); err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", path, err)
 	}
+	converted.Tags = input.tagDefinitions(converted.Space, converted.Environment)
 	for i, locale := range input.Locales {
 		if locale.ContentDeliveryAPI != nil && !*locale.ContentDeliveryAPI {
 			warn("locales[%d] %q: disabled for Delivery in Contentful, but Foliolet serves it", i, locale.Code)
@@ -100,7 +114,7 @@ func LoadExport(path string, checkDownload func(name string) error) (*Seed, []st
 			Code: locale.Code, Default: locale.Default, Fallback: locale.FallbackCode, Optional: locale.Optional,
 		})
 	}
-	var hasOmissions, hasDefaults bool
+	var hasOmissions, hasDefaults, hasTags bool
 	for _, contentType := range input.ContentTypes {
 		for i, field := range contentType.Fields {
 			hasOmissions = hasOmissions || field.Omitted
@@ -130,10 +144,12 @@ func LoadExport(path string, checkDownload func(name string) error) (*Seed, []st
 				warn("%s %q: skipped because it is archived", source, resource.Sys.ID)
 				continue
 			}
-			if tags, concepts := len(resource.Metadata.Tags), len(resource.Metadata.Concepts); tags > 0 || concepts > 0 {
+			document, ambiguity := resource.document()
+			document.Tags = importTags(resource.Metadata.Tags, scope.tags)
+			hasTags = hasTags || len(document.Tags) != 0
+			if tags, concepts := len(resource.Metadata.Tags)-len(document.Tags), len(resource.Metadata.Concepts); tags > 0 || concepts > 0 {
 				warn("%s %q: dropped metadata assignments (tags: %d, concepts: %d)", source, resource.Sys.ID, tags, concepts)
 			}
-			document, ambiguity := resource.document()
 			if ambiguity != "" {
 				warn("%s %q: %s; imported as a draft that Delivery does not serve", source, resource.Sys.ID, ambiguity)
 			}
@@ -161,7 +177,76 @@ func LoadExport(path string, checkDownload func(name string) error) (*Seed, []st
 	fixture.Files = files
 	fixture.hasExportOmissions = hasOmissions
 	fixture.hasExportDefaults = hasDefaults
+	fixture.hasExportTags = hasTags
 	return fixture, warnings, nil
+}
+
+func (input exportDocument) tagDefinitions(space, environment string) []tagDefinition {
+	visibility := make(map[string]string)
+	for _, raw := range input.Tags {
+		var tag exportTag
+		if json.Unmarshal(raw, &tag) != nil || !ValidID(tag.Sys.ID) {
+			continue
+		}
+		sys := tag.Sys
+		if id := sys.Space.Sys.ID; id != "" && id != space {
+			continue
+		}
+		if id := sys.Environment.Sys.ID; id != "" && id != environment {
+			continue
+		}
+		// Only positive evidence that agrees across definitions permits exposure.
+		if previous, exists := visibility[sys.ID]; sys.Visibility != "public" || exists && previous != "public" {
+			visibility[sys.ID] = "private"
+		} else {
+			visibility[sys.ID] = "public"
+		}
+	}
+	var tags []tagDefinition
+	for id, value := range visibility {
+		tags = append(tags, tagDefinition{ID: id, Visibility: value})
+	}
+	return tags
+}
+
+func importTags(links []json.RawMessage, visibility map[string]string) []string {
+	var ids []string
+	seen := make(map[string]bool, len(links))
+	for _, raw := range links {
+		var link metadata.TagLink
+		if json.Unmarshal(raw, &link) != nil || link.Sys.Type != "Link" || link.Sys.LinkType != "Tag" {
+			continue
+		}
+		id := link.Sys.ID
+		if visibility[id] == "public" && !seen[id] {
+			ids = append(ids, id)
+			seen[id] = true
+		}
+	}
+	return ids
+}
+
+// BeforeExportTags returns the identity of an export from before tag support.
+func (fixture *Seed) BeforeExportTags() *Seed {
+	if !fixture.hasExportTags {
+		return nil
+	}
+	strip := func(resources []Resource) []Resource {
+		result := slices.Clone(resources)
+		for i := range result {
+			result[i].DraftTags = nil
+			if publication := result[i].Published; publication != nil {
+				copy := *publication
+				copy.Tags = nil
+				result[i].Published = &copy
+			}
+		}
+		return result
+	}
+	legacy := *fixture
+	legacy.hasExportTags = false
+	legacy.Entries, legacy.Assets = strip(fixture.Entries), strip(fixture.Assets)
+	return &legacy
 }
 
 // BeforeExportFieldSettings returns the fixture without imported defaults.
