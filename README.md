@@ -57,31 +57,40 @@ tokens for local SDK requests. State is in memory by default. Pass
 `--database <path>` to persist content changes. Assets can serve local files.
 Binary uploads and asset processing are unsupported.
 
-### Local image resizing
+### Local image transformations
 
-Use `?w=100` on a local asset's `fields.file.url` to resize it to 100 pixels wide.
-This subset of the [Contentful Images API](https://www.contentful.com/developers/docs/references/images-api/)
-works on both the Delivery and Preview listeners with the usual local file
-setup. No extra configuration is needed. Only files registered as local assets
-are eligible. Foliolet does not fetch remote images.
+Append [Contentful Images API parameters](https://www.contentful.com/developers/docs/references/images-api/)
+to a local PNG or JPEG asset's `fields.file.url` on either the Delivery or
+Preview listener. Transformations are enabled with the usual local file setup.
+Foliolet serves registered local files. Remote asset URLs are returned as stored.
 
-`w` must appear once and be an integer from 1 to 4000. PNG and JPEG are served
-in their original formats. Resizing preserves the aspect ratio, rounding the
-height to the nearest pixel with a minimum of one pixel. Requests at or above
-the source width return the original bytes. Resizing uses the stored pixel
-orientation and drops image metadata. Other recognized Images API parameters,
-including `fm`, are ignored with a warning on standard error.
+| Parameters | Result |
+| --- | --- |
+| `w`, `h` | Fit within one or both bounds, preserving aspect ratio and scaling down only. Each bound must be an integer from 1 to 4000. |
+| `fit=fill` | With both bounds, center-crop to the requested frame. |
+| `fit=pad` | With both bounds, fit the image inside the frame and center it, with transparent padding for PNG and white padding for JPEG. |
+| `fm=jpg`, `fm=png` | Select the output format with or without resizing. By default, Foliolet uses the source format. |
 
-Requests with `w` return HTTP 400 for an invalid width, 415 for a source that
-is unsupported or cannot be decoded, or 413 if the source exceeds 32 MiB,
-4000 pixels on either side, or 4 million pixels in total. The same dimension and
-pixel limits apply to the output because Foliolet only scales down.
+For the 480 × 270 cover in the [Next.js seed](examples/nextjs/seed),
+`?w=160&h=160` yields a 160 × 90 PNG. Adding `&fit=fill&fm=jpg` yields a
+160 × 160 JPEG. Both explicit fit modes can upscale. With one bound, they
+preserve aspect ratio and derive the other dimension. Fractional dimensions
+are rounded to the nearest pixel with a minimum of one pixel. Re-encoding uses
+the stored pixel orientation, drops metadata, and fills transparency with white
+for JPEG output.
 
-With `w`, `HEAD` reports the selected representation's headers, byte ranges
-apply to its bytes, and `Cache-Control: no-cache` requires revalidation with
-an `ETag` based on those bytes. These responses omit `Last-Modified`. Without
-`w`, Foliolet serves the original file with its usual `HEAD`, byte ranges, and
-`Last-Modified` behavior.
+Other recognized Images API options, including `fm=webp` and additional `fit`
+modes, are ignored with a warning that lists their parameter names. Invalid
+dimensions, duplicate `w`, `h`, `fit`, or `fm`, and malformed encoding of these
+parameters return HTTP 400. An unsupported or undecodable source returns 415
+when a transformation is requested. The image limit is 4000 pixels per side
+and 4 million pixels total for both source and output, with an additional
+32 MiB source file limit. Requests exceeding these limits return 413.
+
+With either dimension or a supported output format, `HEAD` reports the
+selected representation's headers, byte ranges apply to its bytes, and
+`Cache-Control: no-cache` requires revalidation with a byte-derived `ETag`.
+Ordinary file responses use `Last-Modified` and support `HEAD` and byte ranges.
 
 ### Tags
 

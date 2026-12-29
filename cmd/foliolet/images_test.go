@@ -78,28 +78,43 @@ func TestLocalImageResizing(t *testing.T) {
 				t.Fatalf("unexpected asset URL %q: %v", cover.Fields.File.URL, err)
 			}
 			path := assetURL.EscapedPath()
-			assertPNG := func(header http.Header, body []byte, width, height int) {
+			assertImage := func(header http.Header, body []byte, wantFormat string, width, height int) {
 				t.Helper()
 				img, format, err := image.Decode(bytes.NewReader(body))
 				if err != nil {
 					t.Fatal(err)
 				}
-				if format != "png" || header.Get("Content-Type") != "image/png" || img.Bounds().Size() != image.Pt(width, height) {
-					t.Fatalf("image is %s (%s), %v", format, header.Get("Content-Type"), img.Bounds().Size())
+				if format != wantFormat || header.Get("Content-Type") != "image/"+wantFormat || img.Bounds().Size() != image.Pt(width, height) {
+					t.Fatalf("image is %s (%s), %v, want %s %dx%d", format, header.Get("Content-Type"), img.Bounds().Size(), wantFormat, width, height)
 				}
 			}
 			originalHeader, original := get(http.MethodGet, path, nil, http.StatusOK)
-			assertPNG(originalHeader, original, 480, 270)
+			assertImage(originalHeader, original, "png", 480, 270)
 			_, unchanged := get(http.MethodGet, path+"?fm=webp&w=600", nil, http.StatusOK)
 			if !bytes.Equal(unchanged, original) {
 				t.Error("a width larger than the source should preserve the original bytes")
 			}
+			for _, tc := range []struct {
+				query, format string
+				width, height int
+			}{
+				{"h=100", "png", 178, 100},
+				{"w=160&h=160", "png", 160, 90},
+				{"w=160&h=160&fit=fill", "png", 160, 160},
+				{"w=160&h=160&fit=pad", "png", 160, 160},
+				{"w=640&fit=fill", "png", 640, 360},
+				{"fm=jpg", "jpeg", 480, 270},
+				{"w=100&fm=jpg", "jpeg", 100, 56},
+			} {
+				header, body := get(http.MethodGet, path+"?"+tc.query, nil, http.StatusOK)
+				assertImage(header, body, tc.format, tc.width, tc.height)
+			}
 
 			resizedPath := path + "?w=100"
 			resizedHeader, resized := get(http.MethodGet, resizedPath, nil, http.StatusOK)
-			assertPNG(resizedHeader, resized, 100, 56)
-			mixedHeader, mixed := get(http.MethodGet, path+"?%77=100&fm=webp", nil, http.StatusOK)
-			assertPNG(mixedHeader, mixed, 100, 56)
+			assertImage(resizedHeader, resized, "png", 100, 56)
+			mixedHeader, mixed := get(http.MethodGet, path+"?%77=100&fm=webp&fit=thumb", nil, http.StatusOK)
+			assertImage(mixedHeader, mixed, "png", 100, 56)
 			etag := resizedHeader.Get("ETag")
 			if etag == "" || etag != mixedHeader.Get("ETag") || resizedHeader.Get("Cache-Control") != "no-cache" || resizedHeader.Get("Last-Modified") != "" {
 				t.Fatalf("unexpected headers for resized image: %v", resizedHeader)
@@ -114,9 +129,11 @@ func TestLocalImageResizing(t *testing.T) {
 			}
 			get(http.MethodGet, resizedPath, http.Header{"If-None-Match": {etag}}, http.StatusNotModified)
 			get(http.MethodGet, path+"?w=101", http.Header{"If-None-Match": {etag}}, http.StatusOK)
-			for _, invalid := range []string{"w=", "w=0", "w=-1", "w=100.5", "w=4001", "w=%zz", "w=100&%77=100"} {
+			for _, invalid := range []string{"w=", "w=0", "w=-1", "w=100.5", "w=4001", "w=%zz", "w=100&%77=100", "h=0", "h=100&h=150", "fm=jpg&fm=png", "fit=%zz"} {
 				get(http.MethodGet, path+"?"+invalid, nil, http.StatusBadRequest)
 			}
+			get(http.MethodGet, path+"?h=4000&fit=fill", nil, http.StatusRequestEntityTooLarge)
+			get(http.MethodGet, path+"?w=3000&h=3000&fit=pad", nil, http.StatusRequestEntityTooLarge)
 		})
 	}
 }

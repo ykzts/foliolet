@@ -3,14 +3,15 @@ package files
 import (
 	"bytes"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"image"
 	"image/jpeg"
 	"image/png"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -24,32 +25,125 @@ const (
 	maxImageBytes     = 32 << 20
 )
 
-func imageWidth(rawQuery string) (int, error) {
-	// URL.Query silently drops malformed values. Check w directly and leave
-	// unrelated query parameters alone, as for requests for the original file.
-	var width uint64
+type imageOptions struct {
+	size   image.Point
+	fit    string
+	format string
+}
+
+func parseImageOptions(rawQuery string) (imageOptions, []string, error) {
+	// URL.Query silently drops malformed values. Parse the options we handle
+	// explicitly and leave unrelated query parameters alone.
+	values := make(map[string]string)
+	ignored := make(map[string]bool)
 	for part := range strings.SplitSeq(rawQuery, "&") {
 		key, value, _ := strings.Cut(part, "=")
 		name, err := url.QueryUnescape(key)
-		if err != nil || name != "w" {
+		if err != nil {
 			continue
 		}
-		if width != 0 {
-			return 0, errors.New("specify w only once")
-		}
-		decoded, err := url.QueryUnescape(value)
-		if err != nil {
-			return 0, errors.New("invalid escaping in w")
-		}
-		width, err = strconv.ParseUint(decoded, 10, 16)
-		if err != nil || width == 0 || width > maxImageDimension {
-			return 0, fmt.Errorf("w must be an integer from 1 to %d", maxImageDimension)
+		switch name {
+		case "w", "h", "fit", "fm":
+			if _, exists := values[name]; exists {
+				return imageOptions{}, nil, fmt.Errorf("specify %s only once", name)
+			}
+			decoded, err := url.QueryUnescape(value)
+			if err != nil || strings.Contains(value, ";") {
+				return imageOptions{}, nil, fmt.Errorf("invalid query encoding for %s", name)
+			}
+			values[name] = decoded
+		case "bg", "f", "fl", "q", "r":
+			ignored[name] = true
 		}
 	}
-	return int(width), nil
+	var options imageOptions
+	for _, dimension := range []struct {
+		name string
+		axis *int
+	}{{"w", &options.size.X}, {"h", &options.size.Y}} {
+		if value, ok := values[dimension.name]; ok {
+			pixels, err := strconv.ParseUint(value, 10, 16)
+			if err != nil || pixels == 0 || pixels > maxImageDimension {
+				return imageOptions{}, nil, fmt.Errorf("%s must be an integer from 1 to %d", dimension.name, maxImageDimension)
+			}
+			*dimension.axis = int(pixels)
+		}
+	}
+	if value, ok := values["fit"]; ok {
+		switch value {
+		case "fill", "pad":
+			options.fit = value
+		default:
+			ignored["fit"] = true
+		}
+	}
+	if value, ok := values["fm"]; ok {
+		switch value {
+		case "jpg":
+			options.format = "jpeg"
+		case "png":
+			options.format = "png"
+		default:
+			ignored["fm"] = true
+		}
+	}
+	return options, slices.Sorted(maps.Keys(ignored)), nil
 }
 
-func serveResizedImage(w http.ResponseWriter, r *http.Request, source io.Reader, size int64, width int) {
+type imageLayout struct {
+	window image.Rectangle
+	canvas image.Point
+	area   image.Rectangle
+}
+
+func (options imageOptions) layout(bounds image.Rectangle) imageLayout {
+	source := bounds.Size()
+	frame := options.size
+	if frame.X > 0 && frame.Y > 0 {
+		switch options.fit {
+		case "fill":
+			crop := source
+			if source.X*frame.Y > source.Y*frame.X {
+				crop.X = proportionalSize(source.Y, frame.X, frame.Y)
+			} else {
+				crop.Y = proportionalSize(source.X, frame.Y, frame.X)
+			}
+			return imageLayout{centeredRect(crop, source).Add(bounds.Min), frame, image.Rectangle{Max: frame}}
+		case "pad":
+			return imageLayout{bounds, frame, centeredRect(scaleToFit(source, frame), frame)}
+		}
+	}
+	if (frame.X > 0 && frame.X < source.X) || (frame.Y > 0 && frame.Y < source.Y) ||
+		(options.fit != "" && frame != (image.Point{})) {
+		frame = scaleToFit(source, frame)
+	} else {
+		frame = source
+	}
+	return imageLayout{bounds, frame, image.Rectangle{Max: frame}}
+}
+
+func scaleToFit(source, frame image.Point) image.Point {
+	if frame.Y == 0 || (frame.X > 0 && frame.X*source.Y <= frame.Y*source.X) {
+		return image.Pt(frame.X, proportionalSize(source.Y, frame.X, source.X))
+	}
+	return image.Pt(proportionalSize(source.X, frame.Y, source.Y), frame.Y)
+}
+
+func proportionalSize(otherAxis, targetAxis, originalAxis int) int {
+	return max(1, (otherAxis*targetAxis+originalAxis/2)/originalAxis)
+}
+
+func centeredRect(size, frame image.Point) image.Rectangle {
+	offset := image.Pt((frame.X-size.X)/2, (frame.Y-size.Y)/2)
+	return image.Rectangle{Min: offset, Max: offset.Add(size)}
+}
+
+func validImageSize(size image.Point) bool {
+	return size.X > 0 && size.Y > 0 && size.X <= maxImageDimension &&
+		size.Y <= maxImageDimension && size.X*size.Y <= maxImagePixels
+}
+
+func (options imageOptions) serve(w http.ResponseWriter, r *http.Request, source io.Reader, size int64) {
 	if size > maxImageBytes {
 		http.Error(w, "The source image exceeds 32 MiB.", http.StatusRequestEntityTooLarge)
 		return
@@ -70,9 +164,13 @@ func serveResizedImage(w http.ResponseWriter, r *http.Request, source io.Reader,
 		http.Error(w, "Image transformations require a valid PNG or JPEG source.", http.StatusUnsupportedMediaType)
 		return
 	}
-	if config.Width <= 0 || config.Height <= 0 || config.Width > maxImageDimension ||
-		config.Height > maxImageDimension || config.Width*config.Height > maxImagePixels {
+	if !validImageSize(image.Pt(config.Width, config.Height)) {
 		http.Error(w, "The source image exceeds the dimension or pixel limit.", http.StatusRequestEntityTooLarge)
+		return
+	}
+	layout := options.layout(image.Rect(0, 0, config.Width, config.Height))
+	if !validImageSize(layout.canvas) {
+		http.Error(w, "The output image exceeds the dimension or pixel limit.", http.StatusRequestEntityTooLarge)
 		return
 	}
 	img, _, err := image.Decode(bytes.NewReader(input))
@@ -80,24 +178,32 @@ func serveResizedImage(w http.ResponseWriter, r *http.Request, source io.Reader,
 		http.Error(w, "Could not decode the source image.", http.StatusUnsupportedMediaType)
 		return
 	}
+	outputFormat := options.format
+	if outputFormat == "" {
+		outputFormat = format
+	}
 	output := input
-	if bounds := img.Bounds(); width < bounds.Dx() {
-		height := max(1, (bounds.Dy()*width+bounds.Dx()/2)/bounds.Dx())
-		resized := image.NewNRGBA(image.Rect(0, 0, width, height))
-		draw.BiLinear.Scale(resized, resized.Bounds(), img, bounds, draw.Src, nil)
+	if layout.canvas != img.Bounds().Size() || layout.window != img.Bounds() || outputFormat != format {
+		result := image.NewNRGBA(image.Rectangle{Max: layout.canvas})
+		op := draw.Src
+		if outputFormat == "jpeg" {
+			draw.Draw(result, result.Bounds(), image.White, image.Point{}, draw.Src)
+			op = draw.Over
+		}
+		draw.BiLinear.Scale(result, layout.area, img, layout.window, op, nil)
 		var encoded bytes.Buffer
-		if format == "jpeg" {
-			err = jpeg.Encode(&encoded, resized, &jpeg.Options{Quality: 90})
+		if outputFormat == "jpeg" {
+			err = jpeg.Encode(&encoded, result, &jpeg.Options{Quality: 90})
 		} else {
-			err = png.Encode(&encoded, resized)
+			err = png.Encode(&encoded, result)
 		}
 		if err != nil {
-			http.Error(w, "Could not encode the resized image.", http.StatusInternalServerError)
+			http.Error(w, "Could not encode the transformed image.", http.StatusInternalServerError)
 			return
 		}
 		output = encoded.Bytes()
 	}
-	w.Header().Set("Content-Type", "image/"+format)
+	w.Header().Set("Content-Type", "image/"+outputFormat)
 	w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(output)))
 	w.Header().Add("Access-Control-Expose-Headers", "ETag")
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(output))

@@ -155,17 +155,19 @@ func (library *Library) Register(mux *http.ServeMux) {
 			return
 		}
 		defer content.Close()
-		library.warnIgnoredImageParams(r.URL.Query())
-		width, err := imageWidth(r.URL.RawQuery)
+		options, ignored, err := parseImageOptions(r.URL.RawQuery)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		if len(ignored) > 0 {
+			library.warnings.Printf("local asset request ignored Images API parameters: %s", strings.Join(ignored, ", "))
+		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		// Files can change between runs that use the same address.
 		w.Header().Set("Cache-Control", "no-cache")
-		if width > 0 {
-			serveResizedImage(w, r, content, info.Size(), width)
+		if options.size.X > 0 || options.size.Y > 0 || options.format != "" {
+			options.serve(w, r, content, info.Size())
 			return
 		}
 		w.Header().Set("Content-Type", file.ContentType)
@@ -177,18 +179,6 @@ func (library *Library) Register(mux *http.ServeMux) {
 		w.Header().Set("Access-Control-Allow-Headers", "*")
 		w.WriteHeader(http.StatusNoContent)
 	})
-}
-
-func (library *Library) warnIgnoredImageParams(query url.Values) {
-	var ignored []string
-	for _, name := range []string{"bg", "f", "fit", "fl", "fm", "h", "q", "r"} {
-		if query.Has(name) {
-			ignored = append(ignored, name)
-		}
-	}
-	if len(ignored) > 0 {
-		library.warnings.Printf("local asset request ignored Images API parameters: %s", strings.Join(ignored, ", "))
-	}
 }
 
 func allowOrigins(header http.Header) {
