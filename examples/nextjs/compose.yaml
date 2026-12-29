@@ -1,6 +1,6 @@
 services:
   foliolet:
-    image: ghcr.io/ykzts/foliolet:0.2.0
+    image: ghcr.io/ykzts/foliolet:latest
     command: ["serve", "--seed", "/seed", "--addr", "0.0.0.0:8080", "--preview-addr", "0.0.0.0:8081"]
     ports:
       - "127.0.0.1:9080:8080"
