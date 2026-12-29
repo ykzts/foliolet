@@ -1,6 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
+    "schemaAssociation": {
+      "type": "string",
+      "format": "uri-reference",
+      "description": "Schema URI used by JSON editors."
+    },
     "id": {
       "type": "string",
       "pattern": "^[A-Za-z0-9_.-]{1,64}$",
@@ -45,6 +50,7 @@
       "required": ["id"],
       "additionalProperties": false,
       "properties": {
+        "$schema": {"$ref": "#/$defs/schemaAssociation"},
         "id": {"$ref": "#/$defs/id"},
         "contentType": {"type": "string"},
         "fields": {"$ref": "#/$defs/fields"},

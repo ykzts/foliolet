@@ -1,4 +1,5 @@
 {
+  "$schema": "https://raw.githubusercontent.com/ykzts/foliolet/main/schemas/asset.schema.json",
   "id": "intro",
   "status": "published",
   "fields": {

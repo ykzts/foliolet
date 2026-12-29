@@ -72,25 +72,29 @@ unsupported. Management and Webhook metadata arrays are empty.
 
 ## Validate native seed fixtures
 
-The examples use the current [JSON Schema 2020-12 files](schemas/) from
-`main`. To pin schema validation to a particular Foliolet release, replace
-`main` with its release tag, such as `v0.2.1`. In VS Code, add these
-associations to `.vscode/settings.json` and adjust the `fileMatch` paths
-to match your fixture directories.
+The [fixtures in `testdata/seeds`](testdata/seeds/) use a top-level
+`$schema` property to associate each JSON file with the corresponding
+[JSON Schema 2020-12 file](schemas/) on `main`. Foliolet ignores this
+property when loading fixtures. To pin validation to a particular Foliolet
+release, replace `main` in the URL with its release tag, such as `v0.2.1`.
+
+For files without `$schema`, add these associations to
+`.vscode/settings.json` and adjust the `fileMatch` paths to match your
+fixture directories.
 
 ```json
 {
   "json.schemas": [
     {
-      "fileMatch": ["/testdata/seeds/*/seed.json"],
+      "fileMatch": ["/fixtures/*/seed.json"],
       "url": "https://raw.githubusercontent.com/ykzts/foliolet/main/schemas/seed.schema.json"
     },
     {
-      "fileMatch": ["/testdata/seeds/*/entries/*.json"],
+      "fileMatch": ["/fixtures/*/entries/*.json"],
       "url": "https://raw.githubusercontent.com/ykzts/foliolet/main/schemas/entry.schema.json"
     },
     {
-      "fileMatch": ["/testdata/seeds/*/assets/*.json"],
+      "fileMatch": ["/fixtures/*/assets/*.json"],
       "url": "https://raw.githubusercontent.com/ykzts/foliolet/main/schemas/asset.schema.json"
     }
   ]

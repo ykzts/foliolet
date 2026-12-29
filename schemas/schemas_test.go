@@ -81,6 +81,7 @@ func TestMalformedNativeFixtures(t *testing.T) {
 		{"draft entry with publication metadata", "entry", `{"id":"entry","contentType":"article","sys":{"publishedVersion":1}}`},
 		{"asset with invalid timestamp", "asset", `{"id":"asset","sys":{"createdAt":"yesterday"}}`},
 		{"entry with unknown status", "entry", `{"id":"entry","contentType":"article","status":"archived"}`},
+		{"entry with non-string schema association", "entry", `{"id":"entry","contentType":"article","$schema":42}`},
 		{"entry with unlocalized fields", "entry", `{"id":"entry","contentType":"article","fields":{"title":"Missing locale"}}`},
 		{"asset with invalid locale key", "asset", `{"id":"asset","fields":{"title":{"not a locale":"Example"}}}`},
 		{"inline entry without content type", "seed", `{"version":1,"space":"fixtures","environment":"main","locales":[{"code":"en-US","default":true}],"entries":[{"id":"entry"}]}`},

@@ -5,6 +5,7 @@
   "required": ["version", "space", "environment", "locales"],
   "additionalProperties": false,
   "properties": {
+    "$schema": {"$ref": "common.schema.json#/$defs/schemaAssociation"},
     "version": {"const": 1},
     "space": {"$ref": "common.schema.json#/$defs/id"},
     "environment": {"$ref": "common.schema.json#/$defs/id"},
