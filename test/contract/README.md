@@ -145,9 +145,11 @@ phase and checks fixture visibility with an unfiltered query. A stale index can
 otherwise return the same empty result as a correct search.
 Treat any remaining search mismatch as a candidate for a repeat live run.
 
-For the published synthetic article, Foliolet matches `石畳`, `京都 石畳`, and
-`京都 小さな`. It returns no match for `京都 トースト` because `トースト` is inside an
-unbroken run of Japanese characters, and it returns `400 InvalidQuery` for `京`.
+For the published synthetic article, Foliolet matches `石畳`, `京都 石畳`,
+`日本 石畳`, and `京都 小さな`. The term `日本` occurs only in the location, and
+`石畳` occurs only in the title. The `京都 トースト` query returns zero matches
+because `トースト` is inside an unbroken run of Japanese characters. The `京`
+query returns `400 InvalidQuery`.
 An unpublished edit moves `トースト` to the start of the paragraph and removes
 `小さな`. Foliolet's Preview reflects the edit while Delivery still searches the
 published text. See [Foliolet's full-text search rules](../../README.md#full-text-entry-search).

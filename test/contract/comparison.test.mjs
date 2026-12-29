@@ -400,7 +400,7 @@ test("Japanese search compares published and edited results on both read APIs", 
       const outcome = (phase, query) => responses.get(JSON.stringify([type, token, phase, query]));
       const matches = (ids) => ({ locale: "ja", status: 200, total: ids.length, ids, error: undefined });
       assert.deepEqual(outcome("published", null), matches([article, `${type}-body`, `${type}-location`]));
-      for (const query of ["石畳", "京都 石畳", "京都 小さな"]) {
+      for (const query of ["石畳", "京都 石畳", "日本 石畳", "京都 小さな"]) {
         assert.deepEqual(outcome("published", query), matches([article]));
       }
       assert.deepEqual(outcome("published", "京都 トースト"), matches([]));

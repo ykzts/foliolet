@@ -2,7 +2,8 @@ const entryNames = ["article", "location", "body"];
 
 const publishedQueries = [
   ["punctuation boundary", "石畳"],
-  ["terms in separate Symbol fields", "京都 石畳"],
+  ["Kyoto and cobblestones", "京都 石畳"],
+  ["terms in separate Symbol fields", "日本 石畳"],
   ["terms in Symbol and Rich Text fields", "京都 小さな"],
   ["term inside a Rich Text phrase", "京都 トースト"],
   ["one-character query", "京"],
