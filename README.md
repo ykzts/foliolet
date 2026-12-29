@@ -80,6 +80,76 @@ unpublished edits are checked using `publishedFields`, and draft-only entries
 are skipped. The command uses temporary in-memory state and needs no HTTP
 listener. `serve` still loads seeds as before.
 
+## Detect unpublished edits and missing translations
+
+Use a server-side Management API read to determine an entry's publication
+state. `sys.version` is the current Management version, used for write
+checks. `sys.publishedVersion` is the Management version captured in the
+current published snapshot. Publishing advances `sys.version` once, and
+saving a draft advances it again without changing `sys.publishedVersion`.
+
+| Entry state | Management `version` / `publishedVersion` | Delivery | Preview |
+| --- | --- | --- | --- |
+| Draft-only | `1` / absent | `404` | Draft, `revision: 0` |
+| Published | `2` / `1` | Published snapshot, `revision: 1` | Same content, `revision: 1` |
+| Changed after publishing | `3` / `1` | Published snapshot, `revision: 1` | Latest draft, `revision: 1` |
+
+These example numbers follow a create, publish, and save sequence. Check for
+an absent `publishedVersion` first, which means there is no live publication
+(including after unpublishing). If it is present, `version === publishedVersion + 1`
+means there are no unpublished saves, and `version > publishedVersion + 1`
+means there are unpublished saves. Delivery and Preview can report the same
+`sys.revision` and `sys.publishedVersion` because both describe the same last
+publication even when Preview returns newer fields. Keep Management calls and
+credentials on the server and return only the status your preview UI needs.
+
+To try this with the [unpublished-edits fixture](testdata/seeds/unpublished-edits),
+start Foliolet from the repository root with separate loopback listeners.
+
+```sh
+./foliolet serve --seed testdata/seeds/unpublished-edits \
+  --addr 127.0.0.1:8780 --preview-addr 127.0.0.1:8781
+```
+
+In another terminal, read the same entry on each listener and through Management.
+
+```sh
+entry=/spaces/fixtures/environments/main/entries/intro
+for port in 8780 8781; do
+  curl -fsS "http://127.0.0.1:$port$entry?locale=en-GB"
+  curl -fsS "http://127.0.0.1:$port$entry?locale=*"
+done
+curl -fsS -H 'Accept: application/vnd.contentful.management.v1+json' \
+  "http://127.0.0.1:8780$entry"
+```
+
+| Listener | `fields.title` with `locale=en-GB` | `fields.title` with `locale=*` |
+| --- | --- | --- |
+| Delivery | `Original title` | `{"en-US":"Original title"}` |
+| Preview | `Unpublished translation` | `{"en-US":"Edited title","en-GB":"Unpublished translation"}` |
+
+Both listeners return `sys.revision: 1` and `sys.publishedVersion: 1`.
+Management returns `sys.version: 3` and `sys.publishedVersion: 1`.
+
+For a localized field, use `locale=*` or the Delivery SDK's
+`client.withAllLocales.getEntry("intro")` on the appropriate listener. These
+reads return the stored locale keys without fallback. Check key presence, for
+example `Object.hasOwn(entry.fields.title ?? {}, "en-GB")`. The key is absent
+in Delivery because the published `en-GB` title is missing and the single-locale
+read falls back to `en-US`. The key is present in Preview because the draft has
+an explicit `en-GB` value. `sys.locale` on a single-locale read identifies the
+requested locale, regardless of which locale supplied each field's value.
+
+Comparing displayed fields in one locale only tells you whether those values
+differ. If an editor changes only `en-GB`, an `en-US` display can stay the same
+in both APIs. A saved explicit translation can also equal the fallback text.
+Use Management versions for entry-wide publication state and all-locale field
+keys for translation presence in the snapshot your UI displays.
+
+See the [Preview lifecycle and fixture tests](test/contract/preview.test.mjs),
+the [Delivery fallback test](test/contract/delivery.test.mjs), and the
+[Management publication tests](test/contract/publication.test.mjs).
+
 ## Import a Contentful export
 
 Start Foliolet with `--import export.json` to load a Contentful export that
