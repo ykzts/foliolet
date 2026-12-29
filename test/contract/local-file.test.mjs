@@ -68,6 +68,8 @@ test("local asset requests warn about ignored Images API parameters by default",
   assert.equal(head.status, 200);
   assert.equal(head.headers.get("content-type"), "image/png");
   assert.equal(head.headers.get("content-length"), String(png.length));
+  assert.ok(head.headers.get("last-modified"));
+  assert.equal(head.headers.get("etag"), null);
   assert.equal(await head.text(), "");
 
   const range = await request(baseURL, `${pathname}?fit=`, { headers: { Range: "bytes=1-3" } });

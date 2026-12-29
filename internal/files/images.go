@@ -1,8 +1,10 @@
 package files
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"image"
 	"image/jpeg"
@@ -20,15 +22,17 @@ import (
 )
 
 const (
-	maxImageDimension = 4000
-	maxImagePixels    = 4_000_000
-	maxImageBytes     = 32 << 20
+	maxImageDimension  = 4000
+	maxImagePixels     = 4_000_000
+	maxImageBytes      = 32 << 20
+	defaultJPEGQuality = 90
 )
 
 type imageOptions struct {
-	size   image.Point
-	fit    string
-	format string
+	size    image.Point
+	fit     string
+	format  string
+	quality int
 }
 
 func parseImageOptions(rawQuery string) (imageOptions, []string, error) {
@@ -43,7 +47,7 @@ func parseImageOptions(rawQuery string) (imageOptions, []string, error) {
 			continue
 		}
 		switch name {
-		case "w", "h", "fit", "fm":
+		case "w", "h", "fit", "fm", "q":
 			if _, exists := values[name]; exists {
 				return imageOptions{}, nil, fmt.Errorf("specify %s only once", name)
 			}
@@ -52,7 +56,7 @@ func parseImageOptions(rawQuery string) (imageOptions, []string, error) {
 				return imageOptions{}, nil, fmt.Errorf("invalid query encoding for %s", name)
 			}
 			values[name] = decoded
-		case "bg", "f", "fl", "q", "r":
+		case "bg", "f", "fl", "r":
 			ignored[name] = true
 		}
 	}
@@ -87,7 +91,28 @@ func parseImageOptions(rawQuery string) (imageOptions, []string, error) {
 			ignored["fm"] = true
 		}
 	}
+	if value, ok := values["q"]; ok {
+		quality, err := strconv.ParseUint(value, 10, 8)
+		if err != nil || quality == 0 || quality > 100 {
+			return imageOptions{}, nil, errors.New("q must be an integer from 1 to 100")
+		}
+		options.quality = int(quality)
+	}
 	return options, slices.Sorted(maps.Keys(ignored)), nil
+}
+
+// imageQualitySource determines whether q applies and keeps any inspected bytes
+// in the stream that will be decoded for a transformation.
+func imageQualitySource(format string, source io.Reader) (io.Reader, bool, error) {
+	if format != "" {
+		return source, format == "jpeg", nil
+	}
+	buffered := bufio.NewReaderSize(source, 16)
+	prefix, err := buffered.Peek(3)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, false, err
+	}
+	return buffered, http.DetectContentType(prefix) == "image/jpeg", nil
 }
 
 type imageLayout struct {
@@ -183,7 +208,7 @@ func (options imageOptions) serve(w http.ResponseWriter, r *http.Request, source
 		outputFormat = format
 	}
 	output := input
-	if layout.canvas != img.Bounds().Size() || layout.window != img.Bounds() || outputFormat != format {
+	if layout.canvas != img.Bounds().Size() || layout.window != img.Bounds() || outputFormat != format || options.quality > 0 {
 		result := image.NewNRGBA(image.Rectangle{Max: layout.canvas})
 		op := draw.Src
 		if outputFormat == "jpeg" {
@@ -193,7 +218,11 @@ func (options imageOptions) serve(w http.ResponseWriter, r *http.Request, source
 		draw.BiLinear.Scale(result, layout.area, img, layout.window, op, nil)
 		var encoded bytes.Buffer
 		if outputFormat == "jpeg" {
-			err = jpeg.Encode(&encoded, result, &jpeg.Options{Quality: 90})
+			quality := options.quality
+			if quality == 0 {
+				quality = defaultJPEGQuality
+			}
+			err = jpeg.Encode(&encoded, result, &jpeg.Options{Quality: quality})
 		} else {
 			err = png.Encode(&encoded, result)
 		}

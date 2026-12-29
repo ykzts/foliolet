@@ -59,38 +59,16 @@ Binary uploads and asset processing are unsupported.
 
 ### Local image transformations
 
-Append [Contentful Images API parameters](https://www.contentful.com/developers/docs/references/images-api/)
-to a local PNG or JPEG asset's `fields.file.url` on either the Delivery or
-Preview listener. Transformations are enabled with the usual local file setup.
-Foliolet serves registered local files. Remote asset URLs are returned as stored.
+The Delivery and Preview listeners support `w`, `h`, `fit=fill`, `fit=pad`,
+`fm=jpg`, `fm=png`, and integer `q` for JPEG output on registered local PNG and
+JPEG assets. Transformations are enabled with the usual local file setup.
+Other recognized options, including `fm=webp`, are logged by name when ignored.
+See the [Contentful Images API reference](https://www.contentful.com/developers/docs/references/images-api/)
+for parameter usage.
 
-| Parameters | Result |
-| --- | --- |
-| `w`, `h` | Fit within one or both bounds, preserving aspect ratio and scaling down only. Each bound must be an integer from 1 to 4000. |
-| `fit=fill` | With both bounds, center-crop to the requested frame. |
-| `fit=pad` | With both bounds, fit the image inside the frame and center it, with transparent padding for PNG and white padding for JPEG. |
-| `fm=jpg`, `fm=png` | Select the output format with or without resizing. By default, Foliolet uses the source format. |
-
-For the 480 × 270 cover in the [Next.js seed](examples/nextjs/seed),
-`?w=160&h=160` yields a 160 × 90 PNG. Adding `&fit=fill&fm=jpg` yields a
-160 × 160 JPEG. Both explicit fit modes can upscale. With one bound, they
-preserve aspect ratio and derive the other dimension. Fractional dimensions
-are rounded to the nearest pixel with a minimum of one pixel. Re-encoding uses
-the stored pixel orientation, drops metadata, and fills transparency with white
-for JPEG output.
-
-Other recognized Images API options, including `fm=webp` and additional `fit`
-modes, are ignored with a warning that lists their parameter names. Invalid
-dimensions, duplicate `w`, `h`, `fit`, or `fm`, and malformed encoding of these
-parameters return HTTP 400. An unsupported or undecodable source returns 415
-when a transformation is requested. The image limit is 4000 pixels per side
-and 4 million pixels total for both source and output, with an additional
-32 MiB source file limit. Requests exceeding these limits return 413.
-
-With either dimension or a supported output format, `HEAD` reports the
-selected representation's headers, byte ranges apply to its bytes, and
-`Cache-Control: no-cache` requires revalidation with a byte-derived `ETag`.
-Ordinary file responses use `Last-Modified` and support `HEAD` and byte ranges.
+Foliolet caps source and output images at 4000 pixels per side and 4 million
+pixels total, with a 32 MiB source file limit. Transformed responses support
+`HEAD` and byte ranges and use `ETag` with `Cache-Control: no-cache`.
 
 ### Tags
 

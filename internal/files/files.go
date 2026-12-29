@@ -160,15 +160,35 @@ func (library *Library) Register(mux *http.ServeMux) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		var source io.Reader = content
+		if options.quality > 0 {
+			var applies bool
+			source, applies, err = imageQualitySource(options.format, content)
+			if err != nil {
+				http.Error(w, "Could not read the source image.", http.StatusInternalServerError)
+				return
+			}
+			if !applies {
+				options.quality = 0
+				ignored = append(ignored, "q")
+				slices.Sort(ignored)
+			}
+		}
 		if len(ignored) > 0 {
 			library.warnings.Printf("local asset request ignored Images API parameters: %s", strings.Join(ignored, ", "))
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		// Files can change between runs that use the same address.
 		w.Header().Set("Cache-Control", "no-cache")
-		if options.size.X > 0 || options.size.Y > 0 || options.format != "" {
-			options.serve(w, r, content, info.Size())
+		if options.size.X > 0 || options.size.Y > 0 || options.format != "" || options.quality > 0 {
+			options.serve(w, r, source, info.Size())
 			return
+		}
+		if source != content {
+			if _, err := content.Seek(0, io.SeekStart); err != nil {
+				http.Error(w, "Could not read the asset file.", http.StatusInternalServerError)
+				return
+			}
 		}
 		w.Header().Set("Content-Type", file.ContentType)
 		http.ServeContent(w, r, "", info.ModTime(), content)

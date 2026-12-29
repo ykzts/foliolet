@@ -109,11 +109,18 @@ func TestLocalImageResizing(t *testing.T) {
 				header, body := get(http.MethodGet, path+"?"+tc.query, nil, http.StatusOK)
 				assertImage(header, body, tc.format, tc.width, tc.height)
 			}
+			lowQuality, low := get(http.MethodGet, path+"?w=100&fm=jpg&q=10", nil, http.StatusOK)
+			highQuality, high := get(http.MethodGet, path+"?w=100&fm=jpg&q=95", nil, http.StatusOK)
+			assertImage(lowQuality, low, "jpeg", 100, 56)
+			assertImage(highQuality, high, "jpeg", 100, 56)
+			if len(low) >= len(high) || lowQuality.Get("ETag") == highQuality.Get("ETag") {
+				t.Fatalf("JPEG quality did not change compression and validation tag: %d vs %d bytes", len(low), len(high))
+			}
 
 			resizedPath := path + "?w=100"
 			resizedHeader, resized := get(http.MethodGet, resizedPath, nil, http.StatusOK)
 			assertImage(resizedHeader, resized, "png", 100, 56)
-			mixedHeader, mixed := get(http.MethodGet, path+"?%77=100&fm=webp&fit=thumb", nil, http.StatusOK)
+			mixedHeader, mixed := get(http.MethodGet, path+"?%77=100&fm=webp&fit=thumb&q=10", nil, http.StatusOK)
 			assertImage(mixedHeader, mixed, "png", 100, 56)
 			etag := resizedHeader.Get("ETag")
 			if etag == "" || etag != mixedHeader.Get("ETag") || resizedHeader.Get("Cache-Control") != "no-cache" || resizedHeader.Get("Last-Modified") != "" {
@@ -129,7 +136,7 @@ func TestLocalImageResizing(t *testing.T) {
 			}
 			get(http.MethodGet, resizedPath, http.Header{"If-None-Match": {etag}}, http.StatusNotModified)
 			get(http.MethodGet, path+"?w=101", http.Header{"If-None-Match": {etag}}, http.StatusOK)
-			for _, invalid := range []string{"w=", "w=0", "w=-1", "w=100.5", "w=4001", "w=%zz", "w=100&%77=100", "h=0", "h=100&h=150", "fm=jpg&fm=png", "fit=%zz"} {
+			for _, invalid := range []string{"w=", "w=0", "w=-1", "w=100.5", "w=4001", "w=%zz", "w=100&%77=100", "h=0", "h=100&h=150", "fm=jpg&fm=png", "fit=%zz", "q=0", "q=101", "q=20.5", "q=10&q=30"} {
 				get(http.MethodGet, path+"?"+invalid, nil, http.StatusBadRequest)
 			}
 			get(http.MethodGet, path+"?h=4000&fit=fill", nil, http.StatusRequestEntityTooLarge)

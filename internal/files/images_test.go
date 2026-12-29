@@ -7,9 +7,14 @@ import (
 	"image/draw"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
+
+	"github.com/ykzts/foliolet/internal/seed"
 )
 
 func TestResizeJPEG(t *testing.T) {
@@ -42,6 +47,44 @@ func TestResizeJPEG(t *testing.T) {
 	}
 	if size := converted.Bounds().Size(); size != image.Pt(8, 2) {
 		t.Errorf("dimensions %v, want (8,2)", size)
+	}
+}
+
+func TestJPEGQualityWithoutResizing(t *testing.T) {
+	directory := t.TempDir()
+	var source bytes.Buffer
+	if err := jpeg.Encode(&source, image.NewRGBA(image.Rect(0, 0, 8, 2)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, "photo.jpg"), source.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const path = "/files/photo/0/photo.jpg"
+	library, err := Open(directory, map[string]seed.LocalFile{
+		path: {Name: "photo.jpg", ContentType: "image/jpeg"},
+	}, "", io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer library.Close()
+	mux := http.NewServeMux()
+	library.Register(mux)
+	for _, query := range []string{"?q=1", "?q=100"} {
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path+query, nil))
+		if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "image/jpeg" || response.Header().Get("ETag") == "" {
+			t.Fatalf("%s: status %d, headers %v", query, response.Code, response.Header())
+		}
+		if bytes.Equal(response.Body.Bytes(), source.Bytes()) {
+			t.Fatalf("%s: expected the JPEG to be re-encoded", query)
+		}
+		output, err := jpeg.Decode(response.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if size := output.Bounds().Size(); size != image.Pt(8, 2) {
+			t.Errorf("%s: dimensions %v, want (8,2)", query, size)
+		}
 	}
 }
 
