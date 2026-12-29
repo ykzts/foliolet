@@ -72,25 +72,26 @@ unsupported. Management and Webhook metadata arrays are empty.
 
 ## Validate native seed fixtures
 
-Use the [JSON Schema 2020-12 files](schemas/) from the Git tag that matches
-your Foliolet version. The examples use `v0.2.1`. In VS Code, add these
-associations to `.vscode/settings.json` and adjust the tag and `fileMatch`
-paths for your version and fixture directories.
+The examples use the current [JSON Schema 2020-12 files](schemas/) from
+`main`. To pin schema validation to a particular Foliolet release, replace
+`main` with its release tag, such as `v0.2.1`. In VS Code, add these
+associations to `.vscode/settings.json` and adjust the `fileMatch` paths
+to match your fixture directories.
 
 ```json
 {
   "json.schemas": [
     {
       "fileMatch": ["/testdata/seeds/*/seed.json"],
-      "url": "https://raw.githubusercontent.com/ykzts/foliolet/v0.2.1/schemas/seed.schema.json"
+      "url": "https://raw.githubusercontent.com/ykzts/foliolet/main/schemas/seed.schema.json"
     },
     {
       "fileMatch": ["/testdata/seeds/*/entries/*.json"],
-      "url": "https://raw.githubusercontent.com/ykzts/foliolet/v0.2.1/schemas/entry.schema.json"
+      "url": "https://raw.githubusercontent.com/ykzts/foliolet/main/schemas/entry.schema.json"
     },
     {
       "fileMatch": ["/testdata/seeds/*/assets/*.json"],
-      "url": "https://raw.githubusercontent.com/ykzts/foliolet/v0.2.1/schemas/asset.schema.json"
+      "url": "https://raw.githubusercontent.com/ykzts/foliolet/main/schemas/asset.schema.json"
     }
   ]
 }
@@ -101,8 +102,7 @@ run these commands from the repository root to check a fixture's manifest
 (including inline entries and assets) and its standalone resource files.
 
 ```sh
-tag=v0.2.1
-schemas="https://raw.githubusercontent.com/ykzts/foliolet/$tag/schemas"
+schemas=https://raw.githubusercontent.com/ykzts/foliolet/main/schemas
 fixture=testdata/seeds/populated
 check-jsonschema --schemafile "$schemas/seed.schema.json" "$fixture/seed.json"
 check-jsonschema --schemafile "$schemas/entry.schema.json" "$fixture"/entries/*.json
