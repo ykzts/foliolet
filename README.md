@@ -60,13 +60,13 @@ unsupported.
 
 ## Check local image responses
 
-Foliolet serves the original file when a local asset URL has Images API
-parameters. Start `foliolet serve` with `--warn-ignored-image-params` to report
-ignored parameters on standard error. The warning lists parameter names only.
+Foliolet serves the original file and warns on standard error when a local
+asset request includes recognized Images API parameters. The warning lists
+parameter names only.
 For example, start Foliolet with the local files fixture.
 
 ```sh
-./foliolet serve --seed testdata/seeds/local-files --warn-ignored-image-params
+./foliolet serve --seed testdata/seeds/local-files
 ```
 
 In a second terminal, fetch the asset URL with `curl` and `jq`, then check the

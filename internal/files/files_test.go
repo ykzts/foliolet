@@ -2,6 +2,7 @@ package files
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,7 +36,7 @@ func TestOpenRejectsUnavailableFiles(t *testing.T) {
 	open := func(directory, name string) error {
 		library, err := Open(directory, map[string]seed.LocalFile{
 			"/files/a/0/a.png": {Name: name, ContentType: "image/png", Source: "a.json: fields.file.en-US.localFile"},
-		}, "")
+		}, "", io.Discard)
 		if err == nil {
 			err = library.Close()
 		}
@@ -58,7 +59,7 @@ func TestOpenRejectsUnavailableFiles(t *testing.T) {
 	if err := open(filepath.Join(parent, "missing"), "a.png"); err == nil {
 		t.Error("a missing directory was accepted")
 	}
-	if _, err := Open(filepath.Join(parent, "missing"), nil, ""); err != nil {
+	if _, err := Open(filepath.Join(parent, "missing"), nil, "", io.Discard); err != nil {
 		t.Errorf("a seed without local files needs the directory: %v", err)
 	}
 }

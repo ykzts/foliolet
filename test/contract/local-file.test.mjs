@@ -37,8 +37,6 @@ test("the Delivery SDK returns fetchable URLs for local files of an asset and a 
     fileName: "card.png", contentType: "image/png", details: { size: png.length, image: { width: 1, height: 1 } },
   });
   await assertFile(url, png, "image/png");
-  // Transformation parameters do not change the file.
-  await assertFile(`${url}?w=10&fm=webp`, png, "image/png");
 
   assert.deepEqual((await delivery.getEntry("cards")).fields.image, asset);
   const assets = await delivery.getAssets({ "sys.id": "card", select: "fields.file" });
@@ -56,9 +54,9 @@ test("the Delivery SDK returns fetchable URLs for local files of an asset and a 
   assert.equal(await stopAndReadStderr(), "");
 });
 
-test("local asset diagnostics log only ignored Images API parameter names", async (t) => {
+test("local asset requests warn about ignored Images API parameters by default", async (t) => {
   const { baseURL, previewURL, stopAndReadStderr } = await startFoliolet(t, {
-    seedDirectory: fixture, preview: true, warnIgnoredImageParams: true,
+    seedDirectory: fixture, preview: true,
   });
   const { url } = (await createClients(baseURL).delivery.getAsset("card")).fields.file;
   const { pathname } = new URL(url);

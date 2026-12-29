@@ -28,7 +28,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -57,7 +56,6 @@ const signingSecretEnv = "FOLIOLET_WEBHOOK_SIGNING_SECRET"
 const usage = `Usage: foliolet serve (--seed <path> | --import <file>) [--addr <host:port>]
                       [--preview-addr <host:port>]
                       [--asset-files <directory>] [--public-url <url>]
-                      [--warn-ignored-image-params]
                       [--database <path> [--reset-database]]
                       [--webhooks <file>] [--allow-external-webhooks]
                       [--allow-external-controls] [--allow-host <name>]...
@@ -105,7 +103,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	seedPath := flags.String("seed", "", "path to the seed directory")
 	importFile := flags.String("import", "", "path to a Contentful export JSON file")
 	assetFiles := flags.String("asset-files", "", "directory of the local asset files (default: files in the seed directory), or of the files that contentful-export downloaded")
-	warnIgnoredImageParams := flags.Bool("warn-ignored-image-params", false, "warn about Images API parameters ignored on local asset requests")
 	var publicURL string
 	flags.Func("public-url", "address in the URLs of local asset files instead of the request's Host", func(value string) (err error) {
 		publicURL, err = parsePublicURL(value)
@@ -209,9 +206,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			if err != nil {
 				return server.Application{}, err
 			}
-			if *warnIgnoredImageParams {
-				instance.library.WarnIgnoredImageParams(log.New(stderr, "foliolet: warning: ", 0))
-			}
 			return instance.application(ctx), nil
 		},
 	})
@@ -284,7 +278,7 @@ type instance struct {
 
 // open prepares the files and the database for the startup seed.
 func (instance *instance) open(ctx context.Context, databasePath, assetFiles, publicURL string, options store.FileOptions) error {
-	library, err := files.Open(assetFiles, instance.startup.Files, publicURL)
+	library, err := files.Open(assetFiles, instance.startup.Files, publicURL, instance.stderr)
 	if err != nil {
 		return err
 	}
@@ -307,7 +301,7 @@ func (instance *instance) openExisting(ctx context.Context, databasePath, assetF
 	if err != nil {
 		return err
 	}
-	library, warnings, err := files.OpenExisting(assetFiles, stored.Files, publicURL)
+	library, warnings, err := files.OpenExisting(assetFiles, stored.Files, publicURL, instance.stderr)
 	if err != nil {
 		return errors.Join(err, database.Close())
 	}

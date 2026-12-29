@@ -10,7 +10,7 @@ import { createClient as createManagementClient } from "contentful-management";
 
 export async function startFoliolet(t, {
   seedDirectory, importFile, webhooks, databaseFile, resetDatabase, assetFiles, publicURL, preview,
-  signingSecret, withoutSeed, warnIgnoredImageParams,
+  signingSecret, withoutSeed,
 } = {}) {
   const binary = process.env.FOLIOLET_BIN;
   if (!binary) {
@@ -56,9 +56,6 @@ export async function startFoliolet(t, {
   }
   if (publicURL) {
     args.push("--public-url", publicURL);
-  }
-  if (warnIgnoredImageParams) {
-    args.push("--warn-ignored-image-params");
   }
   if (databaseFile) {
     args.push("--database", databaseFile);
