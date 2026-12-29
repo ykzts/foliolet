@@ -17,9 +17,9 @@ type matchTerm struct {
 	prefix bool // the last word only needs to start with the term's last word
 }
 
-// parseMatch splits the operand of [match] into the terms that a text must all
-// contain. Text in double quotes is one term, and white space separates the
-// others. A quote without a counterpart is punctuation.
+// parseMatch splits a full-text operand into required terms. Text in double
+// quotes is one term, and white space separates the others. A quote without a
+// counterpart is punctuation.
 func parseMatch(operand string) []matchTerm {
 	var terms []matchTerm
 	add := func(text string, phrase bool) {

@@ -218,6 +218,25 @@ test("Preview full-text search uses drafts and their locale fallback", async (t)
   }
 });
 
+test("global query searches the Preview draft through locale fallback", async (t) => {
+  const { baseURL, previewURL, delivery, preview } = await start(t, "text-search");
+  for (const [query, published, drafts] of [
+    ["draft content", [], ["edited"]],
+    ["released notes", ["edited"], []],
+    ["新しい", [], ["new"]],
+  ]) {
+    const params = { query, locale: "ja", order: "sys.id" };
+    for (const [url, client, expected] of [[baseURL, delivery, published], [previewURL, preview, drafts]]) {
+      const response = await request(url, `${scope}/entries?${new URLSearchParams(params)}`);
+      assert.equal(response.status, 200);
+      const raw = await response.json();
+      const sdk = await client.getEntries(params);
+      assert.deepEqual([raw.total, ids(raw)], [expected.length, expected], query);
+      assert.deepEqual([sdk.total, ids(sdk)], [expected.length, expected], query);
+    }
+  }
+});
+
 test("drafts stay on the preview address and away from other sites", async (t) => {
   const { baseURL, previewURL } = await start(t, "populated");
   const draft = `${scope}/entries/draft`;

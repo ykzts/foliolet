@@ -150,6 +150,37 @@ See the [Preview lifecycle and fixture tests](test/contract/preview.test.mjs),
 the [Delivery fallback test](test/contract/delivery.test.mjs), and the
 [Management publication tests](test/contract/publication.test.mjs).
 
+### Full-text entry search
+
+Pass `query` to a Delivery or Preview entry collection over HTTP or to the
+Delivery SDK's `getEntries` method. Set `content_type` to restrict the search
+to one model.
+
+```js
+const page = await client.getEntries({ query: "東京", locale: "ja", content_type: "article" });
+```
+
+Searchable fields are `Symbol`, `Text`, arrays of `Symbol`, and text nodes
+in `RichText`. Omitted fields, link targets, URLs stored in Rich Text node
+metadata, and other field types are excluded. Each field uses the requested
+locale and its fallback chain. Missing translations fall back, while explicit
+null or empty values stop fallback. Nonlocalized fields use the default
+locale. With `locale=*`, matching uses the default locale and results can
+include all translations. Delivery searches published versions and Preview
+searches drafts. Matches determine `total` before pagination and `select`.
+
+All search terms must match, and different terms may match different fields.
+Text is lowercased and split into runs of Unicode letters, digits, and their
+combining marks. In an unquoted term, the last word can match a word prefix
+if that prefix is at least two characters. Double quotes require consecutive
+whole words within one field or array item.
+Terms with fewer than two searchable characters are ignored. A query without
+any usable term returns `InvalidQuery`. For Japanese, punctuation can start
+a new word, so `東京` matches `青い猫、東京の夏。` and `の夏` does not. There
+is no dictionary-based segmentation or arbitrary substring matching.
+Field-scoped `fields.<id>[match]` still searches one `Symbol` or `Text`
+field and requires `content_type`.
+
 ## Import a Contentful export
 
 Start Foliolet with `--import export.json` to load a Contentful export that

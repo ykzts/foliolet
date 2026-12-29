@@ -4,7 +4,8 @@
   "environment": "main",
   "locales": [
     {"code": "en-US", "default": true},
-    {"code": "ja", "fallback": "en-US"}
+    {"code": "ja", "fallback": "en-US"},
+    {"code": "ja-JP", "fallback": "ja"}
   ],
   "contentTypes": [
     {
@@ -15,8 +16,16 @@
         {"id": "code", "type": "Text"},
         {"id": "tags", "type": "Array", "items": {"type": "Symbol"}},
         {"id": "rank", "type": "Integer"},
-        {"id": "document", "type": "RichText"},
+        {"id": "document", "type": "RichText", "localized": true},
+        {"id": "privateNote", "type": "Symbol", "omitted": true},
         {"id": "related", "type": "Link", "linkType": "Entry"}
+      ]
+    },
+    {
+      "id": "guide",
+      "fields": [
+        {"id": "title", "type": "Symbol"},
+        {"id": "body", "type": "Object"}
       ]
     }
   ],
@@ -29,7 +38,32 @@
         "title": {"en-US": "Content modeling", "ja": "コンテンツ管理の基本"},
         "body": {"en-US": "My cat is blue. It sleeps all summer.", "ja": "青い猫、東京の夏。"},
         "code": {"en-US": "lo-master", "ja": "ignored"},
-        "tags": {"en-US": ["content"]}
+        "tags": {"en-US": ["content", "meadow wildlife", "birdwatching"]},
+        "rank": {"en-US": 42},
+        "privateNote": {"en-US": "hiddenword"},
+        "document": {
+          "en-US": {
+            "nodeType": "document", "data": {}, "content": [
+              {"nodeType": "paragraph", "data": {}, "content": [
+                {"nodeType": "text", "value": "An illus", "marks": [], "data": {}},
+                {"nodeType": "text", "value": "trated, pocket ", "marks": [{"type": "bold"}], "data": {}},
+                {"nodeType": "hyperlink", "data": {"uri": "https://example.com/urlword"}, "content": [
+                  {"nodeType": "text", "value": "guide", "marks": [], "data": {}}
+                ]}
+              ]},
+              {"nodeType": "paragraph", "data": {}, "content": [
+                {"nodeType": "text", "value": "For young readers.", "marks": [], "data": {}}
+              ]}
+            ]
+          },
+          "ja": {
+            "nodeType": "document", "data": {}, "content": [
+              {"nodeType": "paragraph", "data": {}, "content": [
+                {"nodeType": "text", "value": "旅行案内、京都の地図。", "marks": [], "data": {}}
+              ]}
+            ]
+          }
+        }
       }
     },
     {
@@ -62,6 +96,15 @@
       "id": "new",
       "contentType": "article",
       "fields": {"title": {"en-US": "New content", "ja": "新しいコンテンツ"}}
+    },
+    {
+      "id": "field-guide",
+      "contentType": "guide",
+      "status": "published",
+      "fields": {
+        "title": {"en-US": "Blue wetlands"},
+        "body": {"en-US": {"label": "objectword"}}
+      }
     }
   ]
 }
