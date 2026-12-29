@@ -37,6 +37,11 @@ local images.
 - **GraphQL Content API.** Query single entries, assets, and collections from
   the generated schema, including localized fields, links, and Rich Text.
   Root collections support equality filters, ordering, and pagination.
+  Root entry collections also support `<field>_contains` on `Symbol` and `Text`
+  fields. It matches a case-insensitive substring of at least two characters in
+  the selected locale or its fallback, using the requested published or preview
+  view. It can be combined with equality filters. The collection total counts
+  all matches before `skip` and `limit` are applied.
   Draft queries require the Preview listener and `preview: true`. The subset
   excludes mutations, subscriptions, location and object fields, and cross-space
   references.

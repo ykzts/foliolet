@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/99designs/gqlgen/graphql"
 	"github.com/ykzts/foliolet/internal/files"
@@ -397,7 +398,15 @@ func graphSearch(args map[string]any, model seed.ContentType) (deliveryQuery, er
 	query.order = order
 	for _, field := range model.Fields {
 		kind := modelValueKind(field.Type)
-		value := where[graphName(field.ID, false)]
+		name := graphName(field.ID, false)
+		path := "fields." + field.ID
+		if operand, ok := where[name+"_contains"].(string); kind.isText() && ok {
+			if utf8.RuneCountInString(operand) < 2 {
+				return deliveryQuery{}, fmt.Errorf("%s_contains expects at least 2 characters", name)
+			}
+			query.filters = append(query.filters, filterSpec{field: path, operator: "contains", operand: operand})
+		}
+		value := where[name]
 		if value == nil || graphScalarType(kind) == "" {
 			continue
 		}
@@ -406,7 +415,7 @@ func graphSearch(args map[string]any, model seed.ContentType) (deliveryQuery, er
 				return deliveryQuery{}, fmt.Errorf("%s expects a GraphQL Int", field.ID)
 			}
 		}
-		query.filters = append(query.filters, filterSpec{field: "fields." + field.ID, operand: fmt.Sprint(value)})
+		query.filters = append(query.filters, filterSpec{field: path, operand: fmt.Sprint(value)})
 	}
 	return query, nil
 }

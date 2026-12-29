@@ -260,11 +260,15 @@ func (schema *graphSchema) addQueries(types, root *strings.Builder, name, item s
 	order.WriteString("sys_id_ASC sys_id_DESC\n")
 	fmt.Fprintf(types, "input %sFilter { sys: SysFilter\n", item)
 	for _, field := range model.Fields {
-		scalar := graphScalarType(modelValueKind(field.Type))
+		kind := modelValueKind(field.Type)
+		fieldName := graphName(field.ID, false)
+		if kind.isText() {
+			fmt.Fprintf(types, "%s_contains: String\n", fieldName)
+		}
+		scalar := graphScalarType(kind)
 		if scalar == "" {
 			continue
 		}
-		fieldName := graphName(field.ID, false)
 		fmt.Fprintf(types, "%s: %s\n", fieldName, scalar)
 		fmt.Fprintf(&order, "%s_ASC %s_DESC\n", fieldName, fieldName)
 	}
