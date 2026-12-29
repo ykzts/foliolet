@@ -1,0 +1,85 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+      "not": {"enum": [".", ".."]}
+    },
+    "localeCode": {
+      "type": "string",
+      "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$"
+    },
+    "translations": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/definitions/localeCode"}
+    },
+    "fields": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/definitions/id"},
+      "additionalProperties": {"$ref": "#/definitions/translations"}
+    },
+    "tags": {
+      "type": "array",
+      "items": {"$ref": "#/definitions/id"},
+      "uniqueItems": true
+    },
+    "positiveInteger": {"type": "integer", "minimum": 1},
+    "timestamp": {"type": "string", "format": "date-time"},
+    "sys": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {"$ref": "#/definitions/positiveInteger"},
+        "createdAt": {"$ref": "#/definitions/timestamp"},
+        "updatedAt": {"$ref": "#/definitions/timestamp"},
+        "publishedVersion": {"$ref": "#/definitions/positiveInteger"},
+        "publishedCounter": {"$ref": "#/definitions/positiveInteger"},
+        "revision": {"$ref": "#/definitions/positiveInteger"},
+        "firstPublishedAt": {"$ref": "#/definitions/timestamp"},
+        "publishedAt": {"$ref": "#/definitions/timestamp"}
+      }
+    },
+    "resource": {
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/definitions/id"},
+        "contentType": {"type": "string"},
+        "fields": {"$ref": "#/definitions/fields"},
+        "tags": {"$ref": "#/definitions/tags"},
+        "status": {
+          "enum": ["", "draft", "published", "changed"],
+          "description": "An omitted or empty status means draft."
+        },
+        "publishedFields": {"$ref": "#/definitions/fields"},
+        "publishedTags": {"$ref": "#/definitions/tags"},
+        "sys": {"$ref": "#/definitions/sys"}
+      },
+      "allOf": [
+        {
+          "if": {"required": ["status"], "properties": {"status": {"const": "changed"}}},
+          "then": {"required": ["publishedFields"]},
+          "else": {"properties": {"publishedFields": false, "publishedTags": false}}
+        },
+        {
+          "if": {"properties": {"status": {"enum": ["", "draft"]}}},
+          "then": {
+            "properties": {
+              "sys": {
+                "properties": {
+                  "publishedVersion": false,
+                  "publishedCounter": false,
+                  "revision": false,
+                  "firstPublishedAt": false,
+                  "publishedAt": false
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

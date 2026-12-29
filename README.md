@@ -70,15 +70,49 @@ REST collections support `metadata.tags.sys.id[in]`. Tag administration,
 other metadata filters, GraphQL tag queries, and concept assignments are
 unsupported. Management and Webhook metadata arrays are empty.
 
-## Validate published seed entries
+## Validate native seed fixtures
 
-Run this check in CI before serving a native seed directory.
+The [JSON Schemas](schemas/) are included in release archives under `schemas/`.
+Keep the files together so their relative references resolve offline. To
+associate them with a fixture in VS Code, add this to `.vscode/settings.json`.
+Adjust the paths to match your workspace and the location of the schemas.
+
+```json
+{
+  "json.schemas": [
+    {"fileMatch": ["/testdata/seeds/*/seed.json"], "url": "./schemas/seed.schema.json"},
+    {"fileMatch": ["/testdata/seeds/*/entries/*.json"], "url": "./schemas/entry.schema.json"},
+    {"fileMatch": ["/testdata/seeds/*/assets/*.json"], "url": "./schemas/asset.schema.json"}
+  ]
+}
+```
+
+With [check-jsonschema](https://check-jsonschema.readthedocs.io/) installed,
+run these commands from the repository root to check a fixture's manifest
+(including inline entries and assets) and its standalone resource files.
+Use the extracted `schemas/` directory when working from a release.
+
+```sh
+fixture=testdata/seeds/populated
+check-jsonschema --schemafile schemas/seed.schema.json "$fixture/seed.json"
+check-jsonschema --schemafile schemas/entry.schema.json "$fixture"/entries/*.json
+check-jsonschema --schemafile schemas/asset.schema.json "$fixture"/assets/*.json
+```
+
+Run the standalone file checks for directories that contain JSON files.
+The schemas check file structure, including locale-keyed fields and the
+`publishedFields` snapshot required for `changed` resources.
+
+Run Foliolet's check in CI before serving a native seed directory.
 
 ```sh
 ./foliolet validate-seed --seed testdata/seeds/editorial
 ```
 
-The command applies Management publication rules to published entry snapshots.
+Foliolet checks references to declared content types and locales across
+files, duplicate resource IDs, and local asset files. It also applies
+Management publication rules to published entry snapshots, including required
+translations.
 Failures exit with a nonzero status and report the entry ID, field path
 (including the locale when applicable), and failed rule on standard error.
 Delivery locale fallback does not satisfy a required translation. Entries with
