@@ -67,18 +67,26 @@ func validateEntryDraft(fields seed.Fields, model seed.ContentType) error {
 // validateEntry checks a whole draft before publication. It repeats the draft
 // checks because seeds and imported exports can contain any value.
 func validateEntry(tx *store.Tx, scope store.Scope, entry seed.Resource, catalog store.Catalog) error {
-	model, _ := findContentType(catalog, entry.ContentType)
-	storedProblems, err := checkStoredEntries(tx, scope, entry, model)
+	problems, err := entryPublicationProblems(tx, scope, entry, catalog)
 	if err != nil {
 		return err
 	}
-	return validationFailure("ValidationFailed", slices.Concat(
+	return validationFailure("ValidationFailed", problems)
+}
+
+func entryPublicationProblems(tx *store.Tx, scope store.Scope, entry seed.Resource, catalog store.Catalog) ([]validationError, error) {
+	model, _ := findContentType(catalog, entry.ContentType)
+	storedProblems, err := checkStoredEntries(tx, scope, entry, model)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Concat(
 		checkFieldIDs(entry.Draft, model),
 		checkFieldValues(entry.Draft, model),
 		checkFieldConstraints(entry.Draft, model),
 		storedProblems,
 		checkRequiredFields(entry.Draft, model, catalog.Locales),
-	))
+	), nil
 }
 
 func checkRequiredFields(fields seed.Fields, model seed.ContentType, locales []seed.Locale) []validationError {

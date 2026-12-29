@@ -58,6 +58,22 @@ supports `metadata`, `metadata.tags`, and `metadata.concepts` without a
 `content_type` parameter. Tag and concept assignments and metadata filters are
 unsupported.
 
+## Validate published seed entries
+
+Run this check in CI before serving a native seed directory.
+
+```sh
+./foliolet validate-seed --seed testdata/seeds/editorial
+```
+
+The command applies Management publication rules to published entry snapshots.
+Failures exit with a nonzero status and report the entry ID, field path
+(including the locale when applicable), and failed rule on standard error.
+Delivery locale fallback does not satisfy a required translation. Entries with
+unpublished edits are checked using `publishedFields`, and draft-only entries
+are skipped. The command uses temporary in-memory state and needs no HTTP
+listener. `serve` still loads seeds as before.
+
 ## Import a Contentful export
 
 Start Foliolet with `--import export.json` to load a Contentful export that
