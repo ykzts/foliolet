@@ -30,6 +30,10 @@ const (
 	booleanValue
 )
 
+func (kind valueKind) isText() bool {
+	return kind == stringValue || kind == longTextValue
+}
+
 type scalar struct {
 	text    string
 	integer int64
@@ -240,6 +244,13 @@ func compileCondition(field typedField, filter filterSpec) (condition, error) {
 		}
 		return result, nil
 	}
+	if filter.operator == "contains" {
+		if !field.fullText() {
+			return condition{}, fmt.Errorf("substring filtering is unsupported for %s", field.name)
+		}
+		result.operands = []scalar{{text: strings.ToLower(filter.operand)}}
+		return result, nil
+	}
 	if field.kind == unsupportedValue || field.kind == longTextValue {
 		return condition{}, fmt.Errorf("filtering by value is unsupported for %s", field.name)
 	}
@@ -271,10 +282,9 @@ func compileCondition(field typedField, filter filterSpec) (condition, error) {
 	return result, nil
 }
 
-// fullText reports whether the field holds a single text to search with [match].
+// fullText reports whether the field holds a single text value for text search.
 func (field typedField) fullText() bool {
-	return (field.kind == stringValue || field.kind == longTextValue) &&
-		!field.array && !field.linkID && field.name != "sys.id"
+	return field.kind.isText() && !field.array && !field.linkID && field.name != "sys.id"
 }
 
 func parseScalar(kind valueKind, value string) (scalar, error) {
@@ -423,6 +433,8 @@ func (c condition) matches(candidate store.Candidate) bool {
 		return !c.lists(actual)
 	case "match":
 		return matchesText(c.terms, actual.text)
+	case "contains":
+		return strings.Contains(strings.ToLower(actual.text), c.operands[0].text)
 	case "lt":
 		return compareScalars(c.field.kind, actual, c.operands[0]) < 0
 	case "lte":

@@ -115,6 +115,97 @@ test("GraphQL lists and follows published links using the Delivery locale and se
   });
 });
 
+test("GraphQL exposes substring filters on eligible fields and validates their inputs", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory });
+  const metadata = await data(baseURL, `{
+    article: __type(name: "ArticleFilter") { inputFields { name type { kind name } } }
+    asset: __type(name: "AssetFilter") { inputFields { name } }
+  }`);
+  assert.deepEqual(
+    metadata.article.inputFields.filter(({ name }) => name.endsWith("_contains"))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    ["body_contains", "title_contains"].map((name) => ({ name, type: { kind: "SCALAR", name: "String" } })),
+  );
+  assert.deepEqual(metadata.asset.inputFields.map(({ name }) => name), ["sys"]);
+
+  for (const [where, message] of [
+    ["rank_contains: \"12\"", /rank_contains/],
+    ["content_contains: \"body\"", /content_contains/],
+    ["tags_contains: \"guide\"", /tags_contains/],
+    ["title_contains: 12", /String/],
+    ['title_contains: ""', /title_contains.*at least 2 characters/],
+    ['title_contains: "京"', /title_contains.*at least 2 characters/],
+  ]) {
+    const result = await query(baseURL, `{ articleCollection(where: { ${where} }) { total } }`);
+    assert.match(result.errors?.[0]?.message ?? "", message, where);
+  }
+  const badVariable = await query(baseURL, `query ($where: ArticleFilter!) {
+    articleCollection(where: $where) { total }
+  }`, { where: { title_contains: ["olo"] } });
+  assert.deepEqual(badVariable.errors?.[0]?.path, ["variable", "where", "title_contains"]);
+});
+
+test("GraphQL substring filters use the selected locale, view, and collection page", async (t) => {
+  const seed = JSON.parse(await readFile(join(seedDirectory, "seed.json"), "utf8"));
+  seed.locales.push({ code: "ja-JP", fallback: "en-US" });
+  seed.entries.push(
+    {
+      id: "kyoto", contentType: "article", status: "published",
+      fields: { title: { "en-US": "Color Guide", "ja-JP": "京都の旅" }, featured: { "en-US": true } },
+    },
+    {
+      id: "excluded", contentType: "article", status: "published",
+      fields: { title: { "en-US": "Colors" }, featured: { "en-US": false } },
+    },
+    {
+      id: "untitled", contentType: "article", status: "published",
+      fields: { featured: { "en-US": true } },
+    },
+  );
+  const directory = await mkdtemp(join(tmpdir(), "foliolet-graphql-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, "seed.json"), JSON.stringify(seed));
+  const { baseURL, previewURL } = await startFoliolet(t, { seedDirectory: directory, preview: true });
+
+  assert.deepEqual(await data(baseURL, `{
+    page: articleCollection(locale: "en-GB", where: {title_contains: "LO", featured: true},
+      order: title_ASC, skip: 1, limit: 1) { total skip limit items { title } }
+    both: articleCollection(where: {title: "Color", title_contains: "olo"}) { total items { title } }
+    mismatch: articleCollection(where: {title: "Color", title_contains: "guide"}) { total }
+    text: articleCollection(locale: "en-GB", where: {body_contains: "CLE BO"}) { total items { body } }
+    missing: articleCollection(where: {sys: {id: "untitled"}, title_contains: "olo"}) { total }
+  }`), {
+    page: { total: 2, skip: 1, limit: 1, items: [{ title: "Colour" }] },
+    both: { total: 1, items: [{ title: "Color" }] },
+    mismatch: { total: 0 },
+    text: { total: 1, items: [{ body: "Article body" }] },
+    missing: { total: 0 },
+  });
+
+  const { management } = createClients(baseURL);
+  const kyoto = await management.entry.get({ entryId: "kyoto" });
+  kyoto.fields.title["ja-JP"] = "大阪の旅";
+  await management.entry.update({ entryId: "kyoto" }, kyoto);
+
+  const document = `query ($where: ArticleFilter!, $preview: Boolean) {
+    articleCollection(locale: "ja-JP", preview: $preview, where: $where) { total items { title } }
+  }`;
+  const collection = (titles) => ({
+    articleCollection: { total: titles.length, items: titles.map((title) => ({ title })) },
+  });
+  for (const [url, preview, expected] of [
+    [baseURL, false, ["京都の旅"]],
+    [previewURL, false, ["京都の旅"]],
+    [previewURL, true, []],
+  ]) {
+    assert.deepEqual(await data(url, document, { where: { title_contains: "京都" }, preview }), collection(expected));
+  }
+  assert.deepEqual(await data(baseURL, document, { where: { title_contains: "大阪" } }), collection([]));
+  assert.deepEqual(await data(previewURL, document, {
+    where: { title_contains: "大阪" }, preview: true,
+  }), collection(["大阪の旅"]));
+});
+
 test("GraphQL reports broken links next to the available data", async (t) => {
   const link = (linkType, id) => ({ "en-US": { sys: { type: "Link", linkType, id } } });
   // Management rejects a link to an entry of the wrong type, but a seed can have one.
