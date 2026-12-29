@@ -15,6 +15,10 @@
 - When committing on behalf of `ykzts`, use `Yamagishi Kazutoshi <ykzts@users.noreply.github.com>` as the author.
 - Add `Assisted-by: OpenAI Codex` as a trailer to Codex-assisted commits and to the PR body so it appears in the default squash commit message.
 
+## Documentation
+
+- Keep the README focused on what users need to run Foliolet: supported features, Foliolet-specific setup and examples, differences from Contentful, and current limitations. When readers need details about shared behavior, link to the relevant Contentful documentation and describe only what users need to use Foliolet.
+
 ## CI
 
 - Pin remote actions to unabbreviated commit object IDs. Include the corresponding release tag in a comment when available.
