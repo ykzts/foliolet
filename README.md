@@ -70,15 +70,63 @@ REST collections support `metadata.tags.sys.id[in]`. Tag administration,
 other metadata filters, GraphQL tag queries, and concept assignments are
 unsupported. Management and Webhook metadata arrays are empty.
 
-## Validate published seed entries
+## Validate native seed fixtures
 
-Run this check in CI before serving a native seed directory.
+The [fixtures in `testdata/seeds`](testdata/seeds/) use a top-level
+`$schema` property to associate each JSON file with the corresponding
+[JSON Schema 2020-12 file](schemas/) on `main`. Foliolet ignores this
+property when loading fixtures. To pin validation to a particular Foliolet
+release, replace `main` in the URL with its release tag, such as `v0.2.1`.
+
+For files without `$schema`, add these associations to
+`.vscode/settings.json` and adjust the `fileMatch` paths to match your
+fixture directories.
+
+```json
+{
+  "json.schemas": [
+    {
+      "fileMatch": ["/fixtures/*/seed.json"],
+      "url": "https://raw.githubusercontent.com/ykzts/foliolet/main/schemas/seed.schema.json"
+    },
+    {
+      "fileMatch": ["/fixtures/*/entries/*.json"],
+      "url": "https://raw.githubusercontent.com/ykzts/foliolet/main/schemas/entry.schema.json"
+    },
+    {
+      "fileMatch": ["/fixtures/*/assets/*.json"],
+      "url": "https://raw.githubusercontent.com/ykzts/foliolet/main/schemas/asset.schema.json"
+    }
+  ]
+}
+```
+
+With [check-jsonschema](https://check-jsonschema.readthedocs.io/) installed,
+run these commands from the repository root to check a fixture's manifest
+(including inline entries and assets) and its standalone resource files.
+
+```sh
+schemas=https://raw.githubusercontent.com/ykzts/foliolet/main/schemas
+fixture=testdata/seeds/populated
+check-jsonschema --schemafile "$schemas/seed.schema.json" "$fixture/seed.json"
+check-jsonschema --schemafile "$schemas/entry.schema.json" "$fixture"/entries/*.json
+check-jsonschema --schemafile "$schemas/asset.schema.json" "$fixture"/assets/*.json
+```
+
+Run the standalone file checks for directories that contain JSON files.
+The schemas check file structure, including locale-keyed fields and the
+`publishedFields` snapshot required for `changed` resources.
+
+Run Foliolet's check in CI before serving a native seed directory.
 
 ```sh
 ./foliolet validate-seed --seed testdata/seeds/editorial
 ```
 
-The command applies Management publication rules to published entry snapshots.
+Foliolet checks references to declared content types and locales across
+files, duplicate resource IDs, and local asset files. It also applies
+Management publication rules to published entry snapshots, including required
+translations.
 Failures exit with a nonzero status and report the entry ID, field path
 (including the locale when applicable), and failed rule on standard error.
 Delivery locale fallback does not satisfy a required translation. Entries with

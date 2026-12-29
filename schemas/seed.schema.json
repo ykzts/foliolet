@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Foliolet native seed manifest (version 1)",
+  "type": "object",
+  "required": ["version", "space", "environment", "locales"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {"$ref": "common.schema.json#/$defs/schemaAssociation"},
+    "version": {"const": 1},
+    "space": {"$ref": "common.schema.json#/$defs/id"},
+    "environment": {"$ref": "common.schema.json#/$defs/id"},
+    "locales": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/locale"}
+    },
+    "contentTypes": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/contentType"}
+    },
+    "tags": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/tag"}
+    },
+    "entries": {
+      "type": "array",
+      "items": {"$ref": "entry.schema.json"}
+    },
+    "assets": {
+      "type": "array",
+      "items": {"$ref": "asset.schema.json"}
+    }
+  },
+  "$defs": {
+    "locale": {
+      "type": "object",
+      "required": ["code"],
+      "additionalProperties": false,
+      "properties": {
+        "code": {"$ref": "common.schema.json#/$defs/localeCode"},
+        "default": {"type": "boolean"},
+        "fallback": {
+          "anyOf": [
+            {"const": ""},
+            {"$ref": "common.schema.json#/$defs/localeCode"}
+          ]
+        },
+        "optional": {"type": "boolean"}
+      }
+    },
+    "tag": {
+      "type": "object",
+      "required": ["id", "visibility"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "common.schema.json#/$defs/id"},
+        "visibility": {"enum": ["public", "private"]}
+      }
+    },
+    "contentType": {
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "common.schema.json#/$defs/id"},
+        "name": {"type": "string"},
+        "description": {"type": "string"},
+        "displayField": {"type": "string"},
+        "fields": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/field"}
+        }
+      }
+    },
+    "field": {
+      "type": "object",
+      "required": ["id", "type"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "common.schema.json#/$defs/id"},
+        "name": {"type": "string"},
+        "type": {"type": "string", "minLength": 1},
+        "required": {"type": "boolean"},
+        "localized": {"type": "boolean"},
+        "linkType": {"type": "string"},
+        "items": {"$ref": "#/$defs/fieldItems"},
+        "omitted": {"type": "boolean"},
+        "defaultValue": {"$ref": "common.schema.json#/$defs/translations"},
+        "disabled": {"type": "boolean"},
+        "allowedResources": {"type": "array"},
+        "validations": {"type": "array"}
+      }
+    },
+    "fieldItems": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"type": "string", "minLength": 1},
+        "linkType": {"type": "string"},
+        "validations": {"type": "array"}
+      }
+    }
+  }
+}

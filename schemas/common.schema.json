@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "schemaAssociation": {
+      "type": "string",
+      "format": "uri-reference",
+      "description": "Schema URI used by JSON editors."
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+      "not": {"enum": [".", ".."]}
+    },
+    "localeCode": {
+      "type": "string",
+      "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$"
+    },
+    "translations": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/$defs/localeCode"}
+    },
+    "fields": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/$defs/id"},
+      "additionalProperties": {"$ref": "#/$defs/translations"}
+    },
+    "tags": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/id"},
+      "uniqueItems": true
+    },
+    "positiveInteger": {"type": "integer", "minimum": 1},
+    "timestamp": {"type": "string", "format": "date-time"},
+    "sys": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {"$ref": "#/$defs/positiveInteger"},
+        "createdAt": {"$ref": "#/$defs/timestamp"},
+        "updatedAt": {"$ref": "#/$defs/timestamp"},
+        "publishedVersion": {"$ref": "#/$defs/positiveInteger"},
+        "publishedCounter": {"$ref": "#/$defs/positiveInteger"},
+        "revision": {"$ref": "#/$defs/positiveInteger"},
+        "firstPublishedAt": {"$ref": "#/$defs/timestamp"},
+        "publishedAt": {"$ref": "#/$defs/timestamp"}
+      }
+    },
+    "resource": {
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": false,
+      "properties": {
+        "$schema": {"$ref": "#/$defs/schemaAssociation"},
+        "id": {"$ref": "#/$defs/id"},
+        "contentType": {"type": "string"},
+        "fields": {"$ref": "#/$defs/fields"},
+        "tags": {"$ref": "#/$defs/tags"},
+        "status": {
+          "enum": ["", "draft", "published", "changed"],
+          "description": "An omitted or empty status means draft."
+        },
+        "publishedFields": {"$ref": "#/$defs/fields"},
+        "publishedTags": {"$ref": "#/$defs/tags"},
+        "sys": {"$ref": "#/$defs/sys"}
+      },
+      "allOf": [
+        {
+          "if": {"required": ["status"], "properties": {"status": {"const": "changed"}}},
+          "then": {"required": ["publishedFields"]},
+          "else": {"properties": {"publishedFields": false, "publishedTags": false}}
+        },
+        {
+          "if": {"properties": {"status": {"enum": ["", "draft"]}}},
+          "then": {
+            "properties": {
+              "sys": {
+                "properties": {
+                  "publishedVersion": false,
+                  "publishedCounter": false,
+                  "revision": false,
+                  "firstPublishedAt": false,
+                  "publishedAt": false
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

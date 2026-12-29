@@ -143,6 +143,7 @@ type SigningSecret struct {
 }
 
 type manifest struct {
+	Schema       string             `json:"$schema,omitempty"` // Editor association.
 	Version      int                `json:"version"`
 	Space        string             `json:"space"`
 	Environment  string             `json:"environment"`
@@ -159,6 +160,7 @@ type tagDefinition struct {
 }
 
 type resourceDocument struct {
+	Schema          string           `json:"$schema,omitempty"` // Editor association.
 	ID              string           `json:"id"`
 	ContentType     string           `json:"contentType,omitempty"`
 	Fields          Fields           `json:"fields"`
