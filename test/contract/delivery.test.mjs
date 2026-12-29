@@ -609,6 +609,57 @@ test("full-text search applies before paging and without selecting the field", a
   assertContractEqual(raw, await delivery.getEntries(query), toJSON);
 });
 
+test("global query searches entry text before projection and paging", async (t) => {
+  const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("text-search") });
+  const { delivery } = createClients(baseURL);
+  const find = (query) => findIDs(baseURL, delivery, { order: "sys.id", include: 0, ...query });
+  for (const [query, expected] of [
+    [{ query: "MODEL blue" }, ["cat"]],
+    [{ query: "content" }, ["cat"]],
+    [{ query: '"modeling my"' }, []],
+    [{ query: 'illustrated "pocket guide"' }, ["cat"]],
+    [{ query: "meadow birdwatch" }, ["cat"]],
+    [{ query: '"wildlife birdwatching"' }, []],
+    [{ query: "blue" }, ["cat", "caterpillar", "discontent", "field-guide"]],
+    [{ query: "blue", content_type: "article", "fields.title[match]": "garden" }, ["caterpillar"]],
+    [{ query: "blue", content_type: "article", "fields.title": "Garden" }, ["caterpillar"]],
+    [{ query: "blue", content_type: "article", order: "fields.title" }, ["cat", "discontent", "caterpillar"]],
+    [{ query: "東京", content_type: "article", locale: "ja" }, ["cat"]],
+    [{ query: "東京、京都", locale: "ja" }, []],
+    [{ query: "東京 京都", locale: "ja" }, ["cat"]],
+    [{ query: "京都", locale: "ja" }, ["cat"]],
+    [{ query: "地図", locale: "ja" }, []],
+    [{ query: "garden blue", locale: "ja" }, ["caterpillar"]],
+    [{ query: "東京", locale: "ja-JP" }, ["cat"]],
+    [{ query: "garden blue", locale: "ja-JP" }, ["caterpillar"]],
+    [{ query: "blue", locale: "ja", content_type: "article" }, ["caterpillar"]],
+    [{ query: "discontent", locale: "ja" }, []],
+    [{ query: "illustrated", locale: "ja" }, []],
+    [{ query: "master", locale: "ja" }, ["cat"]],
+    [{ query: "ignored", locale: "ja" }, []],
+    ...["hiddenword", "urlword", "objectword", "42"].map((query) => [{ query }, []]),
+  ]) {
+    assert.deepEqual(await find(query), expected, JSON.stringify(query));
+  }
+
+  const rawAllLocales = await getJSON(baseURL, `${scope}/entries?query=illustrated&locale=*&include=0`);
+  const sdkAllLocales = await delivery.withAllLocales.getEntries({ query: "illustrated", include: 0 });
+  assert.equal(rawAllLocales.total, 1);
+  assert.deepEqual(Object.keys(rawAllLocales.items[0].fields.document).sort(), ["en-US", "ja"]);
+  assertContractEqual(rawAllLocales, sdkAllLocales, toJSON);
+  assert.equal((await delivery.withAllLocales.getEntries({ query: "京都" })).total, 0);
+
+  for (const [type, total] of [[{}, 4], [{ content_type: "article" }, 3]]) {
+    const query = {
+      ...type, query: "blue", order: "sys.id", select: "sys.id,sys.type", skip: 1, limit: 1,
+    };
+    const raw = await getJSON(baseURL, `${scope}/entries?${new URLSearchParams(query)}`);
+    assert.equal(raw.total, total);
+    assert.deepEqual(raw.items, [{ sys: { id: "caterpillar", type: "Entry" } }]);
+    assertContractEqual(raw, await delivery.getEntries(query), toJSON);
+  }
+});
+
 test("full-text search rejects other fields, models, and empty searches", async (t) => {
   const { baseURL } = await startFoliolet(t, { seedDirectory: fixture("text-search") });
   const { delivery } = createClients(baseURL);
@@ -625,7 +676,8 @@ test("full-text search rejects other fields, models, and empty searches", async 
     { content_type: "article", "sys.createdAt[match]": "2024" },
     { content_type: "article", "fields.body[match]": "" },
     { content_type: "article", "fields.body[match]": "a" },
-    { content_type: "article", query: "cat" },
+    { query: "" },
+    { query: "a !" },
   ]) {
     const params = { ...query, limit: 0 };
     const response = await getJSON(baseURL, `${scope}/entries?${new URLSearchParams(params)}`, 400);
@@ -633,6 +685,9 @@ test("full-text search rejects other fields, models, and empty searches", async 
     await assert.rejects(delivery.getEntries(params), { name: "InvalidQuery" }, JSON.stringify(query));
   }
   await getJSON(baseURL, `${scope}/assets?${new URLSearchParams({ "fields.title[match]": "cat" })}`, 400);
+  await getJSON(baseURL, `${scope}/assets?query=cat`, 400);
+  await getJSON(baseURL, `${scope}/entries/cat?query=cat`, 400);
+  await getJSON(baseURL, `${scope}/entries?query=blue&query=cat`, 400);
 });
 
 test("exclusion filters apply to system and scalar fields", async (t) => {

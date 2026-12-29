@@ -23,6 +23,7 @@ type deliveryQuery struct {
 	skip        int
 	limit       int
 	contentType string
+	textTerms   []matchTerm
 	filters     []filterSpec
 	tagIDs      []string
 	order       []sortSpec
@@ -90,6 +91,11 @@ func parseQuery(raw string, kind store.Kind, collection bool) (deliveryQuery, er
 				return deliveryQuery{}, errors.New("content_type expects one content type ID")
 			}
 			parsed.contentType = value
+		case name == "query" && entryCollection:
+			parsed.textTerms = parseMatch(value)
+			if len(parsed.textTerms) == 0 {
+				return deliveryQuery{}, fmt.Errorf("query expects a word of at least %d characters", minMatchLength)
+			}
 		case name == "sys.id" && collection:
 			if !seed.ValidID(value) {
 				return deliveryQuery{}, errors.New("sys.id expects one resource ID")

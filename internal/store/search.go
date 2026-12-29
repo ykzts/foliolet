@@ -107,6 +107,9 @@ type Search struct {
 	Properties  []Property
 	Equalities  []Equality
 	TagIDs      []string // any assigned tag if nonempty
+
+	// MatchFields optionally tests the candidate's fields from the selected view.
+	MatchFields func(contentType string, fields seed.Fields) bool
 }
 
 // Candidate is a resource of the view with the values of Search.Properties.
@@ -132,10 +135,11 @@ func (tx *Tx) Search(scope Scope, kind Kind, search Search) ([]Candidate, error)
 
 	var candidates []Candidate
 	for rows.Next() {
+		var contentType string
 		var unread *string
 		candidate := Candidate{Values: make([]sql.NullString, len(search.Properties))}
-		targets := make([]any, 0, len(search.Properties)+2)
-		targets = append(targets, &candidate.ID, &unread)
+		targets := make([]any, 0, len(search.Properties)+3)
+		targets = append(targets, &candidate.ID, &contentType, &unread)
 		for i := range candidate.Values {
 			targets = append(targets, &candidate.Values[i])
 		}
@@ -143,9 +147,14 @@ func (tx *Tx) Search(scope Scope, kind Kind, search Search) ([]Candidate, error)
 			return nil, fmt.Errorf("read %s candidate: %w", kind, err)
 		}
 		if unread != nil {
-			if err := search.readFields(*unread, candidate.Values); err != nil {
+			var fields seed.Fields
+			if err := json.Unmarshal([]byte(*unread), &fields); err != nil {
 				return nil, fmt.Errorf("decode fields of %s %q: %w", kind, candidate.ID, err)
 			}
+			if search.MatchFields != nil && !search.MatchFields(contentType, fields) {
+				continue
+			}
+			search.readFields(fields, candidate.Values)
 		}
 		candidates = append(candidates, candidate)
 	}
@@ -155,15 +164,20 @@ func (tx *Tx) Search(scope Scope, kind Kind, search Search) ([]Candidate, error)
 	return candidates, nil
 }
 
-// statement selects the ID, the snapshot if SQLite cannot read it, and the
-// properties. SQLite limits the nesting of JSON more strictly than seeds do.
+// statement selects the ID, the content type and fields for MatchFields, and
+// the properties. Without MatchFields it only reads the raw fields when
+// SQLite cannot extract the properties (for example, with deeply nested JSON).
 func (search Search) statement(scope Scope, kind Kind) (string, []any, error) {
-	unread, columns, fields := "NULL", "", search.View.fields()
+	contentType, unread, columns, fields := "''", "NULL", "", search.View.fields()
 	from := " FROM resources"
 	var arguments []any
 	for _, property := range search.Properties {
 		if property.Column != noColumn {
 			columns += ", " + search.View.column(property.Column)
+			continue
+		}
+		if search.MatchFields != nil {
+			columns += ", NULL"
 			continue
 		}
 		unread = "iif(json_valid(" + fields + "), NULL, " + fields + ")"
@@ -212,7 +226,10 @@ func (search Search) statement(scope Scope, kind Kind) (string, []any, error) {
 		}
 		arguments = append(arguments, argument)
 	}
-	return "SELECT id, " + unread + columns + from + " WHERE " + conditions + " ORDER BY id", arguments, nil
+	if search.MatchFields != nil {
+		contentType, unread = "coalesce(content_type, '')", fields
+	}
+	return "SELECT id, " + contentType + ", " + unread + columns + from + " WHERE " + conditions + " ORDER BY id", arguments, nil
 }
 
 // extract returns an expression for the first locale with a value and its
@@ -239,11 +256,7 @@ func comparable(texts []string) bool {
 }
 
 // readFields resolves the fields of a snapshot like the search statement.
-func (search Search) readFields(snapshot string, values []sql.NullString) error {
-	var fields seed.Fields
-	if err := json.Unmarshal([]byte(snapshot), &fields); err != nil {
-		return err
-	}
+func (search Search) readFields(fields seed.Fields, values []sql.NullString) {
 	for i, property := range search.Properties {
 		for _, locale := range property.Locales {
 			if value, exists := fields[property.Field][locale]; exists {
@@ -252,7 +265,6 @@ func (search Search) readFields(snapshot string, values []sql.NullString) error 
 			}
 		}
 	}
-	return nil
 }
 
 // selectSnapshots returns a statement that reads the snapshots of one kind. Its

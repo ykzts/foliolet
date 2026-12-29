@@ -96,6 +96,9 @@ func compileQuery(query deliveryQuery, catalog store.Catalog, locale localeSelec
 		fields["fields."+field.ID] = modelField(field)
 	}
 	plan := queryPlan{filterPlan: newFilterPlan(query.contentType)}
+	if len(query.textTerms) > 0 {
+		plan.search.MatchFields = compileTextSearch(query.textTerms, query.contentType, catalog, locale)
+	}
 	find := func(name string) (typedField, error) {
 		if strings.HasPrefix(name, "fields.") && query.contentType == "" {
 			return typedField{}, fmt.Errorf("%s requires content_type", name)
