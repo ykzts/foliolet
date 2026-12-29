@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/ykzts/foliolet/internal/seed"
 )
@@ -22,13 +24,14 @@ type Library struct {
 	root      *os.Root
 	files     map[string]seed.LocalFile
 	publicURL string
+	warnings  *log.Logger
 }
 
 // Open checks that every file can be read from the directory. Paths and
 // symbolic links that lead out of it are rejected, also when files change
 // later. The directory does not have to exist if the seed has no local files.
-func Open(directory string, files map[string]seed.LocalFile, publicURL string) (*Library, error) {
-	library := &Library{files: files, publicURL: publicURL}
+func Open(directory string, files map[string]seed.LocalFile, publicURL string, stderr io.Writer) (*Library, error) {
+	library := &Library{files: files, publicURL: publicURL, warnings: log.New(stderr, "foliolet: warning: ", 0)}
 	if len(files) == 0 {
 		return library, nil
 	}
@@ -51,8 +54,8 @@ func Open(directory string, files map[string]seed.LocalFile, publicURL string) (
 // that cannot be read, so that their URLs stay local, and returns a warning for
 // each of them. They can become available later unless the directory is empty or
 // the file has no name. A directory that is given must exist.
-func OpenExisting(directory string, files map[string]seed.LocalFile, publicURL string) (*Library, []string, error) {
-	library := &Library{files: files, publicURL: publicURL}
+func OpenExisting(directory string, files map[string]seed.LocalFile, publicURL string, stderr io.Writer) (*Library, []string, error) {
+	library := &Library{files: files, publicURL: publicURL, warnings: log.New(stderr, "foliolet: warning: ", 0)}
 	if len(files) == 0 {
 		return library, nil, nil
 	}
@@ -153,6 +156,7 @@ func (library *Library) Register(mux *http.ServeMux) {
 			return
 		}
 		defer content.Close()
+		library.warnIgnoredImageParams(r.URL)
 		w.Header().Set("Content-Type", file.ContentType)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		// Files can change between runs that use the same address.
@@ -165,6 +169,22 @@ func (library *Library) Register(mux *http.ServeMux) {
 		w.Header().Set("Access-Control-Allow-Headers", "*")
 		w.WriteHeader(http.StatusNoContent)
 	})
+}
+
+func (library *Library) warnIgnoredImageParams(address *url.URL) {
+	if address.RawQuery == "" {
+		return
+	}
+	query := address.Query()
+	var ignored []string
+	for _, name := range []string{"bg", "f", "fit", "fl", "fm", "h", "q", "r", "w"} {
+		if query.Has(name) {
+			ignored = append(ignored, name)
+		}
+	}
+	if len(ignored) > 0 {
+		library.warnings.Printf("local asset request ignored Images API parameters: %s", strings.Join(ignored, ", "))
+	}
 }
 
 func allowOrigins(header http.Header) {

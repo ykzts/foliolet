@@ -56,7 +56,8 @@ Foliolet serves one seeded space and environment per process. It accepts dummy
 tokens for local SDK requests. State is in memory by default. Pass
 `--database <path>` to persist content changes. Assets support
 serving local files. Binary uploads, asset processing, and the Images API are
-unsupported.
+unsupported. Local asset URLs return the original file even when they include
+Images API parameters.
 
 ### Tags
 

@@ -284,7 +284,7 @@ type instance struct {
 
 // open prepares the files and the database for the startup seed.
 func (instance *instance) open(ctx context.Context, databasePath, assetFiles, publicURL string, options store.FileOptions) error {
-	library, err := files.Open(assetFiles, instance.startup.Files, publicURL)
+	library, err := files.Open(assetFiles, instance.startup.Files, publicURL, instance.stderr)
 	if err != nil {
 		return err
 	}
@@ -307,7 +307,7 @@ func (instance *instance) openExisting(ctx context.Context, databasePath, assetF
 	if err != nil {
 		return err
 	}
-	library, warnings, err := files.OpenExisting(assetFiles, stored.Files, publicURL)
+	library, warnings, err := files.OpenExisting(assetFiles, stored.Files, publicURL, instance.stderr)
 	if err != nil {
 		return errors.Join(err, database.Close())
 	}
