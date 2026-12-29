@@ -1,0 +1,14 @@
+services:
+  foliolet:
+    image: ghcr.io/ykzts/foliolet:0.2.0
+    command: ["serve", "--seed", "/seed", "--addr", "0.0.0.0:8080", "--preview-addr", "0.0.0.0:8081"]
+    ports:
+      - "127.0.0.1:9080:8080"
+      - "127.0.0.1:9081:8081"
+    volumes:
+      - type: bind
+        source: ./seed
+        target: /seed
+        read_only: true
+        bind:
+          create_host_path: false

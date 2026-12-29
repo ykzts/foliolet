@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "space": "demo",
+  "environment": "main",
+  "locales": [{"code": "en-US", "default": true}],
+  "contentTypes": [
+    {
+      "id": "article",
+      "name": "Article",
+      "displayField": "title",
+      "fields": [
+        {"id": "title", "name": "Title", "type": "Symbol", "required": true},
+        {"id": "image", "name": "Image", "type": "Link", "linkType": "Asset"}
+      ]
+    }
+  ],
+  "entries": [
+    {
+      "id": "trail-guide",
+      "contentType": "article",
+      "status": "changed",
+      "fields": {
+        "title": {"en-US": "Hill trail guide (unpublished edit)"},
+        "image": {"en-US": {"sys": {"type": "Link", "linkType": "Asset", "id": "cover"}}}
+      },
+      "publishedFields": {
+        "title": {"en-US": "Hill trail guide"},
+        "image": {"en-US": {"sys": {"type": "Link", "linkType": "Asset", "id": "cover"}}}
+      }
+    },
+    {
+      "id": "weekend-itinerary",
+      "contentType": "article",
+      "status": "draft",
+      "fields": {"title": {"en-US": "Weekend itinerary (draft)"}}
+    }
+  ],
+  "assets": [
+    {
+      "id": "cover",
+      "status": "published",
+      "fields": {
+        "title": {"en-US": "Illustration of hills at sunset"},
+        "file": {
+          "en-US": {
+            "localFile": "cover.png",
+            "fileName": "cover.png",
+            "contentType": "image/png"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -24,6 +24,9 @@ curl --fail --silent --show-error \
 The JSON response includes `"title":"A tiny catalog"` in `fields`. Press
 Ctrl+C in the server terminal to stop Foliolet.
 
+See the [Next.js example](examples/nextjs) for Docker Compose, Preview, and
+local images.
+
 ## API support
 
 - **Delivery and Preview.** Read published entries and assets with locale

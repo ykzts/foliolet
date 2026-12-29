@@ -1,0 +1,20 @@
+{
+  "name": "foliolet-nextjs-example",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "next build",
+    "dev": "next dev --hostname 127.0.0.1",
+    "smoke": "node smoke.mjs"
+  },
+  "dependencies": {
+    "contentful": "11.12.11",
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}
