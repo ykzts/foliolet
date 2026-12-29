@@ -102,8 +102,9 @@ others with a comma-separated list, for example
 | `asset-urls` | Asset inclusion in Delivery collections with Text and Symbol fields, and an explicit Asset link as a control | Three synthetic image assets |
 | `webhooks` | Topics and payloads of the events for each accepted Management write | Receiver, and a Management token that can manage Webhooks |
 | `ordering` | Ascending and descending ID order across pages, including mixed case, digits, and punctuation, and Symbol field order in Delivery and Preview | Preview token |
+| `search` | Japanese full-text `query` across Symbol and Rich Text fields, including punctuation, terms inside phrases, one-character queries, and an unpublished edit | Preview token and a Japanese locale or room to create one |
 
-For `preview` and `ordering`, set `FOLIOLET_COMPARE_PREVIEW_TOKEN` to the Preview token of the
+For `preview`, `ordering`, and `search`, set `FOLIOLET_COMPARE_PREVIEW_TOKEN` to the Preview token of the
 API key. The command checks it before the first write.
 
 The `preview` group creates a draft asset per view and compares how Preview and
@@ -134,15 +135,38 @@ in place. Track the live result in [issue #113](https://github.com/ykzts/foliole
 Foliolet includes assets reached through explicit Asset links. Plain URLs in
 Text and Symbol fields, including Foliolet's `/files/` URLs, do not add assets.
 
+### Japanese full-text search
+
+Run the opt-in comparison with `--scenarios=search`. It uses an enabled `ja` or
+`ja-JP` locale, or creates a temporary Japanese locale. It compares matching entry
+IDs, totals, and error codes in Delivery and Preview for raw HTTP and the pinned
+SDKs. The comparison waits 60 seconds after the last write before each search
+phase and checks fixture visibility with an unfiltered query. A stale index can
+otherwise return the same empty result as a correct search.
+Treat any remaining search mismatch as a candidate for a repeat live run.
+
+For the published synthetic article, Foliolet matches `石畳`, `京都 石畳`, and
+`京都 小さな`. It returns no match for `京都 トースト` because `トースト` is inside an
+unbroken run of Japanese characters, and it returns `400 InvalidQuery` for `京`.
+An unpublished edit moves `トースト` to the start of the paragraph and removes
+`小さな`. Foliolet's Preview reflects the edit while Delivery still searches the
+published text. See [Foliolet's full-text search rules](../../README.md#full-text-entry-search).
+
+Contentful behavior for these Japanese examples remains unverified. Record live
+results in [issue #113](https://github.com/ykzts/foliolet/issues/113) with the date,
+Foliolet revision, pinned SDK versions, and any repeatable differences by query,
+API, client, and publication state. Keep tokens, environment identifiers, and
+raw responses out of the report.
+
 ### Remote resources
 
 Each group creates one content type with up to six entries for raw requests,
 and another one for the SDKs if they support the API. The IDs start with
 `foliolet-compare-` and a random run ID. The `webhooks` group also creates a
 Webhook in the space, whose filters select the environment and the entries of the
-run. If no locale falls back directly to the default locale, the command also
-creates one, and the space must allow another locale. The local process uses the
-same locales, content types, and IDs.
+run. Groups that need a locale falling back directly to the default locale use an
+existing one or create a temporary locale. The local process uses the same
+locales, content types, and IDs.
 
 Other content does not affect the result, because queries that return entries are
 limited to these content types. The exception is `sync`. Contentful reports
@@ -173,6 +197,7 @@ Order, status codes, error IDs, field values, and versions always count.
 | Problems of a rejected draft or publication | The path, the rule, and its `type`, `min`, `max`, and `expected` count, in any order |
 | GraphQL `errors` | The path, the locations, and `extensions.contentful.code` count, in any order. They are compared together with the data |
 | `includes` | Compared in any order. `asset-urls` compares the asset count and presence of the referenced asset |
+| Japanese search | `search` compares matching entry IDs in ID order, the total, and the status and error code |
 | Synchronizations | The resulting cache counts, not hostnames, tokens, or the order and number of changes. Page boundaries can differ within the limit. Timestamps on tombstones are also checked for format |
 | Webhook deliveries | Can arrive at any time, in any order, and more than once. A missing or additional event counts |
 

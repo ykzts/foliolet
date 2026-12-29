@@ -3,14 +3,16 @@ import { OperationalError, callRemote, sendRaw } from "./clients.mjs";
 
 const cleanupAttempts = 5;
 const localeCandidates = ["en-GB", "fr-FR", "de-DE", "ja-JP"];
+const japaneseCandidates = ["ja", "ja-JP"];
 
-export const localeName = (run) => `Foliolet comparison ${run}`;
+const localeName = (run, code) => `Foliolet comparison ${run} (${code})`;
+const available = (locale) => locale.contentDeliveryApi && locale.contentManagementApi;
 
 /**
  * Reads the environment without changing it. Refuses an environment that others
  * could read as production, and tokens that cannot serve the comparison.
  */
-export async function inspectEnvironment(target, timing) {
+export async function inspectEnvironment(target, timing, { japanese, fallback }) {
   const read = (api, path, query) => callRemote(
     () => sendRaw(target, api, path, { query }), { read: true, pause: timing.pause },
   );
@@ -36,22 +38,39 @@ export async function inspectEnvironment(target, timing) {
     ...(locale.optional && { optional: true }),
   }));
   const defaultLocale = items.find((locale) => locale.default).code;
-  const existing = items.find((locale) => locale.fallbackCode === defaultLocale &&
-    locale.contentDeliveryApi && locale.contentManagementApi);
-  if (existing) {
-    return { locales, defaultLocale, fallbackLocale: existing.code, createLocale: false };
+  const temporaryLocales = [];
+  const plan = { locales, defaultLocale, temporaryLocales };
+  const byCode = new Map(items.map((locale) => [locale.code.toLowerCase(), locale]));
+  function addLocale(code) {
+    const locale = { code, fallback: defaultLocale, optional: true };
+    locales.push(locale);
+    temporaryLocales.push(locale);
+    return code;
   }
-  const used = new Set(items.map((locale) => locale.code.toLowerCase()));
-  const fallbackLocale = localeCandidates.find((code) => !used.has(code.toLowerCase()));
-  if (!fallbackLocale) {
-    throw new OperationalError(`The environment needs a locale that falls back to ${defaultLocale}.`);
+
+  if (japanese) {
+    const existing = japaneseCandidates.map((code) => byCode.get(code.toLowerCase()))
+      .find((locale) => locale && available(locale));
+    const unused = japaneseCandidates.find((code) => !byCode.has(code.toLowerCase()));
+    if (!existing && !unused) {
+      throw new OperationalError("The search group needs a Japanese locale enabled for Delivery and Management.");
+    }
+    plan.japaneseLocale = existing?.code ?? addLocale(unused);
   }
-  locales.push({ code: fallbackLocale, fallback: defaultLocale, optional: true });
-  return { locales, defaultLocale, fallbackLocale, createLocale: true };
+  if (fallback) {
+    const existing = items.find((locale) => locale.fallbackCode === defaultLocale && available(locale));
+    const unused = localeCandidates.find((code) => !byCode.has(code.toLowerCase()));
+    plan.fallbackLocale = existing?.code ?? temporaryLocales[0]?.code;
+    if (!plan.fallbackLocale) {
+      if (!unused) throw new OperationalError(`The environment needs a locale that falls back to ${defaultLocale}.`);
+      plan.fallbackLocale = addLocale(unused);
+    }
+  }
+  return plan;
 }
 
 /**
- * Creates the content types of the run, a fallback locale if there is none, and
+ * Creates the content types of the run, any missing locales, and
  * the Webhook if the run needs one.
  */
 export async function provision(target, run, plan, { contentTypes, webhook }, { timing, signal }) {
@@ -62,15 +81,15 @@ export async function provision(target, run, plan, { contentTypes, webhook }, { 
     );
     return expectSuccess(outcome, action);
   };
-  if (plan.createLocale) {
+  for (const { code, fallback } of plan.temporaryLocales) {
     await write("create a locale", "/locales", {
       method: "POST",
       body: {
-        name: localeName(run), code: plan.fallbackLocale, fallbackCode: plan.defaultLocale,
+        name: localeName(run, code), code, fallbackCode: fallback,
         optional: true, contentDeliveryApi: true, contentManagementApi: true,
       },
     });
-    await waitForLocale(target, plan.fallbackLocale, { timing, signal });
+    await waitForLocale(target, code, { timing, signal });
   }
   for (const { id, ...definition } of contentTypes) {
     const { sys } = await write("create a content type", `/content_types/${id}`, {
@@ -153,12 +172,13 @@ export async function cleanUp(target, run, plan, { entryIDs, assetIDs, contentTy
   for (const { id } of contentTypes) {
     await remove(`content type ${id}`, () => removePublishable(`/content_types/${id}`));
   }
-  if (plan.createLocale) {
-    await remove(`locale "${localeName(run)}"`, async () => {
+  for (const { code } of plan.temporaryLocales) {
+    const name = localeName(run, code);
+    await remove(`locale "${name}"`, async () => {
       const { items } = expectSuccess(
         await manage("/locales", { query: { limit: "1000" } }), "list the locales",
       );
-      for (const locale of items.filter(({ name }) => name === localeName(run))) {
+      for (const locale of items.filter((locale) => locale.code === code && locale.name === name)) {
         expectSuccess(await manage(`/locales/${locale.sys.id}`, { method: "DELETE" }), "delete a locale");
       }
     });

@@ -6,6 +6,7 @@ import { defaults } from "./groups/defaults.mjs";
 import { graphql } from "./groups/graphql.mjs";
 import { ordering } from "./groups/ordering.mjs";
 import { preview } from "./groups/preview.mjs";
+import { search } from "./groups/search.mjs";
 import { sync } from "./groups/sync.mjs";
 import { validation } from "./groups/validation.mjs";
 import { webhooks } from "./groups/webhooks.mjs";
@@ -31,7 +32,7 @@ const entries = {
  * every view, so a run can select any of them.
  */
 export const groups = new Map(
-  [entries, preview, sync, graphql, validation, defaults, webhooks, ordering].map((group) => [group.name, group]),
+  [entries, preview, sync, graphql, validation, defaults, webhooks, ordering, search].map((group) => [group.name, group]),
 );
 groups.set(assetURLs.name, assetURLs);
 
@@ -209,6 +210,12 @@ function createPair({ local, remote, known, timing, signal, onResult }) {
 
   const readDraft = (name, id) => manage(name, id, (client) => client.readDraft(id), { read: true });
 
+  // A stale search index can agree with a correct empty result. Give indexing
+  // its full post-write window before comparing search results for the phase.
+  async function waitForIndexing() {
+    await delay(Math.max(0, lastWrite + timing.settleAfterWrite - Date.now()), undefined, { signal });
+  }
+
   /**
    * Compares a read of published content. Publications reach the read APIs with
    * a delay, so a difference counts only if it persists.
@@ -258,5 +265,5 @@ function createPair({ local, remote, known, timing, signal, onResult }) {
     }
   }
 
-  return { read, readDraft, write, receive };
+  return { read, readDraft, write, waitForIndexing, receive };
 }

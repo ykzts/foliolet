@@ -4,6 +4,7 @@ const entryNames = ["Banana", "apple", "item_1", "item0", "item.1", "item-1"];
 export const ordering = {
   name: "ordering",
   views: ["raw"],
+  needsPreview: true,
   entryNames,
   contentTypeFields: () => [
     { id: "title", name: "Title", type: "Symbol", localized: false, required: true },

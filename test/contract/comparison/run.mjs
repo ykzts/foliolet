@@ -16,6 +16,7 @@ export const deliveryVariable = "FOLIOLET_COMPARE_DELIVERY_TOKEN";
 export const previewVariable = "FOLIOLET_COMPARE_PREVIEW_TOKEN";
 export const webhookURLVariable = "FOLIOLET_COMPARE_WEBHOOK_URL";
 export const webhookPortVariable = "FOLIOLET_COMPARE_WEBHOOK_PORT";
+const previewGroups = [...groups.values()].filter(({ needsPreview }) => needsPreview).map(({ name }) => name);
 /** Variables that the local Foliolet process must not inherit. */
 export const privateVariables = [
   managementVariable, deliveryVariable, previewVariable, webhookURLVariable, webhookPortVariable,
@@ -30,7 +31,8 @@ resources in it. Set ${managementVariable},
 ${deliveryVariable}, and FOLIOLET_BIN.
 
 Scenario groups: ${[...groups.keys()].join(", ")}. The default is entries.
-The preview and ordering groups also need ${previewVariable}. The webhooks
+These groups need ${previewVariable}: ${previewGroups.join(", ")}.
+The webhooks
 group needs ${webhookURLVariable}, a public URL that forwards to
 the loopback port in ${webhookPortVariable}. The asset-urls group
 needs the image fixtures described in the contract README.`;
@@ -121,7 +123,7 @@ function requireVariables(env, names) {
 }
 
 function readTokens(env, scenarios) {
-  const preview = scenarios.includes("preview") || scenarios.includes("ordering");
+  const preview = scenarios.some((name) => groups.get(name).needsPreview);
   requireVariables(env, [
     managementVariable, deliveryVariable, "FOLIOLET_BIN", ...(preview ? [previewVariable] : []),
   ]);
@@ -148,7 +150,9 @@ function readReceiver(env) {
 }
 
 async function compare({ remote, scenarios, receiver: receiverOptions, assetURLFixtures, run, timing, signal, log }) {
-  const plan = await inspectEnvironment(remote, timing);
+  const plan = await inspectEnvironment(remote, timing, {
+    japanese: scenarios.includes("search"), fallback: scenarios.some((name) => name !== "search"),
+  });
   const assets = assetURLFixtures
     ? await prepareAssetURLFixtures(remote, plan.defaultLocale, assetURLFixtures, timing)
     : [];
