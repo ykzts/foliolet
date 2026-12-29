@@ -2,6 +2,7 @@
 export const preview = {
   name: "preview",
   views: ["raw", "sdk"],
+  needsPreview: true,
   entryNames: ["alpha", "bravo"],
   assetNames: ["portrait"],
   contentTypeFields: () => [
